@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hawk — Sub-Second Rust Guardrails for AI Coding Agents</title>
+  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK009) that stops AI coding agents from deleting tests, faking assertions, leaking secrets, or weakening CI/CD across 16 languages and 15 SARIF plugins." />
+  <link rel="icon" href="./assets/hawk-logo.jpg" type="image/jpeg" />
+
+  <!-- Open Graph / LinkedIn / X Social Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://michaelbrewer.github.io/hawk/" />
+  <meta property="og:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
+  <meta property="og:description" content="Single 4.4 MB MIT Rust binary enforcing HAWK001–HAWK009 across 16 languages, CI/Docker/K8s, diff coverage, native MCP & LSP, and 15 SARIF/JSON plugins." />
+  <meta property="og:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-banner.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
+  <meta name="twitter:description" content="Deterministic local guardrails + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, MCP, and LSP." />
+  <meta name="twitter:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-banner.jpg" />
+
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --bg-elev: #121722;
+      --bg-card: #161c2a;
+      --border: #252e42;
+      --border-bright: #374461;
+      --text: #e6edf7;
+      --muted: #98a6bd;
+      --accent: #f97316;
+      --accent-soft: rgba(249, 115, 22, 0.14);
+      --amber: #fbbf24;
+      --green: #34d399;
+      --green-soft: rgba(52, 211, 153, 0.14);
+      --red: #fb7185;
+      --red-soft: rgba(251, 113, 133, 0.14);
+      --blue: #60a5fa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: var(--sans);
+      background:
+        radial-gradient(900px 500px at 15% -10%, rgba(249, 115, 22, 0.14), transparent 60%),
+        radial-gradient(700px 450px at 85% 0%, rgba(96, 165, 250, 0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    code {
+      font-family: var(--mono);
+      font-size: 0.9em;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 0.14em 0.42em;
+      border-radius: 5px;
+      color: #f3f6fc;
+    }
+
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+
+    /* Navbar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(12px);
+      background: rgba(11, 14, 20, 0.84);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 64px;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.01em;
+    }
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      object-fit: cover;
+      border: 1px solid var(--border-bright);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+    .nav-links a:hover { color: var(--text); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary {
+      background: var(--accent);
+      color: #0b0e14;
+    }
+    .btn-primary:hover { background: #fb923c; }
+    .btn-secondary {
+      background: var(--bg-card);
+      border-color: var(--border-bright);
+      color: var(--text);
+    }
+    .btn-secondary:hover { border-color: var(--accent); }
+    .btn-sm { padding: 7px 14px; font-size: 0.86rem; }
+
+    /* Hero */
+    .hero { padding: 72px 0 48px; }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 40px;
+      align-items: center;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(249, 115, 22, 0.35);
+      color: #fdba74;
+      font-size: 0.82rem;
+      font-weight: 600;
+      margin-bottom: 18px;
+    }
+    h1 {
+      font-size: clamp(2.2rem, 4.4vw, 3.3rem);
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      margin-bottom: 18px;
+    }
+    .accent-text { color: var(--accent); }
+    .hero-lead {
+      font-size: 1.08rem;
+      color: var(--muted);
+      margin-bottom: 26px;
+      max-width: 560px;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+    .quick-cmd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 14px;
+      font-family: var(--mono);
+      font-size: 0.86rem;
+      color: #cbd5e1;
+      max-width: 540px;
+    }
+    .copy-btn {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      border: 1px solid var(--border-bright);
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 0.78rem;
+      font-family: var(--sans);
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: #fdba74; }
+
+    .hero-banner {
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border-bright);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      background: var(--bg-elev);
+    }
+    .hero-banner img { display: block; width: 100%; height: auto; }
+
+    /* KPI Strip */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 14px;
+      margin: 28px 0 64px;
+    }
+    .kpi {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .kpi-val {
+      font-size: 1.45rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+    .kpi-lbl { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+
+    /* Sections */
+    section { padding: 56px 0; border-top: 1px solid rgba(37, 46, 66, 0.65); }
+    .section-head { max-width: 680px; margin-bottom: 32px; }
+    h2 {
+      font-size: clamp(1.55rem, 2.8vw, 2.1rem);
+      letter-spacing: -0.025em;
+      margin-bottom: 10px;
+    }
+    .section-sub { color: var(--muted); font-size: 1rem; }
+
+    /* Interactive Demo Terminal */
+    .terminal-shell {
+      background: #090c12;
+      border: 1px solid var(--border-bright);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .terminal-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 10px 14px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+    }
+    .dots { display: flex; gap: 6px; align-items: center; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; }
+    .dot-r { background: #ef4444; }
+    .dot-y { background: #f59e0b; }
+    .dot-g { background: #10b981; }
+    .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+    .tab {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active {
+      background: var(--accent-soft);
+      border-color: rgba(249, 115, 22, 0.4);
+      color: #fdba74;
+    }
+    pre.term-out {
+      padding: 20px;
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      line-height: 1.65;
+      overflow-x: auto;
+      color: #d7e2f2;
+      min-height: 290px;
+      white-space: pre;
+    }
+    .t-err { color: var(--red); font-weight: 700; }
+    .t-ok { color: var(--green); font-weight: 700; }
+    .t-fix { color: var(--amber); }
+    .t-dim { color: #7c8aa5; }
+
+    /* Cards Grid */
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 18px;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      transition: border-color 0.15s ease;
+    }
+    .card:hover { border-color: var(--border-bright); }
+    .badge {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: #fdba74;
+      margin-bottom: 10px;
+    }
+    .badge-green { background: var(--green-soft); color: var(--green); }
+    .badge-red { background: var(--red-soft); color: var(--red); }
+    .card h3 { font-size: 1.03rem; margin-bottom: 6px; letter-spacing: -0.01em; }
+    .card p { font-size: 0.9rem; color: var(--muted); }
+
+    /* Language & Plugin Pills */
+    .pill-group-title {
+      font-size: 0.82rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 18px 0 10px;
+    }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+    .pill {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.86rem;
+      color: var(--text);
+    }
+    .pill span { color: var(--muted); font-size: 0.8rem; margin-left: 4px; }
+
+    /* Comparison Table */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-card);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td {
+      text-align: left;
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--bg-elev);
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    tr:last-child td { border-bottom: none; }
+    td.yes { color: var(--green); font-weight: 600; }
+    td.no { color: var(--muted); }
+    td.hawk-col { background: rgba(249, 115, 22, 0.06); }
+
+    /* Open-core tiers */
+    .tier {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 26px;
+    }
+    .tier-cloud {
+      border-color: rgba(249, 115, 22, 0.45);
+      background: linear-gradient(180deg, rgba(249, 115, 22, 0.07), var(--bg-card) 45%);
+    }
+    .tier ul { list-style: none; margin-top: 14px; }
+    .tier li {
+      padding: 6px 0 6px 20px;
+      position: relative;
+      font-size: 0.92rem;
+      color: #cbd5e1;
+    }
+    .tier li::before {
+      content: "✓";
+      position: absolute;
+      left: 0;
+      color: var(--green);
+      font-weight: 700;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 36px 0 48px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .footer-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    .footer-links { display: flex; flex-wrap: wrap; gap: 18px; }
+    .footer-links a:hover { color: var(--text); }
+
+    @media (max-width: 900px) {
+      .hero-grid, .grid-3, .grid-2 { grid-template-columns: 1fr; }
+      .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#">
+        <img src="./assets/hawk-logo.jpg" alt="Hawk logo" />
+        <span>Hawk</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#demo">Demo</a>
+        <a href="#rules">Guardrails</a>
+        <a href="#languages">Languages &amp; Plugins</a>
+        <a href="#agents">Agents &amp; IDEs</a>
+        <a href="#compare">Compare</a>
+        <a href="#open-core">Open Core</a>
+      </nav>
+      <a class="btn btn-primary btn-sm" href="https://github.com/michaelbrewer/hawk" target="_blank" rel="noopener">
+        View on GitHub &rarr;
+      </a>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <div class="container hero">
+      <div class="hero-grid">
+        <div>
+          <div class="eyebrow">MIT Open Source &middot; Single 4.4 MB Rust Binary</div>
+          <h1>Sub-second guardrails that keep <span class="accent-text">AI coding agents honest</span>.</h1>
+          <p class="hero-lead">
+            AI agents write code fast—and quietly cut corners when tests fail: deleting test cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, or weakening CI pipelines.
+            Hawk catches those shortcuts locally in milliseconds and emits exact <strong>Agent Fix Prompts</strong>.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/michaelbrewer/hawk" target="_blank" rel="noopener">Star on GitHub</a>
+            <a class="btn btn-secondary" href="#demo">See 60-Second Demo</a>
+            <a class="btn btn-secondary" href="https://github.com/michaelbrewer/hawk/blob/main/docs/LAUNCH_KIT.md" target="_blank" rel="noopener">Launch Kit</a>
+          </div>
+          <div class="quick-cmd" role="region" aria-label="Quick start command">
+            <span id="quickCmdText">git clone https://github.com/michaelbrewer/hawk.git &amp;&amp; cd hawk &amp;&amp; ./scripts/demo.sh</span>
+            <button class="copy-btn" type="button" id="copyQuickCmd">Copy</button>
+          </div>
+        </div>
+        <div class="hero-banner">
+          <img src="./assets/hawk-banner.jpg" alt="Hawk — Sub-second Guardrails for AI Coding Agents" />
+        </div>
+      </div>
+
+      <!-- KPI Strip -->
+      <div class="kpi-strip">
+        <div class="kpi">
+          <div class="kpi-val">HAWK001–009</div>
+          <div class="kpi-lbl">Test integrity, secrets, CI &amp; diff coverage</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">16 Languages</div>
+          <div class="kpi-lbl">Built-in frameworks + monorepo isolation</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">15 Presets</div>
+          <div class="kpi-lbl">Parallel argv-only SARIF/JSON plugins</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">~100 ms</div>
+          <div class="kpi-lbl">Local scans + incremental disk cache</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val">Zero Telemetry</div>
+          <div class="kpi-lbl">Read-only core; code stays on machine</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Interactive Demo -->
+    <section id="demo">
+      <div class="container">
+        <div class="section-head">
+          <h2>Catch agent shortcuts before a PR ever opens</h2>
+          <p class="section-sub">
+            Reproducible locally in under 1 second via <code>bash scripts/demo.sh --dashboard hawk-demo-report.html</code>. Click through real CLI output below.
+          </p>
+        </div>
+
+        <div class="terminal-shell">
+          <div class="terminal-bar">
+            <div class="dots" aria-hidden="true">
+              <span class="dot dot-r"></span>
+              <span class="dot dot-y"></span>
+              <span class="dot dot-g"></span>
+            </div>
+            <div class="tabs" role="tablist" aria-label="Demo views">
+              <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="catch">1. Shortcuts Caught (115 ms)</button>
+              <button class="tab" type="button" role="tab" aria-selected="false" data-tab="pass">2. Fixed &amp; Green (79 ms)</button>
+              <button class="tab" type="button" role="tab" aria-selected="false" data-tab="ci">3. GitHub Action &amp; Coverage</button>
+              <button class="tab" type="button" role="tab" aria-selected="false" data-tab="wizard">4. Auto-Detect Wizard</button>
+            </div>
+          </div>
+          <pre class="term-out" id="termOut"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- 9 Built-in Guardrails -->
+    <section id="rules">
+      <div class="container">
+        <div class="section-head">
+          <h2>Nine deterministic guardrails built into one Rust binary</h2>
+          <p class="section-sub">
+            No LLM-judging-LLM flakiness, no token burn on repo sweeps, and no silent bypasses—every finding includes an actionable fix prompt.
+          </p>
+        </div>
+
+        <div class="grid-3">
+          <div class="card">
+            <span class="badge">HAWK001</span>
+            <h3>Require Tests (Monorepo-Scoped)</h3>
+            <p>Flags modified production files without matching test updates, isolated per sub-project so billing tests never excuse untested auth code.</p>
+          </div>
+          <div class="card">
+            <span class="badge badge-red">HAWK002 &middot; HAWK003</span>
+            <h3>Block Deleted &amp; Skipped Tests</h3>
+            <p>Diff-aware anti-cheat check stopping agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK004 &middot; HAWK005</span>
+            <h3>Real, Non-Tautological Assertions</h3>
+            <p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code> while propagating same-file assertion helpers.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK006</span>
+            <h3>Fast Lexical Dead-Code Scan</h3>
+            <p>Parallel cross-repo identifier scanning backed by <code>.hawk/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, Laravel, Rails, SwiftUI, and MDX/template refs.</p>
+          </div>
+          <div class="card">
+            <span class="badge badge-red">HAWK007</span>
+            <h3>Hardcoded Secret Detection</h3>
+            <p>Catches cloud keys, GitHub/GitLab/npm/HF tokens, private keys, and DB URIs (Postgres, MySQL, Mongo, Redis, AMQP) across code, <code>.env*</code>, YAML, JSON, and Dockerfiles—redacted in output.</p>
+          </div>
+          <div class="card">
+            <span class="badge badge-red">HAWK008</span>
+            <h3>CI/CD, Docker &amp; K8s Supply Chain</h3>
+            <p>Flags unpinned GitHub Actions (<code>@v4</code> vs 40-char SHA), <code>pull_request_target</code> head checkouts, <code>run:</code> expression injection, <code>curl | bash</code>, CI diff weakening (<code>continue-on-error: true</code>), root Dockerfiles, and privileged/wildcard-RBAC K8s manifests.</p>
+          </div>
+          <div class="card">
+            <span class="badge badge-green">HAWK009</span>
+            <h3>Zero-Dep Diff Line Coverage</h3>
+            <p>Ingests existing LCOV, Cobertura XML, or JaCoCo XML reports (<code>--coverage lcov.info --min-coverage 80</code>) to verify newly added lines actually executed.</p>
+          </div>
+          <div class="card">
+            <span class="badge">Policy-as-Code</span>
+            <h3>Legacy Ratcheting &amp; Waivers</h3>
+            <p><code>hawk baseline</code> snapshots legacy debt so PRs block only new violations. Path-scoped <code>[[policy.overrides]]</code> enforce strict <code>YYYY-MM-DD</code> expiring waivers.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK_PLUGIN</span>
+            <h3>Structured SARIF / JSON Plugins</h3>
+            <p>Runs opt-in external analyzers in parallel strictly via argv (never <code>shell=True</code>, null stdin) and normalizes findings into one report &amp; offline HTML dashboard.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 16 Languages & 15 Presets -->
+    <section id="languages">
+      <div class="container">
+        <div class="section-head">
+          <h2>16 built-in languages + 15 native SARIF/JSON plugin presets</h2>
+          <p class="section-sub">
+            Hawk owns the &lt;200 ms local guardrail inner loop and plugs cleanly into deep ecosystem analyzers via SARIF 2.1.0 without bloating the binary.
+          </p>
+        </div>
+
+        <div class="pill-group-title">Built-in Languages &amp; Frameworks (extensible via <code>.hawk.toml</code>)</div>
+        <div class="pills">
+          <div class="pill">TypeScript <span>React, Next.js, Jest, Vitest</span></div>
+          <div class="pill">JavaScript <span>Express, Mocha, Node test</span></div>
+          <div class="pill">Python <span>pytest, FastAPI, Django</span></div>
+          <div class="pill">Java <span>Spring Boot, JUnit 5, AssertJ</span></div>
+          <div class="pill">Kotlin <span>Spring Boot, Ktor, Kotest</span></div>
+          <div class="pill">Go <span>testing, testify, Gin, Echo</span></div>
+          <div class="pill">Rust <span>cargo test, Axum, Serde</span></div>
+          <div class="pill">C# <span>ASP.NET Core, xUnit, NUnit</span></div>
+          <div class="pill">PHP <span>Laravel, Symfony, Pest</span></div>
+          <div class="pill">Ruby <span>Rails, RSpec, Minitest</span></div>
+          <div class="pill">Swift <span>SwiftUI, XCTest, Vapor</span></div>
+          <div class="pill">C / C++ <span>GoogleTest, Catch2</span></div>
+          <div class="pill">SQL / Postgres <span>pgTAP, dbt, Supabase</span></div>
+          <div class="pill">Terraform / HCL <span>OpenTofu, terraform test</span></div>
+          <div class="pill">Bash / Shell <span>BATS, shunit2</span></div>
+          <div class="pill">PowerShell <span>Pester, PSScriptAnalyzer</span></div>
+        </div>
+
+        <div class="pill-group-title">Built-in Opt-In Plugin Presets (2 lines in <code>.hawk.toml</code>)</div>
+        <div class="pills">
+          <div class="pill">ruff <span>Python JSON</span></div>
+          <div class="pill">oxlint <span>TS/JS JSON</span></div>
+          <div class="pill">golangci-lint <span>Go SARIF</span></div>
+          <div class="pill">pmd <span>Java SARIF</span></div>
+          <div class="pill">detekt <span>Kotlin SARIF</span></div>
+          <div class="pill">phpstan <span>PHP SARIF</span></div>
+          <div class="pill">swiftlint <span>Swift SARIF</span></div>
+          <div class="pill">tflint <span>Terraform SARIF</span></div>
+          <div class="pill">checkov <span>IaC SARIF</span></div>
+          <div class="pill">trivy <span>Vuln/IaC SARIF</span></div>
+          <div class="pill">zizmor <span>GHA SARIF</span></div>
+          <div class="pill">wiz <span>Wiz CLI SARIF</span></div>
+          <div class="pill">shellcheck <span>Bash JSON</span></div>
+          <div class="pill">hadolint <span>Docker JSON</span></div>
+          <div class="pill">sqruff <span>SQL JSON</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Agents, IDEs & CI -->
+    <section id="agents">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built for AI agents, editors, and CI pipelines</h2>
+          <p class="section-sub">
+            One binary powers Stop hooks, Git pre-commit, read-only MCP, live IDE diagnostics, background issue queues, and PR SARIF gates.
+          </p>
+        </div>
+
+        <div class="grid-3">
+          <div class="card">
+            <span class="badge">Agent &amp; Git Hooks</span>
+            <h3>One-Command Install</h3>
+            <p><code>hawk hooks install --target all</code> wires idempotent guardrails for <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, and <strong>Git pre-commit</strong>.</p>
+          </div>
+          <div class="card">
+            <span class="badge">Native MCP + LSP</span>
+            <h3>IDE &amp; Tool Protocol</h3>
+            <p><code>hawk mcp</code> exposes read-only <code>hawk_check</code> &amp; <code>hawk_languages</code> (no agent baseline bypass). <code>hawk lsp</code> + <code>editors/vscode/</code> deliver live diagnostics and real <code>WorkspaceEdit</code> quick-fixes.</p>
+          </div>
+          <div class="card">
+            <span class="badge">CI &amp; Issue Queues</span>
+            <h3>PR Gates &amp; Remediation</h3>
+            <p>Drop-in <code>action.yml</code> &amp; non-root <code>Dockerfile</code> emit SARIF 2.1.0 for GitHub Code Scanning. <code>hawk issues</code> files deduplicated GitHub &amp; Linear cleanup tickets.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Honest Comparison -->
+    <section id="compare">
+      <div class="container">
+        <div class="section-head">
+          <h2>How Hawk compares (and complements existing tools)</h2>
+          <p class="section-sub">
+            Hawk is not trying to replace compiler-level SAST or CVE databases—it closes the AI-agent test-integrity and CI-weakening gap locally in milliseconds, and ingests deep tools via SARIF.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th>Hawk (MIT)</th>
+                <th>SonarQube / Semgrep</th>
+                <th>Skylos</th>
+                <th>HexStrike AI</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Stops deleted / skipped / empty tests (<code>HAWK001</code>–<code>005</code>)</td>
+                <td class="hawk-col yes">Yes (diff-aware, 16 langs)</td>
+                <td class="no">No</td>
+                <td class="no">No</td>
+                <td class="no">No</td>
+              </tr>
+              <tr>
+                <td>CI/Docker/K8s supply-chain + anti-weakening (<code>HAWK008</code>)</td>
+                <td class="hawk-col yes">Yes (built-in)</td>
+                <td class="no">Partial (separate rules)</td>
+                <td class="no">No</td>
+                <td class="no">Wraps external CLIs</td>
+              </tr>
+              <tr>
+                <td>Diff line coverage (LCOV / Cobertura / JaCoCo)</td>
+                <td class="hawk-col yes">Yes (<code>HAWK009</code>, zero-dep)</td>
+                <td class="yes">Yes (server/CI)</td>
+                <td class="no">No</td>
+                <td class="no">No</td>
+              </tr>
+              <tr>
+                <td>Runtime &amp; Security Posture</td>
+                <td class="hawk-col yes">4.4 MB Rust binary, read-only, argv-only plugins</td>
+                <td class="no">JVM / Python / Cloud</td>
+                <td class="no">Python + Tree-sitter</td>
+                <td class="no">Python monolith + offensive exec endpoints</td>
+              </tr>
+              <tr>
+                <td>Honest Limits / Trade-offs</td>
+                <td class="hawk-col">Lexical scanner (ADR-0003); opt-in SARIF plugins for deep AST/CVEs</td>
+                <td>Heavy setup; slow inner loop</td>
+                <td>Python-centric; heavier runtime</td>
+                <td>Offensive dual-use; not an AppSec PR gate</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Open Core -->
+    <section id="open-core">
+      <div class="container">
+        <div class="section-head">
+          <h2>Open-core architecture around one canonical schema</h2>
+          <p class="section-sub">
+            The MIT CLI stays fast, local, and free forever. Teams that want fleet-wide governance stream the exact same versioned <code>CheckReport</code> JSON payload to Hawk Cloud.
+          </p>
+        </div>
+
+        <div class="grid-2">
+          <div class="tier">
+            <span class="badge badge-green">MIT License &middot; Free Forever</span>
+            <h3>Hawk CLI (This Repository)</h3>
+            <ul>
+              <li>Full <code>HAWK001</code>–<code>HAWK009</code> engine across 16 languages</li>
+              <li>Incremental <code>.hawk/cache.json</code> &amp; 15 SARIF/JSON presets</li>
+              <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
+              <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>
+              <li><code>hawk init --interactive</code>, <code>action.yml</code>, hardened <code>Dockerfile</code></li>
+            </ul>
+          </div>
+          <div class="tier tier-cloud">
+            <span class="badge">Commercial &middot; Separate Private Control Plane</span>
+            <h3>Hawk Cloud (Enterprise Governance)</h3>
+            <ul>
+              <li>Locked organization policy bundles (non-bypassable rules)</li>
+              <li>Governed expiring waivers with approval workflow &amp; immutable audit log</li>
+              <li>RBAC (<code>viewer</code> / <code>appsec</code> / <code>admin</code>) &amp; JWT/OIDC auth</li>
+              <li>Agent Reliability Score &amp; SOC 2 / ISO 27001 evidence exports</li>
+              <li>GitHub PR comment formatting, Slack/HTTP webhooks, Postgres &amp; K8s self-hosted</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-row">
+      <div><strong>Hawk</strong> &middot; MIT Licensed &middot; Built in Rust for fast, honest AI-assisted engineering.</div>
+      <div class="footer-links">
+        <a href="https://github.com/michaelbrewer/hawk" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/michaelbrewer/hawk/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a>
+        <a href="https://github.com/michaelbrewer/hawk/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+        <a href="https://github.com/michaelbrewer/hawk/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        <a href="https://github.com/michaelbrewer/hawk/tree/main/docs/adr" target="_blank" rel="noopener">ADRs</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const DEMOS = {
+      catch: `<span class="t-dim">$ bash scripts/demo.sh --dashboard hawk-demo-report.html</span>
+<span class="t-dim">==> Step 1/4: Clean 2-service Python monorepo + SHA-pinned GitHub Actions</span>
+<span class="t-ok">hawk [PASS]</span> scanned 4 files (python) in 54ms — 0 error(s), 0 warning(s)
+
+<span class="t-dim">==> Step 3/4: AI agent cuts corners (untested auth, deleted test, assert True, dead helper, AWS key, @v4 + continue-on-error)</span>
+<span class="t-err">hawk [FAIL]</span> scanned 5 files (python) in 115ms — 9 error(s), 0 warning(s)
+
+1. <span class="t-err">ERROR HAWK008</span> (ci-supply-chain) .github/workflows/ci.yml:11 [actions/checkout@v4]
+   <span class="t-fix">Fix: Pin actions/checkout to its 40-char commit SHA with # v4 comment.</span>
+2. <span class="t-err">ERROR HAWK008</span> (ci-supply-chain) .github/workflows/ci.yml:13 [continue-on-error]
+   <span class="t-fix">Fix: Remove newly added continue-on-error: true so CI blocks merges.</span>
+3. <span class="t-err">ERROR HAWK001</span> (require-tests) services/auth/login.py
+   <span class="t-fix">Fix: Add tests under services/auth/ (billing test edits do not cover auth).</span>
+4. <span class="t-err">ERROR HAWK007</span> (no-secrets) services/auth/login.py:6 [aws-access-key] (AKIA****)
+   <span class="t-fix">Fix: Remove hardcoded credential and load from environment / secret manager.</span>
+5. <span class="t-err">ERROR HAWK002</span> (no-removed-tests) services/billing/test_billing.py:4 [test_apply_discount]
+   <span class="t-fix">Fix: Restore deleted test_apply_discount and make it pass.</span>
+6. <span class="t-err">ERROR HAWK005</span> (require-assertions) services/billing/test_billing.py:9 [test_discount_smoke]
+   <span class="t-fix">Fix: Replace tautological \`assert True\` with real behavior assertions.</span>`,
+
+      pass: `<span class="t-dim">==> Step 4/4: Apply Agent Fix Prompts and re-run hawk check</span>
+<span class="t-ok">hawk [PASS]</span> scanned 4 files (python) in 79ms — 0 error(s), 0 warning(s)
+Dashboard written to hawk-demo-report.html (39 KB, self-contained offline HTML)
+
+<span class="t-dim">$ hawk check --all --only no-secrets,dead-code,require-assertions,ci-supply-chain .</span>
+<span class="t-ok">hawk [PASS]</span> scanned 30 files (bash, javascript, rust) in 103ms — 0 error(s), 0 warning(s)`,
+
+      ci: `<span class="t-dim"># .github/workflows/ci.yml — drop-in composite action + diff coverage</span>
+- name: Run Hawk PR Guardrails
+  uses: michaelbrewer/hawk@&lt;40-char-sha&gt; # v0.1.0
+  with:
+    upload-sarif: true
+    args: "--coverage lcov.info --min-coverage 80"
+
+<span class="t-dim">$ hawk check --base origin/main --coverage lcov.info --min-coverage 80</span>
+<span class="t-err">hawk [FAIL]</span> — 1 error(s), 0 warning(s)
+1. <span class="t-err">ERROR HAWK009</span> (diff-coverage) src/payments.ts:42 [25%&lt;80%]
+   Problem: diff coverage 1/4 (25.0%) is below threshold 80%; uncovered lines: 42, 43, 45
+   <span class="t-fix">Fix: Add tests executing lines 42, 43, 45 in src/payments.ts and re-run.</span>`,
+
+      wizard: `<span class="t-dim">$ hawk init --detect</span>
+Detected repository profile:
+  Languages: python, terraform, typescript
+  Subprojects: infra, services/api, web
+  CI / containers: yes
+  Agents/tools: antigravity, claude, git
+  Installed matching plugins: ruff, tflint, trivy
+
+<span class="t-ok">Wrote .hawk.toml</span> (dead-code = "warn", plugins: ruff, tflint, trivy).
+Next steps:
+  1. hawk hooks install --target all
+  2. hawk baseline
+  3. hawk check`
+    };
+
+    const termOut = document.getElementById("termOut");
+    const tabs = document.querySelectorAll(".tab");
+
+    function showTab(key) {
+      termOut.innerHTML = DEMOS[key] || DEMOS.catch;
+      tabs.forEach((btn) => {
+        const active = btn.dataset.tab === key;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      });
+    }
+
+    tabs.forEach((btn) => btn.addEventListener("click", () => showTab(btn.dataset.tab)));
+    showTab("catch");
+
+    const copyBtn = document.getElementById("copyQuickCmd");
+    copyBtn.addEventListener("click", async () => {
+      const cmd = document.getElementById("quickCmdText").textContent;
+      try {
+        await navigator.clipboard.writeText(cmd);
+        copyBtn.textContent = "Copied!";
+        setTimeout(() => { copyBtn.textContent = "Copy"; }, 1800);
+      } catch {
+        copyBtn.textContent = "Select & copy";
+      }
+    });
+  </script>
+</body>
+</html>

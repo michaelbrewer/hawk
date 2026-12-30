@@ -4,6 +4,8 @@
 
 **Fast, zero-config Rust guardrails that keep AI coding agents honest.**
 
+[Live Website &amp; Interactive Demo](https://michaelbrewer.github.io/hawk/) · [60-Second Launch Kit](docs/LAUNCH_KIT.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
 AI coding agents are great at shipping code quickly—and notorious for cutting corners when tests fail: skipping tests, deleting failing cases, writing assertion-free "smoke" tests, or leaving dead helper functions behind.
 
 **Hawk** runs locally in milliseconds with zero runtime dependencies, catches those shortcuts deterministically, and emits **actionable fix prompts** designed to be fed straight back to an AI coding agent—along with a self-contained offline HTML dashboard and a canonical JSON report schema.
