@@ -1,0 +1,65 @@
+---
+title: Integrations
+description: Agent hooks, Git pre-commit, GitHub Actions, GitLab CI, MCP, LSP, and issue queues.
+---
+
+# Integrations
+
+Run `hawk hooks install --target all`, or pick `antigravity`, `claude`, `cursor`, `grok`, `codex`, `gemini`, `copilot`, or `git`. Existing hook files are merged in place. Re-running install is idempotent. Older Hawk entries that invoked plain `hawk check` are upgraded to the enforcing adapters below.
+
+Stop / AfterAgent adapters print the host continue payload and Hawk fix prompts when findings remain. They fail open if `hawk check` itself cannot run, and they honor each host's loop guard.
+
+## Agent and Git hooks
+
+- **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`. On failure the adapter returns `{"decision":"continue","reason":"..."}`.
+- **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk hook-stop --agent claude`). The adapter returns `{"decision":"block","reason":"..."}`.
+- **Cursor:** `.cursor/hooks.json` (`stop` hook running `hawk hook-stop --agent cursor`) + `.cursor/rules/hawk.mdc`. Cursor continues only when the hook prints a non-empty `followup_message`.
+- **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` + `Stop`) + `.grok/rules/hawk.md`. The Terminal UI loads every `*.md` in `.grok/rules/`; a compatibility copy is also written to `.grok/hawk-agent.md`. Trust the folder with `/hooks-trust` before project hooks run. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate, and `Stop` stdout is ignored, so Hawk denies `git commit` / `git push` on `PreToolUse` when the working-tree `hawk check` fails. The PreToolUse hook sets `failClosed`. Agents Window / Grok Build desktop also get a Cursor-style `stop` hook in `.cursor/hooks.json`.
+- **OpenAI Codex:** `.codex/hooks.json` (`Stop` hook running `hawk hook-stop --agent codex`). Review and trust the hook with `/hooks` before Codex will run it.
+- **Gemini CLI:** `.gemini/settings.json` (`AfterAgent` hook running `hawk hook-stop --agent gemini`). On failure the adapter returns `{"decision":"deny","reason":"..."}`. Gemini ignores project hooks until the folder is trusted (`GEMINI_CLI_TRUST_WORKSPACE=true` or the interactive trust prompt).
+- **GitHub Copilot coding agent / CLI:** `.github/hooks/hawk.json` (`sessionStart` installs a checksum-verified Hawk binary when missing; `agentStop` runs `hawk hook-stop --agent copilot`), Hawk rules appended to `.github/copilot-instructions.md`, and `.github/workflows/copilot-setup-steps.yml` when that file is not already present.
+- **Git:** `.git/hooks/pre-commit` (`hawk check --staged`)
+
+## GitHub Actions
+
+```yaml
+- name: Run Hawk PR Guardrails
+  uses: michaelbrewer/hawk@3208a1769407ae630aee4e69e2b82d977ec147ad # v0.2.0
+  with:
+    upload-sarif: true
+```
+
+The Action runs `hawk check --base <pr-base>`, which enforces `HAWK010`. Pin third-party actions to a 40-character SHA.
+
+## GitLab CI
+
+Copy [`templates/hawk.gitlab-ci.yml`](https://github.com/michaelbrewer/hawk/blob/main/templates/hawk.gitlab-ci.yml) into your pipeline, or include it remotely:
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/michaelbrewer/hawk/main/templates/hawk.gitlab-ci.yml
+```
+
+The same job is packaged as a GitLab CI/CD component in [`templates/hawk.yml`](https://github.com/michaelbrewer/hawk/blob/main/templates/hawk.yml). Use the remote include from this GitHub repository until the component is published to a GitLab instance.
+
+## MCP and LSP
+
+```bash
+hawk mcp
+hawk lsp
+```
+
+`hawk mcp` is a read-only newline-delimited JSON-RPC 2.0 stdio server exposing `hawk_check` and `hawk_languages`. Baselining stays a human CLI action. Workspace plugins stay disabled unless `HAWK_TRUST_PLUGINS=1`.
+
+`hawk lsp` publishes diagnostics on open/change/save and offers `WorkspaceEdit` quick-fixes. Editor setup lives in [`editors/vscode/`](https://github.com/michaelbrewer/hawk/blob/main/editors/vscode/README.md).
+
+## Issue queues
+
+```bash
+hawk issues --max 5
+hawk issues --format json
+hawk issues --provider github --create
+hawk issues --provider linear --team <TEAM_ID> --create
+```
+
+Drafts are deduplicated with `<!-- hawk-issue-key: ... -->`. GitHub uses the `gh` CLI. Linear uses `LINEAR_API_KEY`.

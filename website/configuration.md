@@ -1,0 +1,88 @@
+---
+title: Configuration
+description: .hawk.toml checks, ignores, policy overrides, frameworks, custom languages, and plugins.
+---
+
+# Configuration
+
+Hawk runs with zero config. `hawk init` writes a starter `.hawk.toml`. `hawk init --detect` fills languages, monorepo roots, and installed plugins.
+
+## Checks and ignores
+
+```toml
+ignore = [
+  "generated/",
+]
+
+[checks]
+require_tests = true
+no_removed_tests = true
+require_assertions = true
+dead_code = true
+no_secrets = true
+ci_supply_chain = true
+tamper_detection = true
+test_integrity = true
+test_settings = true
+test_special_casing = true
+python_analyzers = true
+silenced_checks = true
+```
+
+`HAWK017` invokes already-installed local analyzers and skips any tool that is not on `PATH`. It does not install Ruff or ty.
+
+On diff scans, `HAWK010` evaluates this file against the base revision. A working-tree edit that disables a check or adds an ignore is itself a finding, and the rest of the scan keeps the base policy.
+
+## Policy, baselines, and waivers
+
+```toml
+[policy]
+baseline_file = ".hawk-baseline.json"
+
+[policy.rules]
+dead-code = "warn"
+
+[[policy.overrides]]
+paths = ["legacy/**"]
+owner = "platform-team"
+reason = "JIRA-1234 legacy cleanup"
+expires = "2027-06-01"
+[policy.overrides.rules]
+require-tests = "warn"
+dead-code = "off"
+```
+
+1. Run `hawk baseline` once to commit `.hawk-baseline.json`.
+2. On every PR, `hawk check --base origin/main` blocks only new violations.
+3. Waivers need a strict `YYYY-MM-DD` `expires` date.
+
+## Frameworks and custom languages
+
+```toml
+[frameworks.python]
+entrypoint_annotations = ["@my_app.task"]
+
+[[custom_languages]]
+# See `hawk init` output and src/lang.rs for the full LanguageSpec shape.
+```
+
+Built-in languages: TypeScript, JavaScript, Python, Java, Kotlin, C#, Go, Rust, PHP, C/C++, SQL (Postgres), Terraform (HCL), Swift, Ruby, Bash/Shell, and PowerShell.
+
+## Plugins
+
+```toml
+[[plugins]]
+name = "ruff"
+
+[[plugins]]
+name = "vulture"
+command = "vulture"
+args = ["src"]
+languages = ["python"]
+```
+
+Plugins execute argv-only, never through a shell. Treat `[[plugins]]` as a trust boundary when scanning untrusted repositories.
+
+## Cache
+
+Hawk writes `.hawk/cache.json`. Disable it with `--no-cache`. The cache is a local speedup, not an integrity attestation.
