@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Added
 - **`HAWK010` (`tamper-detection`):** diff-aware check that flags disabled `[checks]`, new `ignore` entries, downgraded `[policy.rules]`, added or expanded waivers, baseline entries that suppress findings in the same diff, new `hawk:ignore` comments, and deleted or weakened Hawk hook/CI runners (`--skip`, `--only`, `|| true`, `fail-on-error: false`).
 - Diff scans evaluate checks, ignores, policy, frameworks, and baseline against the **base revision** so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off; the GitHub Action enforces it via `hawk check --base <pr-base>`.
