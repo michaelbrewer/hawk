@@ -26,7 +26,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Run guardrail checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection)
+    /// Run guardrail checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review)
     Check {
         /// Repository or directory path to scan
         #[arg(default_value = ".")]
@@ -44,7 +44,7 @@ enum Commands {
         #[arg(long)]
         all: bool,
 
-        /// Run only specific checks (comma-separated: require-tests,no-removed-tests,require-assertions,dead-code,no-secrets,ci-supply-chain,tamper-detection)
+        /// Run only specific checks (comma-separated: require-tests,no-removed-tests,require-assertions,dead-code,no-secrets,ci-supply-chain,tamper-detection,backend-exposure,agent-config,dependency-review)
         #[arg(long, value_delimiter = ',')]
         only: Option<Vec<String>>,
 
@@ -224,10 +224,10 @@ enum Commands {
         path: PathBuf,
     },
 
-    /// Internal adapter invoked by Grok `PreToolUse` before `git commit`
+    /// Internal adapter invoked by agent pre-tool / before-shell hooks
     #[command(name = "hook-pretool", hide = true)]
     HookPretool {
-        /// Agent protocol to speak on stdout (currently `grok`)
+        /// Agent protocol to speak on stdout (`claude`, `cursor`, `grok`, `codex`, `gemini`, `copilot`)
         #[arg(long, value_enum)]
         agent: hooks::StopAgent,
 
@@ -684,21 +684,18 @@ fn main() -> ExitCode {
         Commands::HookStop { agent, path } => run_stop_hook(agent, path),
 
         Commands::HookPretool { agent, path } => {
-            if agent != hooks::StopAgent::Grok {
-                eprintln!("hawk error: hook-pretool currently supports only --agent grok");
-                println!("{{}}");
-                return ExitCode::SUCCESS;
-            }
             let mut stdin_buf = String::new();
             let _ = io::stdin().read_to_string(&mut stdin_buf);
-            if !hooks::grok_pretool_is_git_commit(&stdin_buf) {
-                println!("{{}}");
-                return ExitCode::SUCCESS;
-            }
-            let report = run_hook_check(&stdin_buf, path, true);
+            let report = if agent == hooks::StopAgent::Grok
+                && hooks::grok_pretool_is_git_commit(&stdin_buf)
+            {
+                run_hook_check(&stdin_buf, path, true)
+            } else {
+                None
+            };
             println!(
                 "{}",
-                hooks::format_grok_pretool_response(&stdin_buf, report.as_ref())
+                hooks::format_pretool_response(agent, &stdin_buf, report.as_ref())
             );
             ExitCode::SUCCESS
         }

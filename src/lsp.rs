@@ -703,6 +703,10 @@ fn scan_single_file(
         findings.extend(crate::ci_sec::scan_ci_and_containers(&rel_path, content));
     }
 
+    if cfg.checks.backend_exposure && crate::exposure::is_exposure_scan_path(&rel_path) {
+        findings.extend(crate::exposure::scan_exposure(&rel_path, content, true));
+    }
+
     if cfg.checks.require_assertions
         && let Some(lang) = lang
         && (lang.is_test_file(&rel_path) || lang.inline_tests)

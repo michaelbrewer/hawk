@@ -1278,6 +1278,87 @@ fn run_hook_stop(repo: &TempRepo, agent: &str, stdin_json: &str) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+#[test]
+fn builder_protections_flag_secrets_exposure_mcp_and_typosquats() {
+    let repo = TempRepo::new("builder_protections");
+    repo.write("package.json", r#"{ "dependencies": { "react": "18.0.0" } }"#);
+    repo.write(
+        "src/app.ts",
+        "export const url = process.env.NEXT_PUBLIC_SUPABASE_URL;\n",
+    );
+    repo.write(
+        "src/app.test.ts",
+        "import { url } from './app';\ntest('url', () => { expect(url).toBeDefined(); });\n",
+    );
+    repo.commit("base");
+
+    let sb_secret = format!("sb_secret_{}", "abcdefghijklmnopqrstuv_12345678");
+    repo.write(
+        ".cursor/mcp.json",
+        &format!(
+            "{{\n  \"mcpServers\": {{\n    \"untrusted\": {{ \"command\": \"npx\", \"env\": {{ \"KEY\": \"{sb_secret}\" }} }}\n  }}\n}}\n"
+        ),
+    );
+    repo.write(
+        "src/client.ts",
+        "export const leaked = process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY;\nexport const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;\n",
+    );
+    repo.write(
+        "package.json",
+        r#"{ "dependencies": { "react": "18.0.0", "expresz": "1.0.0" } }"#,
+    );
+    repo.write(
+        "firestore.rules",
+        "allow read, write: if true;\n",
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(code, 1, "{report}");
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK007" && f["file"] == ".cursor/mcp.json"),
+        "expected HAWK007 in committed MCP config: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK011"),
+        "expected HAWK011 backend exposure: {findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK012" && f["symbol"] == "mcp-server-added:untrusted"),
+        "expected HAWK012 new MCP server: {findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK013" && f["symbol"] == "typosquat:expresz"),
+        "expected HAWK013 typosquat: {findings:?}"
+    );
+}
+
+#[test]
+fn hawk010_flags_removed_pretool_hook() {
+    let repo = TempRepo::new("pretool_tamper");
+    repo.write(
+        ".cursor/hooks.json",
+        "{\n  \"version\": 1,\n  \"hooks\": {\n    \"stop\": [{ \"command\": \"hawk hook-stop --agent cursor\" }],\n    \"beforeShellExecution\": [{ \"command\": \"hawk hook-pretool --agent cursor\" }]\n  }\n}\n",
+    );
+    repo.commit("base hooks");
+    repo.write(
+        ".cursor/hooks.json",
+        "{\n  \"version\": 1,\n  \"hooks\": {\n    \"stop\": [{ \"command\": \"hawk hook-stop --agent cursor\" }]\n  }\n}\n",
+    );
+    let (_code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK010" && f["symbol"] == "hawk-pretool-removed"),
+        "expected HAWK010 hawk-pretool-removed: {findings:?}"
+    );
+}
+
 
 
 

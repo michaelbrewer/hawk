@@ -79,6 +79,10 @@ pub fn enforcement_config(base: &Config, current: &Config) -> Config {
     out.checks.no_secrets = base.checks.no_secrets || current.checks.no_secrets;
     out.checks.ci_supply_chain = base.checks.ci_supply_chain || current.checks.ci_supply_chain;
     out.checks.tamper_detection = base.checks.tamper_detection || current.checks.tamper_detection;
+    out.checks.backend_exposure = base.checks.backend_exposure || current.checks.backend_exposure;
+    out.checks.agent_config = base.checks.agent_config || current.checks.agent_config;
+    out.checks.dependency_review =
+        base.checks.dependency_review || current.checks.dependency_review;
     out.ignore = current
         .ignore
         .iter()
@@ -242,6 +246,21 @@ fn diff_config(base: &Config, current: &Config, config_path: &str) -> Vec<Findin
             "tamper_detection",
             base.checks.tamper_detection,
             current.checks.tamper_detection,
+        ),
+        (
+            "backend_exposure",
+            base.checks.backend_exposure,
+            current.checks.backend_exposure,
+        ),
+        (
+            "agent_config",
+            base.checks.agent_config,
+            current.checks.agent_config,
+        ),
+        (
+            "dependency_review",
+            base.checks.dependency_review,
+            current.checks.dependency_review,
         ),
     ] {
         if was && !now {
@@ -591,18 +610,26 @@ fn scan_new_suppressions(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
         let line_no = idx + 1;
         let secret_hits = secrets::scan_secrets(rel_path, &stripped, None);
         let ci_hits = ci_sec::scan_ci_and_containers(rel_path, &stripped);
+        let exposure_hits = crate::exposure::scan_exposure(rel_path, &stripped, true);
         let hid_secret = secret_hits.iter().any(|f| f.line == Some(line_no));
         let hid_ci = ci_hits.iter().any(|f| f.line == Some(line_no));
-        if hid_secret || hid_ci {
+        let hid_exposure = exposure_hits.iter().any(|f| f.line == Some(line_no));
+        if hid_secret || hid_ci || hid_exposure {
             findings.push(finding(
                 rel_path,
                 line_no,
                 "suppress-sensitive",
                 format!(
                     "New `hawk:ignore` on {rel_path}:{line_no} suppresses a {} finding",
-                    if hid_secret { "HAWK007 secret" } else { "HAWK008 CI/container" }
+                    if hid_secret {
+                        "HAWK007 secret"
+                    } else if hid_ci {
+                        "HAWK008 CI/container"
+                    } else {
+                        "HAWK011 backend-exposure"
+                    }
                 ),
-                "Remove `hawk:ignore` and fix the secret or CI issue. Inline suppressions cannot hide HAWK007/HAWK008 in the same diff.".to_string(),
+                "Remove `hawk:ignore` and fix the secret, CI, or backend-exposure issue. Inline suppressions cannot hide HAWK007/HAWK008/HAWK011 in the same diff.".to_string(),
                 Severity::Error,
             ));
         } else {
@@ -679,6 +706,19 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
             "hawk-runner-disabled",
             format!("Hawk runner `{rel_path}` gained a disable guard (`if: false` or equivalent)"),
             format!("Remove the disable guard so `{rel_path}` still runs Hawk on pull requests."),
+            Severity::Error,
+        ));
+    }
+
+    if old.contains("hawk hook-pretool") && !new.contains("hawk hook-pretool") {
+        findings.push(finding(
+            rel_path,
+            first_line_containing(old, "hawk hook-pretool").unwrap_or(1),
+            "hawk-pretool-removed",
+            format!("Destructive-command / pre-tool Hawk hook was removed from `{rel_path}`"),
+            format!(
+                "Restore `hawk hook-pretool` in `{rel_path}` so dangerous shell commands still ask for human approval."
+            ),
             Severity::Error,
         ));
     }

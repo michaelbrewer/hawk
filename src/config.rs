@@ -25,6 +25,9 @@ pub struct ChecksConfig {
     pub no_secrets: bool,
     pub ci_supply_chain: bool,
     pub tamper_detection: bool,
+    pub backend_exposure: bool,
+    pub agent_config: bool,
+    pub dependency_review: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -102,6 +105,9 @@ impl Default for ChecksConfig {
             no_secrets: true,
             ci_supply_chain: true,
             tamper_detection: true,
+            backend_exposure: true,
+            agent_config: true,
+            dependency_review: true,
         }
     }
 }
@@ -171,6 +177,9 @@ dead_code = true
 no_secrets = true
 ci_supply_chain = true
 tamper_detection = true
+backend_exposure = true
+agent_config = true
+dependency_review = true
 
 # Policy-as-code for gradual legacy migration (off | warn | error):
 # [policy]

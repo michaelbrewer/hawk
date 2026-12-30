@@ -1,3 +1,4 @@
+use crate::destructive;
 use crate::report::{CheckReport, Finding, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -12,11 +13,16 @@ const HAWK_HOOK_COMMAND_MARKERS: &[&str] = &[
 ];
 
 const CLAUDE_STOP_CMD: &str = "hawk hook-stop --agent claude";
+const CLAUDE_PRETOOL_CMD: &str = "hawk hook-pretool --agent claude";
 const CURSOR_STOP_CMD: &str = "hawk hook-stop --agent cursor";
+const CURSOR_PRETOOL_CMD: &str = "hawk hook-pretool --agent cursor";
 const GROK_STOP_CMD: &str = "hawk hook-stop --agent grok";
 const GROK_PRETOOL_CMD: &str = "hawk hook-pretool --agent grok";
 const CODEX_STOP_CMD: &str = "hawk hook-stop --agent codex";
+const CODEX_PRETOOL_CMD: &str = "hawk hook-pretool --agent codex";
 const GEMINI_STOP_CMD: &str = "hawk hook-stop --agent gemini";
+const GEMINI_PRETOOL_CMD: &str = "hawk hook-pretool --agent gemini";
+const COPILOT_PRETOOL_CMD: &str = "sh -c 'if command -v hawk >/dev/null 2>&1; then hawk hook-pretool --agent copilot; elif [ -x \"$HOME/.local/bin/hawk\" ]; then \"$HOME/.local/bin/hawk\" hook-pretool --agent copilot; else echo \"{}\"; fi'";
 const COPILOT_STOP_CMD: &str = "sh -c 'if command -v hawk >/dev/null 2>&1; then hawk hook-stop --agent copilot; elif [ -x \"$HOME/.local/bin/hawk\" ]; then \"$HOME/.local/bin/hawk\" hook-stop --agent copilot; else echo \"{}\"; fi'";
 const COPILOT_SESSION_START_CMD: &str = "sh -c 'if command -v hawk >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/hawk\" ]; then exit 0; fi; TARGET=x86_64-unknown-linux-gnu; ARCHIVE=hawk-${TARGET}.tar.gz; BASE_URL=https://github.com/michaelbrewer/hawk/releases/latest/download; DL_DIR=$(mktemp -d); curl -fsSL \"$BASE_URL/$ARCHIVE\" -o \"$DL_DIR/$ARCHIVE\" && curl -fsSL \"$BASE_URL/SHA256SUMS.txt\" -o \"$DL_DIR/SHA256SUMS.txt\" && EXPECTED=$(awk -v f=\"$ARCHIVE\" \"\\$2 == f || \\$2 == \\\"*\\\" f { print \\$1; exit }\" \"$DL_DIR/SHA256SUMS.txt\") && ACTUAL=$(sha256sum \"$DL_DIR/$ARCHIVE\" | awk \"{print \\$1}\") && [ -n \"$EXPECTED\" ] && [ \"$EXPECTED\" = \"$ACTUAL\" ] && tar -xzf \"$DL_DIR/$ARCHIVE\" -C \"$DL_DIR\" && mkdir -p \"$HOME/.local/bin\" && install -m 755 \"$DL_DIR/hawk\" \"$HOME/.local/bin/hawk\"; rm -rf \"$DL_DIR\"'";
 const ANTIGRAVITY_STOP_CMD: &str = "hawk hook-antigravity-stop";
@@ -148,6 +154,66 @@ pub fn format_stop_response(agent: StopAgent, stdin_json: &str, report: &CheckRe
 /// Allow payload used when the adapter cannot run `hawk check`.
 pub fn stop_fail_open_response() -> &'static str {
     "{}"
+}
+
+/// Ask or deny destructive commands; Grok also denies `git commit` when staged checks fail.
+pub fn format_pretool_response(
+    agent: StopAgent,
+    stdin_json: &str,
+    staged_report: Option<&CheckReport>,
+) -> String {
+    let cwd = destructive::cwd_from_hook_payload(stdin_json);
+    if let Some(command) = destructive::command_from_hook_payload(stdin_json)
+        && let Some(hit) = destructive::classify_command(&command, cwd.as_deref())
+    {
+        return format_destructive_decision(agent, &hit.reason);
+    }
+    if agent == StopAgent::Grok {
+        return format_grok_pretool_response(stdin_json, staged_report);
+    }
+    "{}".to_string()
+}
+
+fn format_destructive_decision(agent: StopAgent, reason: &str) -> String {
+    match agent {
+        StopAgent::Claude => serde_json::to_string(&json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "ask",
+                "permissionDecisionReason": reason
+            }
+        }))
+        .unwrap_or_else(|_| "{}".to_string()),
+        StopAgent::Cursor => serde_json::to_string(&json!({
+            "permission": "ask",
+            "user_message": reason,
+            "agent_message": reason
+        }))
+        .unwrap_or_else(|_| "{}".to_string()),
+        StopAgent::Grok => serde_json::to_string(&json!({
+            "decision": "ask",
+            "reason": reason
+        }))
+        .unwrap_or_else(|_| "{}".to_string()),
+        StopAgent::Codex => serde_json::to_string(&json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason
+            }
+        }))
+        .unwrap_or_else(|_| "{}".to_string()),
+        StopAgent::Copilot => serde_json::to_string(&json!({
+            "permissionDecision": "ask",
+            "permissionDecisionReason": reason
+        }))
+        .unwrap_or_else(|_| "{}".to_string()),
+        StopAgent::Gemini | StopAgent::Antigravity => serde_json::to_string(&DecisionReason {
+            decision: "deny",
+            reason: reason.to_string(),
+        })
+        .unwrap_or_else(|_| "{}".to_string()),
+    }
 }
 
 /// Deny a Grok `git commit` when staged guardrails fail; otherwise allow.
@@ -304,7 +370,16 @@ fn install_antigravity(root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn install_claude(root: &Path) -> Result<Vec<PathBuf>, String> {
-    install_nested_stop_hook(root, ".claude/settings.json", "Stop", CLAUDE_STOP_CMD, 30)
+    let mut written =
+        install_nested_stop_hook(root, ".claude/settings.json", "Stop", CLAUDE_STOP_CMD, 30)?;
+    written.extend(install_nested_stop_hook(
+        root,
+        ".claude/settings.json",
+        "PreToolUse",
+        CLAUDE_PRETOOL_CMD,
+        15,
+    )?);
+    Ok(written)
 }
 
 fn install_cursor(root: &Path) -> Result<Vec<PathBuf>, String> {
@@ -321,6 +396,14 @@ fn install_cursor(root: &Path) -> Result<Vec<PathBuf>, String> {
             "command": CURSOR_STOP_CMD,
             "timeout": 30,
             "loop_limit": CURSOR_LOOP_LIMIT
+        }),
+    );
+    let before_shell = ensure_array_field(hooks, "beforeShellExecution", &hooks_path)?;
+    upsert_flat_command_hook(
+        before_shell,
+        json!({
+            "command": CURSOR_PRETOOL_CMD,
+            "timeout": 15
         }),
     );
 
@@ -358,7 +441,16 @@ fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn install_codex(root: &Path) -> Result<Vec<PathBuf>, String> {
-    install_nested_stop_hook(root, ".codex/hooks.json", "Stop", CODEX_STOP_CMD, 30)
+    let mut written =
+        install_nested_stop_hook(root, ".codex/hooks.json", "Stop", CODEX_STOP_CMD, 30)?;
+    written.extend(install_nested_stop_hook(
+        root,
+        ".codex/hooks.json",
+        "PreToolUse",
+        CODEX_PRETOOL_CMD,
+        15,
+    )?);
+    Ok(written)
 }
 
 fn install_nested_stop_hook(
@@ -390,6 +482,15 @@ fn install_gemini(root: &Path) -> Result<Vec<PathBuf>, String> {
         Some("hawk-guardrail"),
         true,
     );
+    let before_tool = ensure_array_field(hooks, "BeforeTool", &settings_path)?;
+    upsert_named_matcher_group(
+        before_tool,
+        "run_shell_command|Shell",
+        GEMINI_PRETOOL_CMD,
+        15_000,
+        Some("hawk-destructive-guard"),
+        true,
+    );
     let written = write_json_object(&settings_path, &root_obj)?;
     Ok(vec![written])
 }
@@ -409,6 +510,16 @@ fn install_copilot(root: &Path) -> Result<Vec<PathBuf>, String> {
             "bash": COPILOT_SESSION_START_CMD,
             "command": COPILOT_SESSION_START_CMD,
             "timeoutSec": 60
+        }),
+    );
+    let pre_tool = ensure_array_field(hooks, "preToolUse", &hooks_path)?;
+    upsert_flat_command_hook(
+        pre_tool,
+        json!({
+            "type": "command",
+            "bash": COPILOT_PRETOOL_CMD,
+            "command": COPILOT_PRETOOL_CMD,
+            "timeoutSec": 15
         }),
     );
     let stop = ensure_array_field(hooks, "agentStop", &hooks_path)?;
@@ -821,7 +932,7 @@ Run `hawk check` before concluding any turn and resolve all errors:
 
 Project hooks load from `.grok/hooks/*.json` after the folder is trusted (`/hooks-trust` or `--trust`). Hawk installs `.grok/hooks/hawk.json`:
 
-- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `hawk hook-pretool --agent grok`, which denies `git commit` when `hawk check --staged` fails.
+- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `hawk hook-pretool --agent grok`, which asks before destructive commands (`git reset --hard`, `git clean`, force push, recursive deletes outside the project, schema resets) and denies `git commit` when `hawk check --staged` fails. Pattern matching is a guardrail, not a sandbox.
 - `Stop` runs `hawk hook-stop --agent grok`, which returns `{"decision":"block","reason":"..."}` with Hawk fix prompts when guardrails fail.
 
 These instructions live in `.grok/hawk-agent.md`.
@@ -977,7 +1088,7 @@ mod tests {
         fs::create_dir_all(dir.path().join(".git")).expect("create .git");
 
         let written = install_hooks(dir.path(), HookTarget::All).expect("install all hooks");
-        assert_eq!(written.len(), 13);
+        assert_eq!(written.len(), 15);
 
         let ag_hooks: Value = serde_json::from_str(
             &fs::read_to_string(dir.path().join(".agents/hooks.json")).unwrap(),
@@ -997,6 +1108,10 @@ mod tests {
             claude["hooks"]["Stop"][0]["hooks"][0]["command"],
             CLAUDE_STOP_CMD
         );
+        assert_eq!(
+            claude["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+            CLAUDE_PRETOOL_CMD
+        );
 
         let cursor: Value = serde_json::from_str(
             &fs::read_to_string(dir.path().join(".cursor/hooks.json")).unwrap(),
@@ -1004,6 +1119,10 @@ mod tests {
         .expect("valid .cursor/hooks.json");
         assert_eq!(cursor["hooks"]["stop"][0]["command"], CURSOR_STOP_CMD);
         assert_eq!(cursor["hooks"]["stop"][0]["loop_limit"], 5);
+        assert_eq!(
+            cursor["hooks"]["beforeShellExecution"][0]["command"],
+            CURSOR_PRETOOL_CMD
+        );
         assert!(dir.path().join(".cursor/rules/hawk.mdc").exists());
 
         let grok: Value = serde_json::from_str(
@@ -1036,6 +1155,10 @@ mod tests {
             codex["hooks"]["Stop"][0]["hooks"][0]["command"],
             CODEX_STOP_CMD
         );
+        assert_eq!(
+            codex["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+            CODEX_PRETOOL_CMD
+        );
 
         let gemini: Value = serde_json::from_str(
             &fs::read_to_string(dir.path().join(".gemini/settings.json")).unwrap(),
@@ -1044,6 +1167,10 @@ mod tests {
         assert_eq!(
             gemini["hooks"]["AfterAgent"][0]["hooks"][0]["command"],
             GEMINI_STOP_CMD
+        );
+        assert_eq!(
+            gemini["hooks"]["BeforeTool"][0]["hooks"][0]["command"],
+            GEMINI_PRETOOL_CMD
         );
         assert_eq!(
             gemini["hooks"]["AfterAgent"][0]["hooks"][0]["timeout"],
@@ -1055,6 +1182,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(copilot["version"], 1);
+        assert_eq!(
+            copilot["hooks"]["preToolUse"][0]["command"],
+            COPILOT_PRETOOL_CMD
+        );
         assert_eq!(
             copilot["hooks"]["agentStop"][0]["command"],
             COPILOT_STOP_CMD
@@ -1087,7 +1218,7 @@ mod tests {
     fn git_hook_skips_in_all_and_errors_when_explicit_without_git_dir() {
         let dir = TempDir::new("nogit");
         let written = install_hooks(dir.path(), HookTarget::All).expect("all skips missing .git");
-        assert_eq!(written.len(), 12);
+        assert_eq!(written.len(), 14);
         assert!(!dir.path().join(".git/hooks/pre-commit").exists());
 
         let err = install_hooks(dir.path(), HookTarget::Git).unwrap_err();
@@ -1454,5 +1585,45 @@ mod tests {
             serde_json::from_str(&format_grok_pretool_response(commit, Some(&failing))).unwrap();
         assert_eq!(denied["decision"], "deny");
         assert!(denied["reason"].as_str().unwrap().contains("Fix:"));
+    }
+
+    #[test]
+    fn pretool_asks_before_destructive_commands() {
+        let payload = r#"{"cwd":"/tmp/proj","toolInput":{"command":"git reset --hard"}}"#;
+        let grok: Value =
+            serde_json::from_str(&format_pretool_response(StopAgent::Grok, payload, None)).unwrap();
+        assert_eq!(grok["decision"], "ask");
+        let claude: Value =
+            serde_json::from_str(&format_pretool_response(StopAgent::Claude, payload, None))
+                .unwrap();
+        assert_eq!(
+            claude["hookSpecificOutput"]["permissionDecision"],
+            "ask"
+        );
+        let copilot_payload =
+            r#"{"cwd":"/tmp/proj","toolName":"bash","toolArgs":{"command":"git clean -fd"}}"#;
+        let copilot: Value = serde_json::from_str(&format_pretool_response(
+            StopAgent::Copilot,
+            copilot_payload,
+            None,
+        ))
+        .unwrap();
+        assert_eq!(copilot["permissionDecision"], "ask");
+        let cursor_payload = r#"{"cwd":"/tmp/proj","command":"git push --force origin main"}"#;
+        let cursor: Value = serde_json::from_str(&format_pretool_response(
+            StopAgent::Cursor,
+            cursor_payload,
+            None,
+        ))
+        .unwrap();
+        assert_eq!(cursor["permission"], "ask");
+        assert_eq!(
+            format_pretool_response(
+                StopAgent::Grok,
+                r#"{"toolInput":{"command":"git status"}}"#,
+                None
+            ),
+            "{}"
+        );
     }
 }

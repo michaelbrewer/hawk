@@ -103,6 +103,9 @@ fn rule_description(code: &str, check: &str) -> String {
         "HAWK008" => "CI/CD, container, or Kubernetes supply-chain security risk detected".to_string(),
         "HAWK009" => "Diff line coverage below configured threshold".to_string(),
         "HAWK010" => "Hawk policy, baseline, suppression, or runner tampering detected".to_string(),
+        "HAWK011" => "Backend exposure risk such as public secret env vars, client service-role keys, missing RLS, or open Firebase rules".to_string(),
+        "HAWK012" => "Newly added MCP server, agent skill, or loosened agent permission detected".to_string(),
+        "HAWK013" => "Newly added dependency or likely typosquat package detected".to_string(),
         _ => format!("Hawk guardrail check: {check}"),
     }
 }

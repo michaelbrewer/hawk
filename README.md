@@ -12,7 +12,7 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 
 ---
 
-## Built-in Guardrails (`HAWK001`–`HAWK010`)
+## Built-in Guardrails (`HAWK001`–`HAWK013`)
 
 | Check | Rule Code | What It Catches |
 | --- | --- | --- |
@@ -22,10 +22,13 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 | `require-assertions` | `HAWK004` | Test functions that contain no real assertion calls (propagates same-file assertion helpers). |
 | `require-assertions` | `HAWK005` | Test functions that only contain tautological/trivial assertions (e.g. `assert!(true)`, `expect(true).toBe(true)`). |
 | `dead-code` | `HAWK006` | Unreferenced functions/symbols that are not framework entrypoints, tests, or MDX/template refs. |
-| `no-secrets` | `HAWK007` | Hardcoded API keys, tokens, private keys, and DB connection strings (redacted in output; scans code + `.env`/YAML/JSON/TOML/Dockerfile). |
+| `no-secrets` | `HAWK007` | Hardcoded API keys, tokens, private keys, and DB connection strings (redacted in output; scans code + `.env`/YAML/JSON/TOML/Dockerfile, plus committed MCP configs, agent settings, and chat/transcript logs). Covers Supabase `sb_secret_` keys and `service_role` JWTs, plus common AI-provider tokens. Intentionally public keys such as Supabase anon/publishable keys are ignored. |
 | `ci-supply-chain` | `HAWK008` | Unpinned GitHub Actions (`@v4` vs 40-char SHA), `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening (`continue-on-error: true` / removed `hawk check`), root/unpinned Dockerfiles, and privileged/wildcard-RBAC Kubernetes manifests. |
 | `diff-coverage` | `HAWK009` | Changed executable lines below threshold (`--coverage lcov.info\|coverage.xml\|jacoco.xml --min-coverage 80`) from Jest/Vitest/pytest/Go/Cargo/JaCoCo. |
-| `tamper-detection` | `HAWK010` | Diff-aware policy tampering: disabled checks, new ignores/waivers, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, and removed or weakened Hawk hook/CI runners. Evaluated against the **base** revision so the weakening cannot hide the finding. |
+| `tamper-detection` | `HAWK010` | Diff-aware policy tampering: disabled checks, new ignores/waivers, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, and removed or weakened Hawk hook/CI runners (including `hawk hook-pretool`). Evaluated against the **base** revision so the weakening cannot hide the finding. |
+| `backend-exposure` | `HAWK011` | Builder backend mistakes: secret-bearing `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_` / `REACT_APP_` env vars, Supabase service-role usage in client code, Supabase tables created without RLS, and wide-open Firebase rules. |
+| `agent-config` | `HAWK012` | Diff review of newly added MCP servers, agent skills, and loosened permissions (`bypassPermissions`, disabled hooks, auto-run). Defaults to **warning**. |
+| `dependency-review` | `HAWK013` | Diff review of newly added packages (**warning**) and offline typosquat names close to popular packages (**error**). No registry lookup; scans stay offline. |
 | `plugin:<name>` | `HAWK_PLUGIN` | Structured file/line findings from 15 built-in opt-in parallel argv-only external analyzers (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, or any SARIF tool). |
 
 ---
@@ -154,7 +157,8 @@ Stop / AfterAgent adapters print the host's continue payload and Hawk fix prompt
 - **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`. On failure the adapter returns `{"decision":"continue","reason":"..."}`.
 - **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk hook-stop --agent claude`). Claude Code treats exit `1` as non-blocking, so the adapter returns `{"decision":"block","reason":"..."}` instead of plain `hawk check`.
 - **Cursor:** `.cursor/hooks.json` (`stop` hook running `hawk hook-stop --agent cursor`) + `.cursor/rules/hawk.mdc`. Cursor continues only when the hook prints a non-empty `followup_message`.
-- **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` + `Stop`) + `.grok/hawk-agent.md`. Project hooks use Grok's official `{ "hooks": { ... } }` schema. `Stop` returns `{"decision":"block"}`; `PreToolUse` denies `git commit` when `hawk check --staged` fails. Trust the folder with `/hooks-trust` before project hooks run.
+- **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` + `Stop`) + `.grok/hawk-agent.md`. Project hooks use Grok's official `{ "hooks": { ... } }` schema. `Stop` returns `{"decision":"block"}`; `PreToolUse` asks before destructive commands and denies `git commit` when `hawk check --staged` fails. Trust the folder with `/hooks-trust` before project hooks run.
+- **Destructive-command guard:** `hawk hooks install` also wires pre-tool / before-shell hooks for Claude Code, Cursor, Codex, Gemini CLI, and Copilot. Matching commands (`git reset --hard`, `git clean`, force push, recursive deletes outside the project, `supabase db reset`, `prisma migrate reset`) ask for human approval where the host supports `ask`, otherwise deny. This is pattern matching, not a sandbox: obfuscated commands can still run, and hosts without a blocking hook are unprotected.
 - **OpenAI Codex:** `.codex/hooks.json` (`Stop` hook running `hawk hook-stop --agent codex`). Review and trust the hook with `/hooks` before Codex will run it.
 - **Gemini CLI:** `.gemini/settings.json` (`AfterAgent` hook running `hawk hook-stop --agent gemini`). On failure the adapter returns `{"decision":"deny","reason":"..."}` so Gemini retries with the fix prompts. Gemini ignores project hooks until the folder is trusted (`GEMINI_CLI_TRUST_WORKSPACE=true` or the interactive trust prompt).
 - **GitHub Copilot coding agent / CLI:** `.github/hooks/hawk.json` (`sessionStart` installs a checksum-verified Hawk binary when missing; `agentStop` runs `hawk hook-stop --agent copilot`), Hawk rules appended to `.github/copilot-instructions.md`, and `.github/workflows/copilot-setup-steps.yml` when that file is not already present (installs Hawk for Copilot sessions that run on GitHub Actions).
@@ -197,7 +201,7 @@ Hawk is designed around a single canonical, versioned **`CheckReport` JSON schem
 
 - **Open-Source Core (MIT — this repository):**
   - Fast local Rust CLI (`hawk check`, `hawk baseline`, `hawk hooks install`, `hawk issues`, `hawk mcp`, `hawk lsp`, `hawk languages`, `hawk init`)
-  - Built-in multi-language guardrails (`HAWK001`–`HAWK010`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 15 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`)
+  - Built-in multi-language guardrails (`HAWK001`–`HAWK013`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 15 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`)
   - Zero-dependency static HTML dashboard (`--dashboard hawk-report.html`) with one-click agent fix prompts and JSON/SARIF export
 - **Future Hosted Cloud (Commercial):**
   - Ingests the exact same `CheckReport` JSON payload via `POST /v1/reports`

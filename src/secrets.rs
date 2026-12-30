@@ -62,7 +62,37 @@ fn secret_rules() -> &'static [SecretRule] {
             (
                 "api-secret-key",
                 "API secret key",
-                r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,})\b",
+                r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,}|sk_test_[A-Za-z0-9]{20,}|rk_test_[A-Za-z0-9]{20,})\b",
+            ),
+            (
+                "openai-legacy-key",
+                "OpenAI API key",
+                r"\bsk-[A-Za-z0-9]{32,}\b",
+            ),
+            (
+                "xai-api-key",
+                "xAI API key",
+                r"\bxai-[A-Za-z0-9]{20,}\b",
+            ),
+            (
+                "groq-api-key",
+                "Groq API key",
+                r"\bgsk_[A-Za-z0-9]{20,}\b",
+            ),
+            (
+                "linear-api-key",
+                "Linear API key",
+                r"\blin_api_[A-Za-z0-9]{20,}\b",
+            ),
+            (
+                "sendgrid-api-key",
+                "SendGrid API key",
+                r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b",
+            ),
+            (
+                "supabase-secret-key",
+                "Supabase secret key",
+                r"\bsb_secret_[A-Za-z0-9_-]{16,}\b",
             ),
             (
                 "slack-token",
@@ -87,7 +117,7 @@ fn secret_rules() -> &'static [SecretRule] {
             (
                 "hardcoded-secret",
                 "hardcoded secret",
-                r#"(?i)\b(?:api_key|secret_key|private_key|auth_token|access_token|db_password)["']?\s*[:=]\s*["'][A-Za-z0-9_\-/+=]{16,}["']"#,
+                r#"(?i)\b(?:api_key|secret_key|private_key|auth_token|access_token|db_password|service_role(?:_key)?|supabase_secret(?:_key)?)["']?\s*[:=]\s*["'][A-Za-z0-9_\-/+=]{16,}["']"#,
             ),
         ];
 
@@ -102,8 +132,154 @@ fn secret_rules() -> &'static [SecretRule] {
 }
 
 fn has_placeholder(matched: &str) -> bool {
-    let lower = matched.to_ascii_lowercase();
+    // Known secret prefixes can contain placeholder substrings (`sk_test_`, JWT
+    // base64 that happens to include `fake`). Judge placeholders on the body.
+    let body = matched
+        .strip_prefix("sk_test_")
+        .or_else(|| matched.strip_prefix("rk_test_"))
+        .or_else(|| matched.strip_prefix("sk_live_"))
+        .or_else(|| matched.strip_prefix("rk_live_"))
+        .unwrap_or(matched);
+    let lower = body.to_ascii_lowercase();
     PLACEHOLDERS.iter().any(|p| lower.contains(p))
+}
+
+fn jwt_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+            .expect("jwt regex must compile")
+    })
+}
+
+fn decode_b64url(input: &str) -> Option<Vec<u8>> {
+    let mut padded = input.replace('-', "+").replace('_', "/");
+    while !padded.len().is_multiple_of(4) {
+        padded.push('=');
+    }
+    decode_b64(&padded)
+}
+
+fn decode_b64(input: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u8> {
+        match c {
+            b'A'..=b'Z' => Some(c - b'A'),
+            b'a'..=b'z' => Some(c - b'a' + 26),
+            b'0'..=b'9' => Some(c - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes = input.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.as_chunks::<4>().0 {
+        let pad = chunk.iter().filter(|&&c| c == b'=').count();
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let c = if chunk[2] == b'=' { 0 } else { val(chunk[2])? };
+        let d = if chunk[3] == b'=' { 0 } else { val(chunk[3])? };
+        out.push((a << 2) | (b >> 4));
+        if pad < 2 {
+            out.push((b << 4) | (c >> 2));
+        }
+        if pad < 1 {
+            out.push((c << 6) | d);
+        }
+    }
+    Some(out)
+}
+
+/// Privileged JWTs (`service_role` / `supabase_admin`) are secrets. Anon and
+/// authenticated user tokens are intentionally public or session-scoped.
+fn jwt_is_privileged_secret(token: &str) -> bool {
+    let mut parts = token.split('.');
+    let _header = parts.next();
+    let Some(payload) = parts.next() else {
+        return false;
+    };
+    let Some(bytes) = decode_b64url(payload) else {
+        return false;
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return false;
+    };
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("\"role\":\"service_role\"")
+        || compact.contains("\"role\":\"supabase_admin\"")
+}
+
+fn is_demo_supabase_secret(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("sb_secret_") else {
+        return false;
+    };
+    rest.chars().all(|c| c.is_ascii_digit()) || rest.contains('•')
+}
+
+/// Intentionally public client keys that must never be reported as secrets.
+pub fn is_public_client_key(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.starts_with("sb_publishable_")
+        || lower.contains("supabase_anon")
+        || (value.starts_with("eyJ") && jwt_payload_role(value).is_some_and(|r| r == "anon" || r == "authenticated"))
+}
+
+fn jwt_payload_role(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = decode_b64url(payload)?;
+    let text = String::from_utf8(bytes).ok()?;
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    for role in ["service_role", "supabase_admin", "authenticated", "anon"] {
+        if compact.contains(&format!("\"role\":\"{role}\"")) {
+            return Some(role.to_string());
+        }
+    }
+    None
+}
+
+/// Agent settings, MCP configs, and committed chat/transcript logs that often
+/// hold pasted credentials even when the parent directory is otherwise ignored.
+pub fn is_agent_secret_path(rel_path: &str) -> bool {
+    let p = rel_path.replace('\\', "/");
+    let lower = p.to_ascii_lowercase();
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    if matches!(
+        base,
+        "mcp.json" | ".mcp.json" | "mcp_config.json" | "claude_desktop_config.json"
+    ) {
+        return true;
+    }
+    let agent_dir = lower.starts_with(".cursor/")
+        || lower.starts_with(".claude/")
+        || lower.starts_with(".codex/")
+        || lower.starts_with(".gemini/")
+        || lower.starts_with(".grok/")
+        || lower.starts_with(".agents/")
+        || lower.starts_with(".github/copilot")
+        || lower.contains("/.cursor/")
+        || lower.contains("/.claude/")
+        || lower.contains("/.codex/")
+        || lower.contains("/.gemini/")
+        || lower.contains("/.grok/")
+        || lower.contains("/.agents/");
+    if agent_dir
+        && (base.ends_with(".json")
+            || base.ends_with(".jsonl")
+            || base.ends_with(".toml")
+            || base.ends_with(".md")
+            || base.ends_with(".mdc")
+            || base.ends_with(".txt"))
+    {
+        return true;
+    }
+    (base.ends_with(".jsonl") || base.ends_with(".log"))
+        && (lower.contains("transcript")
+            || lower.contains("chat")
+            || lower.contains("agent")
+            || lower.contains("composer"))
 }
 
 fn redact(raw: &str) -> String {
@@ -124,10 +300,14 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
             continue;
         }
 
+        let mut matched_this_line = false;
         for rule in rules {
             if let Some(m) = rule.regex.find(line) {
                 // Filter placeholders against only the matched secret, not surrounding comments/var names.
-                if has_placeholder(m.as_str()) {
+                if has_placeholder(m.as_str())
+                    || is_public_client_key(m.as_str())
+                    || is_demo_supabase_secret(m.as_str())
+                {
                     continue;
                 }
                 // Skip dynamic PEM templates (e.g. `` `-----BEGIN PRIVATE KEY-----\n${btoa(...)}` ``)
@@ -137,31 +317,61 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
                     break;
                 }
 
-                let line_num = idx + 1;
-                let masked = redact(m.as_str());
-                findings.push(Finding {
-                    code: "HAWK007".to_string(),
-                    check: "no-secrets".to_string(),
-                    severity: Severity::Error,
-                    language: lang_id.map(str::to_string),
-                    file: rel_path.to_string(),
-                    line: Some(line_num),
-                    symbol: Some(rule.name.to_string()),
-                    message: format!(
-                        "Hardcoded {} detected ({masked}) at {rel_path}:{line_num}",
-                        rule.label
-                    ),
-                    fix: format!(
-                        "Remove hardcoded {} at {rel_path}:{line_num}, rotate the credential if exposed, and load it from an environment variable or secret manager instead.",
-                        rule.label
-                    ),
-                });
+                findings.push(secret_finding(
+                    rel_path,
+                    idx + 1,
+                    lang_id,
+                    rule.name,
+                    rule.label,
+                    m.as_str(),
+                ));
+                matched_this_line = true;
                 break;
+            }
+        }
+        if matched_this_line {
+            continue;
+        }
+        if let Some(m) = jwt_regex().find(line) {
+            let token = m.as_str();
+            if jwt_is_privileged_secret(token) {
+                findings.push(secret_finding(
+                    rel_path,
+                    idx + 1,
+                    lang_id,
+                    "privileged-jwt",
+                    "privileged JWT (service_role)",
+                    token,
+                ));
             }
         }
     }
 
     findings
+}
+
+fn secret_finding(
+    rel_path: &str,
+    line_num: usize,
+    lang_id: Option<&str>,
+    symbol: &str,
+    label: &str,
+    raw: &str,
+) -> Finding {
+    let masked = redact(raw);
+    Finding {
+        code: "HAWK007".to_string(),
+        check: "no-secrets".to_string(),
+        severity: Severity::Error,
+        language: lang_id.map(str::to_string),
+        file: rel_path.to_string(),
+        line: Some(line_num),
+        symbol: Some(symbol.to_string()),
+        message: format!("Hardcoded {label} detected ({masked}) at {rel_path}:{line_num}"),
+        fix: format!(
+            "Remove hardcoded {label} at {rel_path}:{line_num}, rotate the credential if exposed, and load it from an environment variable or secret manager instead."
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -390,5 +600,101 @@ mod tests {
                 assert!(!f.fix.contains(raw), "leaked in fix: {}", f.fix);
             }
         }
+    }
+
+    #[test]
+    fn detects_builder_secrets_and_skips_public_supabase_keys() {
+        let sb_secret = format!("sb_secret_{}", "abcdefghijklmnopqrstuv_12345678");
+        let sb_pub = format!("sb_publishable_{}", "abcdefghijklmnopqrstuv_12345678");
+        let openai_legacy = format!("sk-{}", "AbCdEfGhIjKlMnOpQrStUvWxYz1234567890");
+        let openrouter = format!("sk-or-v1-{}", "AbCdEfGhIjKlMnOpQrStUvWxYz123456");
+        let xai = format!("xai-{}", "AbCdEfGhIjKlMnOpQrStUvWxYz");
+        let groq = format!("gsk_{}", "AbCdEfGhIjKlMnOpQrStUvWxYz123456");
+        let linear = format!("lin_api_{}", "AbCdEfGhIjKlMnOpQrStUvWxYz1234");
+        let sendgrid = format!("SG.{}.{}", "AbCdEfGhIjKlMnOpQr", "StUvWxYz1234567890ab");
+        let stripe_test = format!("sk_test_{}", "51AbCdEfGhIjKlMnOpQrStUvWx");
+        let stripe_dummy = format!("sk_test_{}", "dummyvalue1234567890abcd");
+        let service_jwt = format!(
+            "{}.{}.{}",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFiY2RlZmdoaWprbG1ub3BxcnN0Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTcwMDAwMDAwMCwiZXhwIjoxOTAwMDAwMDAwfQ",
+            "sigvalue1234567890abcd"
+        );
+        let anon_jwt = format!(
+            "{}.{}.{}",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFiY2RlZmdoaWprbG1ub3BxcnN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6MTkwMDAwMDAwMH0",
+            "sigvalue1234567890abcd"
+        );
+        let user_jwt = format!(
+            "{}.{}.{}",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFiY2RlZmdoaWprbG1ub3BxcnN0Iiwicm9sZSI6ImF1dGhlbnRpY2F0ZWQiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6MTkwMDAwMDAwMH0",
+            "sigvalue1234567890abcd"
+        );
+
+        let content = [
+            format!("const SECRET = \"{sb_secret}\";"),
+            format!("const PUB = \"{sb_pub}\";"),
+            format!("const OAI = \"{openai_legacy}\";"),
+            format!("const OR = \"{openrouter}\";"),
+            format!("const XAI = \"{xai}\";"),
+            format!("const GROQ = \"{groq}\";"),
+            format!("const LIN = \"{linear}\";"),
+            format!("const SG = \"{sendgrid}\";"),
+            format!("const STRIPE_TEST = \"{stripe_test}\";"),
+            format!("const STRIPE_DUMMY = \"{stripe_dummy}\";"),
+            format!("const SR = \"{service_jwt}\";"),
+            format!("const ANON = \"{anon_jwt}\";"),
+            format!("const USER = \"{user_jwt}\";"),
+        ]
+        .join("\n");
+
+        let findings = scan_secrets(".cursor/mcp.json", &content, None);
+        let symbols: Vec<_> = findings
+            .iter()
+            .map(|f| f.symbol.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(
+            symbols,
+            vec![
+                "supabase-secret-key",
+                "openai-legacy-key",
+                "api-secret-key",
+                "xai-api-key",
+                "groq-api-key",
+                "linear-api-key",
+                "sendgrid-api-key",
+                "api-secret-key",
+                "privileged-jwt",
+            ],
+            "findings: {findings:?}"
+        );
+        // Dummy Stripe test keys stay ignored; public anon/publishable keys stay ignored.
+        let _ = stripe_dummy;
+        for raw in [
+            sb_secret.as_str(),
+            openai_legacy.as_str(),
+            service_jwt.as_str(),
+            sendgrid.as_str(),
+        ] {
+            for f in &findings {
+                assert!(!f.message.contains(raw), "leaked in message: {}", f.message);
+            }
+        }
+        assert!(is_public_client_key(&sb_pub));
+        assert!(is_public_client_key(&anon_jwt));
+        assert!(!is_public_client_key(&sb_secret));
+    }
+
+    #[test]
+    fn recognizes_agent_and_mcp_secret_paths() {
+        assert!(is_agent_secret_path(".cursor/mcp.json"));
+        assert!(is_agent_secret_path("mcp.json"));
+        assert!(is_agent_secret_path(".claude/settings.json"));
+        assert!(is_agent_secret_path(".agents/transcripts/session.jsonl"));
+        assert!(is_agent_secret_path("logs/agent-chat.jsonl"));
+        assert!(!is_agent_secret_path("src/main.rs"));
+        assert!(!is_agent_secret_path("README.md"));
     }
 }
