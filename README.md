@@ -160,7 +160,7 @@ Drop Hawk into any GitHub Actions workflow using the included [`action.yml`](act
 
 ```yaml
 - name: Run Hawk PR Guardrails
-  uses: michaelbrewer/hawk@<40-char-sha> # v0.1.0
+  uses: michaelbrewer/hawk@cd66f2135c487dd3daba0eea3961ffa0b5172efa # v0.1.0
   with:
     upload-sarif: true
 ```

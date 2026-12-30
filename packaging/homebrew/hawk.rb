@@ -1,9 +1,7 @@
 # typed: false
 # frozen_string_literal: true
 
-# Homebrew formula template for Hawk.
-# Replace each PLACEHOLDER_SHA256_* value with the matching digest from
-# SHA256SUMS.txt on the v0.1.0 GitHub Release before publishing to a tap.
+# Homebrew formula for Hawk (checksums verified against v0.1.0 SHA256SUMS.txt).
 class Hawk < Formula
   desc "Multi-language guardrail CLI for AI coding agents"
   homepage "https://michaelbrewer.github.io/hawk/"
@@ -13,24 +11,20 @@ class Hawk < Formula
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/michaelbrewer/hawk/releases/download/v#{version}/hawk-aarch64-apple-darwin.tar.gz"
-      # Replace with SHA-256 of hawk-aarch64-apple-darwin.tar.gz from SHA256SUMS.txt
-      sha256 "PLACEHOLDER_SHA256_DARWIN_ARM64"
+      sha256 "63aea707218e1a7c63a210239d9509f7fa560f8987b65df02b5d85a4563077ec"
     elsif Hardware::CPU.intel?
       url "https://github.com/michaelbrewer/hawk/releases/download/v#{version}/hawk-x86_64-apple-darwin.tar.gz"
-      # Replace with SHA-256 of hawk-x86_64-apple-darwin.tar.gz from SHA256SUMS.txt
-      sha256 "PLACEHOLDER_SHA256_DARWIN_X86_64"
+      sha256 "c638aa55e1594ac84cde6ebe67d0efd94865cb106a13b90b0a0b7b22e739286e"
     end
   end
 
   on_linux do
     if Hardware::CPU.intel? && Hardware::CPU.is_64_bit?
       url "https://github.com/michaelbrewer/hawk/releases/download/v#{version}/hawk-x86_64-unknown-linux-gnu.tar.gz"
-      # Replace with SHA-256 of hawk-x86_64-unknown-linux-gnu.tar.gz from SHA256SUMS.txt
-      sha256 "PLACEHOLDER_SHA256_LINUX_X86_64"
+      sha256 "d15863d2112c377dd5ab18e2bf2f6defacd7c63187ba2599ef91d4814a0af03e"
     elsif Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
       url "https://github.com/michaelbrewer/hawk/releases/download/v#{version}/hawk-aarch64-unknown-linux-gnu.tar.gz"
-      # Replace with SHA-256 of hawk-aarch64-unknown-linux-gnu.tar.gz from SHA256SUMS.txt
-      sha256 "PLACEHOLDER_SHA256_LINUX_ARM64"
+      sha256 "e853c6a3690eab8ef6254cb08669faabb57398c9ee4c5338a5203fa945cad38f"
     end
   end
 
