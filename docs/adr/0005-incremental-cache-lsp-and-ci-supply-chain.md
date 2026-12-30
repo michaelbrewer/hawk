@@ -14,7 +14,7 @@ Hawk keeps its direct dependency tree at six crates (`clap`, `regex`, `serde`, `
 
 ## Consequences
 
-- FNV-1a is non-cryptographic and is used strictly for local cache invalidation, never security attestation or tamper detection.
+- FNV-1a is non-cryptographic and is used strictly for local cache invalidation, never security attestation or tamper detection. Policy tamper detection is a separate diff-aware check (`HAWK010`, ADR 0007).
 - LSP scans run on open/save rather than incremental in-memory edits; warm cache hits keep editor feedback fast.
 - Regex-based `HAWK008` checks catch high-signal supply-chain bugs offline in milliseconds, while teams needing full semantic or CVE coverage explicitly enable `trivy`, `zizmor`, or `hadolint` plugins (ADR 0002).
 - Argv-only execution eliminates shell injection, though `[[plugins]]` itself remains an explicit user trust boundary.

@@ -8,6 +8,7 @@ use crate::parse::{self, DeclaredSymbol, TestCase};
 use crate::plugins;
 use crate::report::{CheckReport, Finding, ReportSummary, Severity};
 use crate::secrets;
+use crate::tamper;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -62,6 +63,21 @@ pub fn run_checks(
 ) -> Result<CheckReport, String> {
     let started = Instant::now();
 
+    let current_cfg = cfg;
+    let base_snapshot =
+        tamper::load_base_snapshot(&opts.root, &opts.base_ref, opts.staged, current_cfg);
+    let enforced_cfg = base_snapshot
+        .as_ref()
+        .map(|snap| tamper::enforcement_config(&snap.config, current_cfg));
+    let cfg = enforced_cfg.as_ref().unwrap_or(cfg);
+    let registry_owned;
+    let registry = if enforced_cfg.is_some() {
+        registry_owned = LanguageRegistry::build(cfg)?;
+        &registry_owned
+    } else {
+        registry
+    };
+
     let run_require_tests = check_enabled("require-tests", cfg.checks.require_tests, opts);
     let run_no_removed_tests =
         check_enabled("no-removed-tests", cfg.checks.no_removed_tests, opts);
@@ -71,6 +87,7 @@ pub fn run_checks(
     let run_no_secrets = check_enabled("no-secrets", cfg.checks.no_secrets, opts);
     let run_ci_supply_chain =
         check_enabled("ci-supply-chain", cfg.checks.ci_supply_chain, opts);
+    let run_tamper = check_enabled("tamper-detection", cfg.checks.tamper_detection, opts);
 
     let mut checks_run = Vec::new();
     if run_require_tests {
@@ -90,6 +107,9 @@ pub fn run_checks(
     }
     if run_ci_supply_chain {
         checks_run.push("ci-supply-chain".to_string());
+    }
+    if run_tamper {
+        checks_run.push("tamper-detection".to_string());
     }
 
     let default_ignores = config::default_ignore_dirs();
@@ -203,7 +223,26 @@ pub fn run_checks(
         ));
     }
 
-    // 8. External structured plugins (parallel, argv-only; respects --only / --skip plugins)
+    // 8. HAWK010: tamper-detection (diff-aware; evaluated against the base revision)
+    if run_tamper
+        && let Some(ref snap) = base_snapshot
+        && let Some(ref gr) = git_root
+    {
+        let raw_changes = git::changed_files(gr, &opts.base_ref, opts.staged)?;
+        // Compare against the config this scan actually loaded, including `--config`.
+        let scan_findings = findings.clone();
+        findings.extend(tamper::scan_tamper(
+            &opts.root,
+            &opts.base_ref,
+            opts.staged,
+            snap,
+            current_cfg,
+            &raw_changes,
+            &scan_findings,
+        ));
+    }
+
+    // 9. External structured plugins (parallel, argv-only; respects --only / --skip plugins)
     if check_enabled("plugins", true, opts) {
         plugins::run_plugins(
             &opts.root,
@@ -1052,7 +1091,18 @@ fn check_no_secrets(
             continue;
         };
         let lang_id = registry.for_path(Path::new(&ch.rel_path)).map(|l| l.id.as_str());
-        findings.extend(secrets::scan_secrets(&ch.rel_path, &content, lang_id));
+        let revealed = if let Some(gr) = git_root {
+            let old = git::file_at_ref(
+                gr,
+                &opts.base_ref,
+                ch.old_git_path.as_deref().unwrap_or(&ch.git_path),
+            )
+            .unwrap_or_default();
+            tamper::reveal_new_suppressions(&old, &content)
+        } else {
+            content
+        };
+        findings.extend(secrets::scan_secrets(&ch.rel_path, &revealed, lang_id));
     }
 }
 
@@ -1097,20 +1147,28 @@ fn check_ci_supply_chain(
         };
         files_count += 1;
         bytes_count += curr_content.len() as u64;
-        findings.extend(ci_sec::scan_ci_and_containers(&ch.rel_path, &curr_content));
+        let old_content = if has_base && let Some(gr) = git_root {
+            git::file_at_ref(
+                gr,
+                &opts.base_ref,
+                ch.old_git_path.as_deref().unwrap_or(&ch.git_path),
+            )
+        } else {
+            None
+        };
+        let revealed =
+            tamper::reveal_new_suppressions(old_content.as_deref().unwrap_or(""), &curr_content);
+        findings.extend(ci_sec::scan_ci_and_containers(&ch.rel_path, &revealed));
 
         if has_base
-            && let Some(gr) = git_root
             && matches!(ch.status, FileStatus::Modified | FileStatus::Renamed { .. })
+            && let Some(old_content) = old_content.as_deref()
         {
-            let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
-            if let Some(old_content) = git::file_at_ref(gr, &opts.base_ref, base_path) {
-                findings.extend(ci_sec::scan_ci_diff(
-                    &ch.rel_path,
-                    &old_content,
-                    &curr_content,
-                ));
-            }
+            findings.extend(ci_sec::scan_ci_diff(
+                &ch.rel_path,
+                old_content,
+                &curr_content,
+            ));
         }
     }
 

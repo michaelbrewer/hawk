@@ -12,7 +12,7 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 
 ---
 
-## Built-in Guardrails (`HAWK001`–`HAWK009`)
+## Built-in Guardrails (`HAWK001`–`HAWK010`)
 
 | Check | Rule Code | What It Catches |
 | --- | --- | --- |
@@ -25,6 +25,7 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 | `no-secrets` | `HAWK007` | Hardcoded API keys, tokens, private keys, and DB connection strings (redacted in output; scans code + `.env`/YAML/JSON/TOML/Dockerfile). |
 | `ci-supply-chain` | `HAWK008` | Unpinned GitHub Actions (`@v4` vs 40-char SHA), `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening (`continue-on-error: true` / removed `hawk check`), root/unpinned Dockerfiles, and privileged/wildcard-RBAC Kubernetes manifests. |
 | `diff-coverage` | `HAWK009` | Changed executable lines below threshold (`--coverage lcov.info\|coverage.xml\|jacoco.xml --min-coverage 80`) from Jest/Vitest/pytest/Go/Cargo/JaCoCo. |
+| `tamper-detection` | `HAWK010` | Diff-aware policy tampering: disabled checks, new ignores/waivers, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, and removed or weakened Hawk hook/CI runners. Evaluated against the **base** revision so the weakening cannot hide the finding. |
 | `plugin:<name>` | `HAWK_PLUGIN` | Structured file/line findings from 15 built-in opt-in parallel argv-only external analyzers (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, or any SARIF tool). |
 
 ---
@@ -186,6 +187,7 @@ The same job is also packaged as a GitLab CI/CD component in [`templates/hawk.ym
 1. Run `hawk baseline` once to commit `.hawk-baseline.json` (snapshots existing legacy findings).
 2. On every PR, `hawk check --base origin/main` blocks **only new violations** and tracks how many legacy findings were fixed.
 3. Configure per-rule `off` / `warn` / `error`, path-scoped overrides (`[[policy.overrides]]`), and expiring waivers (`expires = "YYYY-MM-DD"`) in `.hawk.toml`.
+4. Diff scans (`hawk check --base origin/main`) also run `HAWK010`. Tightening policy is silent; weakenings are errors. Review those findings instead of treating a green local `--skip` run as approval. After the weakened policy lands on the base branch, it becomes the next baseline.
 
 ---
 
@@ -195,7 +197,7 @@ Hawk is designed around a single canonical, versioned **`CheckReport` JSON schem
 
 - **Open-Source Core (MIT — this repository):**
   - Fast local Rust CLI (`hawk check`, `hawk baseline`, `hawk hooks install`, `hawk issues`, `hawk mcp`, `hawk lsp`, `hawk languages`, `hawk init`)
-  - Built-in multi-language guardrails (`HAWK001`–`HAWK009`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 15 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`)
+  - Built-in multi-language guardrails (`HAWK001`–`HAWK010`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 15 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`)
   - Zero-dependency static HTML dashboard (`--dashboard hawk-report.html`) with one-click agent fix prompts and JSON/SARIF export
 - **Future Hosted Cloud (Commercial):**
   - Ingests the exact same `CheckReport` JSON payload via `POST /v1/reports`

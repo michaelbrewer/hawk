@@ -6,7 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **`HAWK010` (`tamper-detection`):** diff-aware check that flags disabled `[checks]`, new `ignore` entries, downgraded `[policy.rules]`, added or expanded waivers, baseline entries that suppress findings in the same diff, new `hawk:ignore` comments, and deleted or weakened Hawk hook/CI runners (`--skip`, `--only`, `|| true`, `fail-on-error: false`).
+- Diff scans evaluate checks, ignores, policy, frameworks, and baseline against the **base revision** so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off; the GitHub Action enforces it via `hawk check --base <pr-base>`.
+- `HAWK010` also watches Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates, and flags newly added or renamed-away Hawk runners.
+- **Codex, Gemini CLI, and GitHub Copilot coding agent hooks:** `hawk hooks install --target codex|gemini|copilot` writes `.codex/hooks.json`, Gemini CLI `AfterAgent` settings, and Copilot `.github/hooks/hawk.json` (`agentStop`) plus instruction/setup files.
+- **GitLab CI template and component:** [`templates/hawk.gitlab-ci.yml`](templates/hawk.gitlab-ci.yml) and [`templates/hawk.yml`](templates/hawk.yml) download a checksum-verified Hawk release and run `hawk check --base` on merge requests.
+
 ### Fixed
+- `SECURITY.md` now documents that `hawk:ignore` covers `HAWK006`, `HAWK007`, and `HAWK008`, and states the local-CLI limits (`--no-verify`, skipped hooks, `--skip`).
 - **HAWK001:** ignore fixture manifests such as `__tests__/package.json` and `fixtures/package.json`, without treating real packages named `test`/`spec` as fixtures.
 - **HAWK004:** stop treating JavaScript/TypeScript `.test(` method calls as test declarations; recognize Vitest/Playwright `expect.poll` (including multiline `expect` / `.poll`), SuperTest `.expect(`, Next.js e2e `await check(...)`, Go/Java helpers named `test*`, JUnit `@TestParameter` (no longer matched as `@Test`), C# generic `Assert.ThrowsExactly<T>` / nested generics, `CollectionAssert`, and NSubstitute `.Received(`; Cypress `.should(`, Rust `assert_snapshot!` / `assert_*` helpers including turbofish, pytest fixtures and nested `def test_*` views, and wrapped Python/Java signatures (`def test_x(` / `throws`).
 - **HAWK006:** keep FastAPI/Flask multi-line decorators attached to the following function; count Python f-string interpolations as references; treat Alembic `upgrade`/`downgrade` (path-scoped), Django form `clean_*` methods, admin `lookups`/`queryset`, and Java serialization hooks (`writeReplace`, `readResolve`, …) as entrypoints.
@@ -17,10 +25,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Stop-hook loop guards:** Claude, Grok, Codex, Gemini, and Copilot adapters now honor `stop_hook_active` / `stopHookActive` so a still-failing retry cannot loop forever.
 - **Copilot cloud agent bootstrap:** `sessionStart` installs Hawk when the sandbox does not already have it, and `agentStop` fails open if the binary is still missing.
 - **Upgrade matching:** Hawk only rewrites commands that are Hawk hook invocations, leaving user commands such as `npm test && hawk check` untouched.
-
-### Added
-- **Codex, Gemini CLI, and GitHub Copilot coding agent hooks:** `hawk hooks install --target codex|gemini|copilot` writes `.codex/hooks.json`, Gemini CLI `AfterAgent` settings, and Copilot `.github/hooks/hawk.json` (`agentStop`) plus instruction/setup files.
-- **GitLab CI template and component:** [`templates/hawk.gitlab-ci.yml`](templates/hawk.gitlab-ci.yml) and [`templates/hawk.yml`](templates/hawk.yml) download a checksum-verified Hawk release and run `hawk check --base` on merge requests.
 
 ## [0.1.0] - 2026-12-30
 
