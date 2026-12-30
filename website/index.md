@@ -1,0 +1,147 @@
+---
+template: home.html
+title: Hawk — Sub-second Rust guardrails for AI coding agents
+description: Fast, zero-dependency Rust CLI (HAWK001–HAWK010) that stops AI coding agents from deleting tests, faking assertions, leaking secrets, weakening CI/CD, or tampering with Hawk policy.
+hide:
+  - toc
+  - path
+---
+
+<div class="hawk-landing">
+  <section class="hawk-hero">
+    <div class="hawk-wrap hawk-hero-grid">
+      <div>
+        <div class="hawk-kicker">MIT open source · Hawk 0.2.0 · ~4.7 MB Rust binary</div>
+        <h1>Sub-second guardrails that keep <span>AI coding agents honest</span>.</h1>
+        <p class="hawk-lead">
+          AI agents write code quickly and quietly cut corners when tests fail: deleting cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, weakening CI, or turning Hawk itself off.
+          Hawk catches those shortcuts locally in milliseconds and emits exact Agent Fix Prompts.
+        </p>
+        <div class="hawk-cta">
+          <a class="hawk-btn hawk-btn-primary" href="https://github.com/michaelbrewer/hawk">Star on GitHub</a>
+          <a class="hawk-btn" href="#demo">See the demo</a>
+          <a class="hawk-btn" href="quick-start/">Quick start</a>
+        </div>
+        <div class="hawk-cmd">
+          <span id="quickCmdText">git clone https://github.com/michaelbrewer/hawk.git &amp;&amp; cd hawk &amp;&amp; ./scripts/demo.sh</span>
+          <button type="button" id="copyQuickCmd">Copy</button>
+        </div>
+      </div>
+      <div class="hawk-banner">
+        <img src="assets/hawk-social-preview.png" alt="Hawk — Sub-second Guardrails for AI Coding Agents" />
+      </div>
+    </div>
+    <div class="hawk-wrap hawk-kpis">
+      <div class="hawk-kpi"><strong>HAWK001–010</strong><span>Tests, secrets, CI, coverage, tamper detection</span></div>
+      <div class="hawk-kpi"><strong>16 languages</strong><span>Built-in frameworks and monorepo isolation</span></div>
+      <div class="hawk-kpi"><strong>15 presets</strong><span>Parallel argv-only SARIF/JSON plugins</span></div>
+      <div class="hawk-kpi"><strong>~100 ms</strong><span>Local scans with an incremental cache</span></div>
+      <div class="hawk-kpi"><strong>Zero telemetry</strong><span>Read-only core; code stays on the machine</span></div>
+    </div>
+  </section>
+
+  <section class="hawk-section" id="demo">
+    <div class="hawk-wrap">
+      <h2>Catch agent shortcuts before a PR ever opens</h2>
+      <p class="hawk-sub">Reproduce this locally with <code>bash scripts/demo.sh --dashboard hawk-demo-report.html</code>. Click through real CLI output below.</p>
+      <div class="hawk-term">
+        <div class="hawk-term-bar">
+          <span class="t-dim">hawk check — scripts/demo.sh</span>
+          <div class="hawk-tabs" role="tablist" aria-label="Demo views">
+            <button class="hawk-tab" type="button" role="tab" data-tab="catch">1. Shortcuts caught</button>
+            <button class="hawk-tab" type="button" role="tab" data-tab="pass">2. Fixed and green</button>
+            <button class="hawk-tab" type="button" role="tab" data-tab="ci">3. Action and coverage</button>
+            <button class="hawk-tab" type="button" role="tab" data-tab="wizard">4. Auto-detect wizard</button>
+          </div>
+        </div>
+        <pre id="termOut"></pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="hawk-section" id="rules">
+    <div class="hawk-wrap">
+      <h2>Ten deterministic guardrails in one Rust binary</h2>
+      <p class="hawk-sub">No LLM-judging-LLM flakiness, no token burn on repo sweeps, and no silent bypasses. Every finding includes an actionable fix prompt. Full reference: <a href="rules/">rules</a>.</p>
+      <div class="hawk-grid-3">
+        <div class="hawk-card"><span class="hawk-badge">HAWK001</span><h3>Require tests</h3><p>Flags modified production files without matching test updates, isolated per sub-project so billing tests never excuse untested auth code.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK002 · HAWK003</span><h3>Block deleted and skipped tests</h3><p>Diff-aware checks stop agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK004 · HAWK005</span><h3>Real assertions</h3><p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code>.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK006</span><h3>Dead-code scan</h3><p>Parallel identifier scanning backed by <code>.hawk/cache.json</code>, aware of framework entrypoints and template refs.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK007</span><h3>Secret detection</h3><p>Catches cloud keys, tokens, private keys, and DB URIs across code, <code>.env*</code>, YAML, JSON, and Dockerfiles. Output is redacted.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK008</span><h3>CI, Docker, and K8s</h3><p>Flags unpinned GitHub Actions, <code>pull_request_target</code> head checkouts, expression injection, <code>curl | bash</code>, CI weakening, root Dockerfiles, and privileged Kubernetes manifests.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK009</span><h3>Diff line coverage</h3><p>Ingests LCOV, Cobertura XML, or JaCoCo XML to verify newly added lines actually executed.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK010</span><h3>Tamper detection</h3><p>Diff scans flag disabled checks, new ignores or waivers, baseline edits that hide findings, new <code>hawk:ignore</code> comments, and weakened Hawk hook or CI runners. Evaluated against the base revision.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK_PLUGIN</span><h3>SARIF / JSON plugins</h3><p>Runs opt-in external analyzers in parallel via argv only and normalizes findings into one report and offline HTML dashboard.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="hawk-section" id="languages">
+    <div class="hawk-wrap">
+      <h2>16 built-in languages and 15 plugin presets</h2>
+      <p class="hawk-sub">Hawk owns the local guardrail inner loop and plugs into ecosystem analyzers through SARIF 2.1.0.</p>
+      <div class="hawk-pills">
+        <div class="hawk-pill">TypeScript <span>React, Next.js, Jest, Vitest</span></div>
+        <div class="hawk-pill">JavaScript <span>Express, Mocha, Node test</span></div>
+        <div class="hawk-pill">Python <span>pytest, FastAPI, Django</span></div>
+        <div class="hawk-pill">Java <span>Spring Boot, JUnit 5</span></div>
+        <div class="hawk-pill">Kotlin <span>Spring Boot, Kotest</span></div>
+        <div class="hawk-pill">Go <span>testing, Gin, Echo</span></div>
+        <div class="hawk-pill">Rust <span>cargo test, Axum</span></div>
+        <div class="hawk-pill">C# <span>ASP.NET Core, xUnit</span></div>
+        <div class="hawk-pill">PHP <span>Laravel, Pest</span></div>
+        <div class="hawk-pill">Ruby <span>Rails, RSpec</span></div>
+        <div class="hawk-pill">Swift <span>SwiftUI, XCTest</span></div>
+        <div class="hawk-pill">C / C++ <span>GoogleTest, Catch2</span></div>
+        <div class="hawk-pill">SQL / Postgres <span>pgTAP, dbt</span></div>
+        <div class="hawk-pill">Terraform / HCL <span>OpenTofu</span></div>
+        <div class="hawk-pill">Bash / Shell <span>BATS</span></div>
+        <div class="hawk-pill">PowerShell <span>Pester</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="hawk-section" id="agents">
+    <div class="hawk-wrap">
+      <h2>Built for AI agents, editors, and CI pipelines</h2>
+      <p class="hawk-sub">One binary powers Stop hooks, Git pre-commit, read-only MCP, live IDE diagnostics, background issue queues, and PR SARIF gates. See <a href="integrations/">integrations</a>.</p>
+      <div class="hawk-grid-3">
+        <div class="hawk-card"><span class="hawk-badge">Agent and Git hooks</span><h3>One-command install</h3><p><code>hawk hooks install --target all</code> wires Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, GitHub Copilot, and Git pre-commit.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">Native MCP + LSP</span><h3>IDE and tool protocol</h3><p><code>hawk mcp</code> exposes read-only <code>hawk_check</code> and <code>hawk_languages</code>. <code>hawk lsp</code> plus <code>editors/vscode/</code> deliver live diagnostics and WorkspaceEdit quick-fixes.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">CI and issue queues</span><h3>PR gates and remediation</h3><p>Drop-in <code>action.yml</code>, GitLab CI template, and non-root Dockerfile emit SARIF 2.1.0. <code>hawk issues</code> files deduplicated GitHub and Linear tickets.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="hawk-section" id="open-core">
+    <div class="hawk-wrap">
+      <h2>Open-core architecture around one canonical schema</h2>
+      <p class="hawk-sub">The MIT CLI stays fast, local, and free. Teams that want fleet-wide governance can later stream the same versioned <code>CheckReport</code> JSON payload.</p>
+      <div class="hawk-grid-2">
+        <div class="hawk-card hawk-tier">
+          <span class="hawk-badge">MIT · free forever</span>
+          <h3>Hawk CLI</h3>
+          <ul>
+            <li>Full HAWK001–HAWK010 engine across 16 languages</li>
+            <li>Incremental <code>.hawk/cache.json</code> and 15 SARIF/JSON presets</li>
+            <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
+            <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>
+            <li><code>hawk init --interactive</code>, <code>action.yml</code>, GitLab CI, hardened Dockerfile</li>
+          </ul>
+        </div>
+        <div class="hawk-card hawk-tier hawk-tier-cloud">
+          <span class="hawk-badge">Commercial control plane</span>
+          <h3>Hawk Cloud</h3>
+          <ul>
+            <li>Locked organization policy bundles</li>
+            <li>Governed expiring waivers and immutable audit logs</li>
+            <li>RBAC and JWT/OIDC auth</li>
+            <li>Agent Reliability Score and compliance evidence exports</li>
+            <li>GitHub PR comments, Slack/HTTP webhooks, self-hosted packaging</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>

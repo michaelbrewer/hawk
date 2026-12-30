@@ -1,0 +1,37 @@
+name: Documentation CI
+
+on:
+  pull_request:
+    paths:
+      - "website/**"
+      - "docs/adr/**"
+      - "overrides/**"
+      - "zensical.toml"
+      - "src/sarif.rs"
+      - "scripts/check-site-rules.py"
+      - "scripts/test_check_site_rules.py"
+      - ".github/workflows/docs-ci.yml"
+      - ".github/workflows/docs.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Install Zensical
+        run: pip install "zensical==0.1.8"
+      - name: Check rules reference
+        run: python3 scripts/check-site-rules.py
+      - name: Test site helpers
+        run: |
+          python3 scripts/test_check_site_rules.py
+          node --test website/javascripts/demo.test.js
+      - name: Build site
+        run: zensical build --clean --strict

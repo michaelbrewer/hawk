@@ -4,7 +4,7 @@
 
 **Fast, zero-config Rust guardrails that keep AI coding agents honest.**
 
-[Live Website &amp; Interactive Demo](https://michaelbrewer.github.io/hawk/) · [60-Second Launch Kit](docs/LAUNCH_KIT.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[Live Website &amp; Interactive Demo](https://michaelbrewer.github.io/hawk/) · [Install](https://michaelbrewer.github.io/hawk/install/) · [Rules](https://michaelbrewer.github.io/hawk/rules/) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 AI coding agents are great at shipping code quickly—and notorious for cutting corners when tests fail: skipping tests, deleting failing cases, writing assertion-free "smoke" tests, or leaving dead helper functions behind.
 

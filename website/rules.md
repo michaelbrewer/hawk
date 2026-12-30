@@ -1,0 +1,70 @@
+---
+title: Rules reference
+description: Built-in Hawk guardrails HAWK001 through HAWK010, plus HAWK_PLUGIN findings from opt-in analyzers.
+---
+
+# Rules reference
+
+Hawk 0.2.0 ships ten built-in guardrails. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Each finding includes a deterministic Agent Fix Prompt.
+
+| Code | Check | What it catches |
+| --- | --- | --- |
+| `HAWK001` | `require-tests` | New or modified production files that lack matching test coverage, scoped per sub-project in monorepos. |
+| `HAWK002` | `no-removed-tests` | Existing test cases deleted in the git diff. |
+| `HAWK003` | `no-removed-tests` | Test cases disabled or skipped (`.skip`, `@Ignore`, `#[ignore]`, `@pytest.mark.skip`). |
+| `HAWK004` | `require-assertions` | Test functions with no real assertion calls. Same-file assertion helpers propagate. |
+| `HAWK005` | `require-assertions` | Test functions that only contain tautological assertions such as `assert!(true)`. |
+| `HAWK006` | `dead-code` | Unreferenced functions or symbols that are not framework entrypoints, tests, or template refs. |
+| `HAWK007` | `no-secrets` | Hardcoded API keys, tokens, private keys, and DB connection strings. Values are redacted. |
+| `HAWK008` | `ci-supply-chain` | Unpinned GitHub Actions, `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening, root or unpinned Dockerfiles, and privileged or wildcard-RBAC Kubernetes manifests. |
+| `HAWK009` | `diff-coverage` | Changed executable lines below `--min-coverage` when `--coverage` points at LCOV, Cobertura XML, or JaCoCo XML. |
+| `HAWK010` | `tamper-detection` | Diff-aware policy tampering: disabled checks, new ignores or waivers, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, and removed or weakened Hawk hook/CI runners. |
+| `HAWK_PLUGIN` | `plugin:<name>` | Structured file/line findings from opt-in argv-only analyzers. |
+
+## HAWK001 — require tests
+
+`require-tests` looks for matching test updates when production files change. In a monorepo, coverage is scoped per sub-project (`Cargo.toml`, `package.json`, `pom.xml`, `build.gradle*`, `pyproject.toml`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, or `.hawk.toml`). Tests in `services/billing` do not cover untested changes in `services/auth`.
+
+## HAWK002 and HAWK003 — no removed tests
+
+These checks compare the current diff with the base revision. Deleting a test or marking it skipped is treated as an anti-cheat finding, not as a successful fix.
+
+## HAWK004 and HAWK005 — require assertions
+
+Tests must assert real behavior. Empty smoke tests and tautologies fail. Helpers in the same file can satisfy the assertion requirement when they themselves assert.
+
+## HAWK006 — dead code
+
+A lexical, comment- and string-aware scan finds unreferenced functions and symbols. Framework entrypoints, tests, and MDX/template references are kept. See [ADR 0003](adr/0003-lexical-scanner-before-tree-sitter.md).
+
+## HAWK007 — no secrets
+
+Scans source plus `.env*`, YAML, JSON, TOML, and Dockerfiles. Findings redact the secret (`****` or a 4-character prefix plus `****`). `hawk:ignore` on the same line can suppress a finding locally; a newly added ignore is itself reported by `HAWK010`.
+
+## HAWK008 — CI supply chain
+
+Covers GitHub Actions, GitLab CI, Dockerfiles, and Kubernetes manifests. Pin third-party actions to a 40-character commit SHA and keep the tag as a trailing comment. Hawk's own workflows follow that rule. `hawk fix --pin-actions` rewrites mutable tags.
+
+## HAWK009 — diff coverage
+
+Optional. Pass an existing coverage report:
+
+```bash
+hawk check --base origin/main --coverage lcov.info --min-coverage 80
+```
+
+## HAWK010 — tamper detection
+
+Diff scans evaluate checks, ignores, policy, frameworks, and baseline against the **base** revision so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off. Tightening policy is silent; weakenings are errors. After a weakened policy lands on the base branch, it becomes the next baseline. See [ADR 0007](adr/0007-base-revision-tamper-detection.md).
+
+`HAWK010` watches Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates, and flags newly added or renamed-away Hawk runners.
+
+## HAWK_PLUGIN
+
+Opt-in `[[plugins]]` run in parallel, argv-only, with a 200-finding cap. Built-in presets: `ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`.
+
+## Suppressions and policy
+
+- `hawk:ignore` is honored by `HAWK006`, `HAWK007`, and `HAWK008` only.
+- Per-rule `off` / `warn` / `error`, path overrides, and expiring waivers live in [configuration](configuration.md).
+- `hawk baseline` snapshots legacy findings so PRs block only new violations.
