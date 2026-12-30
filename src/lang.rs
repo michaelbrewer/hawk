@@ -49,13 +49,13 @@ impl LanguageSpec {
     pub fn is_entrypoint_annotation(&self, line: &str) -> bool {
         self.entrypoint_annotations
             .iter()
-            .any(|ann| line.contains(ann.as_str()))
+            .any(|ann| annotation_token_match(line, ann))
     }
 
     pub fn is_test_annotation(&self, line: &str) -> bool {
         self.test_annotation_markers
             .iter()
-            .any(|ann| line.contains(ann.as_str()))
+            .any(|ann| annotation_token_match(line, ann))
     }
 
     pub fn is_skip_marker(&self, text: &str) -> bool {
@@ -115,6 +115,41 @@ impl LanguageRegistry {
 
 fn compile_re(pat: &str) -> Result<Regex, String> {
     Regex::new(pat).map_err(|e| format!("invalid regex '{pat}': {e}"))
+}
+
+/// Match annotation tokens without treating prefixes as hits (`@Test` vs `@TestParameter`).
+/// Annotations that already end in a non-identifier character (`@router.`, `#[test]`) keep
+/// substring matching so framework prefixes still match `@router.get`.
+fn annotation_token_match(line: &str, ann: &str) -> bool {
+    if ann.is_empty() {
+        return false;
+    }
+    let needs_boundary = ann
+        .chars()
+        .last()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !needs_boundary {
+        return line.contains(ann);
+    }
+    let mut start = 0;
+    while let Some(rel) = line[start..].find(ann) {
+        let abs = start + rel;
+        let before_ok = abs == 0
+            || line[..abs]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+        let after = abs + ann.len();
+        let next_ok = line[after..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
+        if before_ok && next_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
 }
 
 fn compile_all(pats: &[&str]) -> Result<Vec<Regex>, String> {
@@ -221,20 +256,23 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\.(test|spec|e2e)\.(ts|tsx|mts|cts)$",
         ])?,
         test_fn_matchers: compile_all(&[
-            r#"\b(?:it|test|xit|xtest|fit)\s*(?:\.(?:only|skip|todo|concurrent|each\([^)]*\)))?\s*\(\s*["'`]([^"'`]+)["'`]"#,
+            r#"(?:^|[^.\w])(?:it|test|xit|xtest|fit)\s*(?:\.(?:only|skip|todo|concurrent|each\([^)]*\)))?\s*\(\s*["'`]([^"'`]+)["'`]"#,
         ])?,
         test_annotation_markers: vec![],
         skip_markers: str_vec(&[".skip(", ".todo(", "xit(", "xtest("]),
         assertion_matchers: compile_all(&[
-            r"\bexpect\s*\(",
+            r"\bexpect(?:\s*\.\s*\w+)?\s*\(",
             r"\bassert\s*\(",
             r"\bassert\.\w+\s*\(",
             r"\bshould\.\w+",
+            r"\.should\s*\(",
             r"\btoHaveBeenCalled",
             r"\btoThrow",
             r"\bassertEquals\s*\(",
             r"\bassertStrictEquals\s*\(",
             r"\bassertRejects\s*\(",
+            r"\.expect\s*\(",
+            r"\bawait\s+check\s*\(\s*(?:async\s*)?\(",
         ])?,
         tautology_matchers: compile_all(&[
             r"\bexpect\s*\(\s*true\s*\)\s*\.\s*to(?:Be|Equal|StrictEqual)\s*\(\s*true\s*\)",
@@ -282,15 +320,18 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\.(test|spec|e2e)\.(js|jsx|mjs|cjs)$",
         ])?,
         test_fn_matchers: compile_all(&[
-            r#"\b(?:it|test|xit|xtest|fit)\s*(?:\.(?:only|skip|todo|concurrent|each\([^)]*\)))?\s*\(\s*["'`]([^"'`]+)["'`]"#,
+            r#"(?:^|[^.\w])(?:it|test|xit|xtest|fit)\s*(?:\.(?:only|skip|todo|concurrent|each\([^)]*\)))?\s*\(\s*["'`]([^"'`]+)["'`]"#,
         ])?,
         test_annotation_markers: vec![],
         skip_markers: str_vec(&[".skip(", ".todo(", "xit(", "xtest("]),
         assertion_matchers: compile_all(&[
-            r"\bexpect\s*\(",
+            r"\bexpect(?:\s*\.\s*\w+)?\s*\(",
             r"\bassert\s*\(",
             r"\bassert\.\w+\s*\(",
             r"\bshould\.\w+",
+            r"\.should\s*\(",
+            r"\.expect\s*\(",
+            r"\bawait\s+check\s*\(\s*(?:async\s*)?\(",
         ])?,
         tautology_matchers: compile_all(&[
             r"\bexpect\s*\(\s*true\s*\)\s*\.\s*to(?:Be|Equal)\s*\(\s*true\s*\)",
@@ -360,6 +401,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             "get", "post", "put", "patch", "delete", "head", "options",
             "get_queryset", "get_context_data", "get_object", "perform_create",
             "perform_update", "save", "clean", "ready", "handle",
+            "add_arguments", "get_success_url", "form_valid", "form_invalid",
         ]),
         keywords: common_kw.clone(),
         suggested_test_hint: "Add or update a matching `test_<module>.py` file with `pytest` / `assert` checks.".into(),
@@ -430,6 +472,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         entrypoint_names: str_set(&[
             "main", "equals", "hashCode", "toString", "compareTo", "run", "call", "close",
             "configure", "doFilter", "doFilterInternal", "supports", "serialize", "deserialize",
+            "writeReplace", "readResolve", "readObject", "writeObject", "readObjectNoData",
         ]),
         keywords: common_kw.clone(),
         suggested_test_hint: "Add or update a matching `*Test.java` under `src/test/java` with JUnit/AssertJ assertions.".into(),
@@ -500,10 +543,11 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         test_annotation_markers: str_vec(&["[Fact", "[Theory", "[Test]", "[TestCase", "[TestMethod"]),
         skip_markers: str_vec(&["Skip =", "Skip=", "[Ignore", "Assert.Skip"]),
         assertion_matchers: compile_all(&[
-            r"\bAssert\.\w+\s*\(",
+            r"\b(?:Assert|CollectionAssert|StringAssert)\.\w+(?:<[^()]*>)?\s*\(",
             r"\.Should\s*\(\s*\)",
             r"\bVerify\s*\(",
             r"\bVerifyAll\s*\(",
+            r"\.(?:Received|DidNotReceive|ReceivedWithAnyArgs|DidNotReceiveWithAnyArgs)\s*\(",
         ])?,
         tautology_matchers: compile_all(&[
             r"\bAssert\.True\s*\(\s*true\s*\)",
@@ -590,7 +634,10 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\bpanic!\s*\(",
             r"#\[should_panic",
             r"\binsta::assert_\w*!\s*\(",
+            r"\bassert_\w*snapshot!\s*\(",
+            r"\bassert_\w+(?:::<[^()]*>)?\s*\(",
             r"\bpredicates::",
+            r"\.(?:compile_fail|pass)\s*\(",
         ])?,
         tautology_matchers: compile_all(&[
             r"\bassert!\s*\(\s*true\s*\)",
@@ -967,4 +1014,18 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         ts, js, py, java, kotlin, csharp, go, rust, php, cpp, sql, terraform, swift, ruby, bash,
         powershell,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_annotation_does_not_match_longer_tokens() {
+        assert!(annotation_token_match("@Test", "@Test"));
+        assert!(annotation_token_match("@Test()", "@Test"));
+        assert!(!annotation_token_match("@TestParameter", "@Test"));
+        assert!(annotation_token_match("@router.get(", "@router."));
+        assert!(annotation_token_match("#[test]", "#[test]"));
+    }
 }
