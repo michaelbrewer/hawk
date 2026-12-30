@@ -5,7 +5,7 @@
 [project]
 site_name = "Hawk"
 site_url = "https://michaelbrewer.github.io/hawk/"
-site_description = "Sub-second Rust guardrails that keep AI coding agents honest. HAWK001–HAWK010 across 16 languages, CI/Docker/K8s, MCP, and LSP."
+site_description = "Deterministic local guardrails HAWK001–HAWK010 + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, MCP, and LSP."
 site_author = "Hawk"
 copyright = "Hawk · MIT License"
 docs_dir = "website"
@@ -13,7 +13,7 @@ site_dir = "site"
 repo_url = "https://github.com/michaelbrewer/hawk"
 repo_name = "michaelbrewer/hawk"
 edit_uri = "edit/main/website/"
-watch = ["docs/adr"]
+watch = ["docs/adr", "docs/assets"]
 
 extra_css = ["stylesheets/extra.css"]
 extra_javascript = ["javascripts/demo.js"]

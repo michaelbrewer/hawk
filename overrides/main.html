@@ -5,10 +5,10 @@
   {% set page_title = config.site_name %}
   {% if page and page.meta and page.meta.title %}
     {% set page_title = page.meta.title %}
-  {% elif page and page.title and not page.is_homepage %}
+  {% elif page and page.title and page.url != "." %}
     {% set page_title = page.title | striptags ~ " · " ~ config.site_name %}
-  {% elif page and page.is_homepage %}
-    {% set page_title = "Hawk — Sub-second Rust guardrails for AI coding agents" %}
+  {% elif page and page.url == "." %}
+    {% set page_title = page.meta.title | d(config.site_name, true) %}
   {% endif %}
   {% set page_description = config.site_description %}
   {% if page and page.meta and page.meta.description %}
@@ -29,8 +29,8 @@
 {% endblock %}
 
 {% block htmltitle %}
-  {% if page and page.url == "." %}
-    <title>Hawk — Sub-second Rust guardrails for AI coding agents</title>
+  {% if page and page.url == "." and page.meta and page.meta.title %}
+    <title>{{ page.meta.title }}</title>
   {% else %}
     {{ super() }}
   {% endif %}

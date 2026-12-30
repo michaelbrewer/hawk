@@ -266,10 +266,6 @@
   }
 }
 
-.hawk-term pre {
-  overflow-x: auto;
-}
-
 .hawk-kpis {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -309,10 +305,6 @@
   font-size: 1rem;
   line-height: 1.6;
   margin: 0 0 24px;
-}
-
-.hawk-tier li {
-  font-size: 0.95rem;
 }
 
 .hawk-grid-3,
@@ -434,6 +426,7 @@
   position: relative;
   padding: 5px 0 5px 16px;
   color: var(--hawk-muted);
+  font-size: 0.95rem;
 }
 
 .hawk-tier li::before {

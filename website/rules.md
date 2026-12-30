@@ -9,12 +9,12 @@ Hawk 0.2.0 ships ten built-in guardrails. Diff scans (`--base`, `--staged`, or t
 
 | Code | Check | What it catches |
 | --- | --- | --- |
-| `HAWK001` | `require-tests` | New or modified production files that lack matching test coverage, scoped per sub-project in monorepos. |
-| `HAWK002` | `no-removed-tests` | Existing test cases deleted in the git diff. |
+| `HAWK001` | `require-tests` | New or modified production files that lack matching test coverage, scoped per sub-project. Counts cross-language and sibling-workspace tests; ignores generated manifests and k6 load scripts. |
+| `HAWK002` | `no-removed-tests` | Existing test cases deleted in the git diff. Renamed or retitled tests are not treated as deletions. |
 | `HAWK003` | `no-removed-tests` | Test cases disabled or skipped (`.skip`, `@Ignore`, `#[ignore]`, `@pytest.mark.skip`). |
-| `HAWK004` | `require-assertions` | Test functions with no real assertion calls. Same-file assertion helpers propagate. |
+| `HAWK004` | `require-assertions` | Test functions with no real assertion calls. Assertion helpers propagate across files; Cypress `.contains(`, AVA `t.is`, and Go `Example` tests count. |
 | `HAWK005` | `require-assertions` | Test functions that only contain tautological assertions such as `assert!(true)`. |
-| `HAWK006` | `dead-code` | Unreferenced functions or symbols that are not framework entrypoints, tests, or template refs. |
+| `HAWK006` | `dead-code` | Unreferenced functions or symbols that are not framework entrypoints, tests, public library exports, React components/hooks, or template refs. |
 | `HAWK007` | `no-secrets` | Hardcoded API keys, tokens, private keys, and DB connection strings. Values are redacted. |
 | `HAWK008` | `ci-supply-chain` | Unpinned GitHub Actions, `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening, root or unpinned Dockerfiles, and privileged or wildcard-RBAC Kubernetes manifests. |
 | `HAWK009` | `diff-coverage` | Changed executable lines below `--min-coverage` when `--coverage` points at LCOV, Cobertura XML, or JaCoCo XML. |
@@ -23,19 +23,19 @@ Hawk 0.2.0 ships ten built-in guardrails. Diff scans (`--base`, `--staged`, or t
 
 ## HAWK001 — require tests
 
-`require-tests` looks for matching test updates when production files change. In a monorepo, coverage is scoped per sub-project (`Cargo.toml`, `package.json`, `pom.xml`, `build.gradle*`, `pyproject.toml`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, or `.hawk.toml`). Tests in `services/billing` do not cover untested changes in `services/auth`.
+`require-tests` looks for matching test updates when production files change. In a monorepo, coverage is scoped per sub-project (`Cargo.toml`, `package.json`, `pom.xml`, `build.gradle*`, `pyproject.toml`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, or `.hawk.toml`). Tests in `services/billing` do not cover untested changes in `services/auth`. Cross-language coverage counts when a changed test mentions the production file. Sibling workspace packages can cover each other when tests reference the package or file. Generated manifests such as Capacitor `Package.swift` and k6 load scripts are ignored. A bare filename stem or a `do not modify` comment does not count as coverage.
 
 ## HAWK002 and HAWK003 — no removed tests
 
-These checks compare the current diff with the base revision. Deleting a test or marking it skipped is treated as an anti-cheat finding, not as a successful fix.
+These checks compare the current diff with the base revision. Deleting a test or marking it skipped is treated as an anti-cheat finding, not as a successful fix. Renamed or retitled tests match by body similarity. `test.serial` / `test.failing` and local aliases keep the title. Real deletions still fail, including leftover quoted titles in comments.
 
 ## HAWK004 and HAWK005 — require assertions
 
-Tests must assert real behavior. Empty smoke tests and tautologies fail. Helpers in the same file can satisfy the assertion requirement when they themselves assert.
+Tests must assert real behavior. Empty smoke tests and tautologies fail. Assertion helpers defined in other test or support files propagate. Cypress `.contains(` counts only in Cypress sources. Go `Example` tests are treated as documented samples. AVA `t.is` / `t.throwsAsync` / `test.macro` helpers count. Wrapped pytest signatures with parameter annotations keep the test body. A local rebinding of a helper name does not count. TypeScript and JavaScript fix hints mention `node:assert` when the current package already uses it.
 
 ## HAWK006 — dead code
 
-A lexical, comment- and string-aware scan finds unreferenced functions and symbols. Framework entrypoints, tests, and MDX/template references are kept. See [ADR 0003](adr/0003-lexical-scanner-before-tree-sitter.md).
+A lexical, comment- and string-aware scan finds unreferenced functions and symbols. Framework entrypoints, tests, public library exports on package entry files, exported React components and hooks, Next.js app/pages exports, Bash `function name` declarations, `.rst` doc references, and MDX/template references are kept. See [ADR 0003](adr/0003-lexical-scanner-before-tree-sitter.md).
 
 ## HAWK007 — no secrets
 

@@ -30,15 +30,6 @@ cargo test --locked
 
 If you touch `editors/vscode/`, run its test suite as well (`node --test editors/vscode/extension.test.js`).
 
-If you touch the website, also run:
-
-```bash
-python3 scripts/check-site-rules.py
-python3 scripts/test_check_site_rules.py
-node --test website/javascripts/demo.test.js
-zensical build --strict
-```
-
 ## Website and user-facing docs
 
 The public site is built with [Zensical](https://zensical.org/) from `website/`, `zensical.toml`, and `overrides/`. Architecture Decision Records stay in `docs/adr/` and are published through the `website/adr` symlink.
@@ -48,6 +39,8 @@ The public site is built with [Zensical](https://zensical.org/) from `website/`,
 ```bash
 python3 -m pip install "zensical==0.1.8"
 python3 scripts/check-site-rules.py
+python3 scripts/test_check_site_rules.py
+node --test website/javascripts/demo.test.js
 zensical serve          # preview at http://localhost:8000
 zensical build --strict
 ```
