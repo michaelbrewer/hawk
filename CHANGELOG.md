@@ -4,6 +4,18 @@ All notable changes to Hawk are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Agent Stop hooks now enforce failures:** Claude Code, Cursor, and Grok previously ran plain `hawk check`, which exits `1` and prints human text. Claude Code only continues on exit `2` or `{"decision":"block"}`, Cursor continues only on a non-empty `followup_message`, and Grok continues on `{"decision":"block"}`. `hawk hooks install` now writes dedicated adapters (`hawk hook-stop --agent …`) that return those payloads plus Hawk fix prompts, fail open if the scan cannot run, and honor host loop guards.
+- **Grok hook schema and PreToolUse matcher:** `.grok/hooks/hawk.json` now uses Grok's official `{ "hooks": { ... } }` format. The previous `git_commit` matcher never matched Grok tool names; `PreToolUse` now matches `Bash|run_terminal_command` and denies `git commit` when staged guardrails fail.
+- **Antigravity loop guard:** Stop adapter also treats `executionNum > 0` as an in-progress continuation, covering hosts that leave `continuationActive` false after a forced continue.
+- **Hook upgrades:** Reinstalling replaces legacy `hawk check` Stop commands in place and preserves unrelated user hooks.
+
+### Added
+- **Codex, Gemini CLI, and GitHub Copilot coding agent hooks:** `hawk hooks install --target codex|gemini|copilot` writes `.codex/hooks.json`, Gemini CLI `AfterAgent` settings, and Copilot `.github/hooks/hawk.json` (`agentStop`) plus instruction/setup files.
+- **GitLab CI template and component:** [`templates/hawk.gitlab-ci.yml`](templates/hawk.gitlab-ci.yml) and [`templates/hawk.yml`](templates/hawk.yml) download a checksum-verified Hawk release and run `hawk check --base` on merge requests.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

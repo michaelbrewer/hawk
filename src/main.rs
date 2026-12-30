@@ -104,7 +104,7 @@ enum Commands {
         config: Option<PathBuf>,
     },
 
-    /// Install automated AI coding agent and git hooks (Antigravity, Claude Code, Cursor, Grokbot/Grok CLI, Git)
+    /// Install automated AI coding agent and git hooks (Antigravity, Claude Code, Cursor, Grok, Codex, Gemini CLI, Copilot, Git)
     Hooks {
         #[command(subcommand)]
         action: HooksAction,
@@ -211,6 +211,30 @@ enum Commands {
         #[arg(default_value = ".")]
         path: PathBuf,
     },
+
+    /// Internal adapter invoked by agent Stop / AfterAgent hooks
+    #[command(name = "hook-stop", hide = true)]
+    HookStop {
+        /// Agent protocol to speak on stdout (`claude`, `cursor`, `grok`, `codex`, `gemini`, `copilot`, `antigravity`)
+        #[arg(long)]
+        agent: String,
+
+        /// Optional path to scan (defaults to cwd or hook payload cwd)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+
+    /// Internal adapter invoked by Grok `PreToolUse` before `git commit`
+    #[command(name = "hook-pretool", hide = true)]
+    HookPretool {
+        /// Agent protocol to speak on stdout (currently `grok`)
+        #[arg(long)]
+        agent: String,
+
+        /// Optional path to scan (defaults to cwd or hook payload cwd)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -235,6 +259,9 @@ enum CliHookTarget {
     Cursor,
     Grok,
     Git,
+    Codex,
+    Gemini,
+    Copilot,
 }
 
 impl From<CliHookTarget> for HookTarget {
@@ -246,6 +273,9 @@ impl From<CliHookTarget> for HookTarget {
             CliHookTarget::Cursor => HookTarget::Cursor,
             CliHookTarget::Grok => HookTarget::Grok,
             CliHookTarget::Git => HookTarget::Git,
+            CliHookTarget::Codex => HookTarget::Codex,
+            CliHookTarget::Gemini => HookTarget::Gemini,
+            CliHookTarget::Copilot => HookTarget::Copilot,
         }
     }
 }
@@ -648,35 +678,71 @@ fn main() -> ExitCode {
         }
 
         Commands::HookAntigravityStop { path } => {
-            let mut stdin_buf = String::new();
-            let _ = io::stdin().read_to_string(&mut stdin_buf);
+            run_stop_hook(hooks::StopAgent::Antigravity, path)
+        }
 
-            // Honor `cwd` passed in Antigravity Stop hook payload when present
-            let target_dir = serde_json::from_str::<serde_json::Value>(&stdin_buf)
-                .ok()
-                .and_then(|v| v.get("cwd").and_then(|c| c.as_str()).map(PathBuf::from))
-                .unwrap_or(path);
-            let root = fs::canonicalize(&target_dir).unwrap_or(target_dir);
+        Commands::HookStop { agent, path } => match hooks::StopAgent::parse(&agent) {
+            Ok(parsed) => run_stop_hook(parsed, path),
+            Err(e) => {
+                eprintln!("hawk error: {e}");
+                println!("{{}}");
+                ExitCode::SUCCESS
+            }
+        },
 
-            let opts = CheckOptions {
-                root,
-                base_ref: "HEAD".to_string(),
-                staged: false,
-                all: false,
-                only: None,
-                skip: Vec::new(),
-                no_cache: false,
-                coverage_file: None,
-                min_coverage: 80.0,
-            };
-            let Ok(outcome) = run_with_policy(&opts, None, None, false) else {
+        Commands::HookPretool { agent, path } => {
+            if agent != "grok" {
+                eprintln!("hawk error: unknown hook-pretool agent `{agent}` (expected grok)");
                 println!("{{}}");
                 return ExitCode::SUCCESS;
-            };
-            println!("{}", hooks::format_antigravity_stop_response(&stdin_buf, &outcome.report));
+            }
+            let mut stdin_buf = String::new();
+            let _ = io::stdin().read_to_string(&mut stdin_buf);
+            if !hooks::grok_pretool_is_git_commit(&stdin_buf) {
+                println!("{{}}");
+                return ExitCode::SUCCESS;
+            }
+            let report = run_hook_check(&stdin_buf, path, true);
+            println!(
+                "{}",
+                hooks::format_grok_pretool_response(&stdin_buf, report.as_ref())
+            );
             ExitCode::SUCCESS
         }
     }
+}
+
+fn run_stop_hook(agent: hooks::StopAgent, path: PathBuf) -> ExitCode {
+    let mut stdin_buf = String::new();
+    let _ = io::stdin().read_to_string(&mut stdin_buf);
+    let Some(report) = run_hook_check(&stdin_buf, path, false) else {
+        println!("{}", hooks::stop_fail_open_response(agent));
+        return ExitCode::SUCCESS;
+    };
+    println!(
+        "{}",
+        hooks::format_stop_response(agent, &stdin_buf, &report)
+    );
+    ExitCode::SUCCESS
+}
+
+fn run_hook_check(stdin_json: &str, fallback: PathBuf, staged: bool) -> Option<CheckReport> {
+    let target_dir = hooks::hook_scan_root(stdin_json, fallback);
+    let root = fs::canonicalize(&target_dir).unwrap_or(target_dir);
+    let opts = CheckOptions {
+        root,
+        base_ref: "HEAD".to_string(),
+        staged,
+        all: false,
+        only: None,
+        skip: Vec::new(),
+        no_cache: false,
+        coverage_file: None,
+        min_coverage: 80.0,
+    };
+    run_with_policy(&opts, None, None, false)
+        .ok()
+        .map(|outcome| outcome.report)
 }
 
 fn upload_report(base_url: &str, report: &CheckReport) -> Result<(), String> {
