@@ -327,6 +327,7 @@ fn check_require_tests(
         }
         if let Some(lang) = registry.for_path(Path::new(&ch.rel_path))
             && lang.is_test_file(&ch.rel_path)
+            && has_substantive_test_diff(opts, git_root, has_base, ch, lang)
         {
             let proj = detect_project_root(&opts.root, &ch.rel_path);
             project_langs_with_tests.insert((proj, lang.id.as_str()));
@@ -386,6 +387,52 @@ fn check_require_tests(
     }
 }
 
+fn non_empty_stripped_lines(src: &str, lang: &LanguageSpec) -> Vec<String> {
+    parse::strip_comments(src, lang.comment_style)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn has_substantive_test_diff(
+    opts: &CheckOptions,
+    git_root: &Path,
+    has_base: bool,
+    ch: &ScopedChange,
+    lang: &LanguageSpec,
+) -> bool {
+    let Some(curr_src) = read_current_file(
+        &opts.root,
+        Some(git_root),
+        opts.staged,
+        &ch.rel_path,
+        &ch.git_path,
+    ) else {
+        return false;
+    };
+    let curr_lines = non_empty_stripped_lines(&curr_src, lang);
+    if curr_lines.is_empty() {
+        return false;
+    }
+
+    if !has_base || matches!(ch.status, FileStatus::Added) {
+        return true;
+    }
+
+    let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
+    let Some(base_src) = git::file_at_ref(git_root, &opts.base_ref, base_path) else {
+        return true;
+    };
+
+    if curr_lines == non_empty_stripped_lines(&base_src, lang) {
+        return false;
+    }
+
+    parse::extract_tests(&curr_src, lang).len() >= parse::extract_tests(&base_src, lang).len()
+}
+
 fn has_inline_test_update(
     opts: &CheckOptions,
     git_root: &Path,
@@ -420,16 +467,22 @@ fn has_inline_test_update(
         return true;
     }
 
-    // Also treat edits to existing inline test blocks (e.g. Rust #[cfg(test)] section) as test updates.
+    // Also treat substantive edits to existing inline test blocks (e.g. Rust #[cfg(test)] section)
+    // as test updates, ignoring blank-line/comment-only edits and shrinking test counts.
     if let (Some(curr_idx), Some(base_idx)) = (curr_src.find("#[cfg(test)]"), base_src.find("#[cfg(test)]"))
-        && curr_src[curr_idx..] != base_src[base_idx..]
+        && curr_tests.len() >= base_tests.len()
+        && non_empty_stripped_lines(&curr_src[curr_idx..], lang)
+            != non_empty_stripped_lines(&base_src[base_idx..], lang)
     {
         return true;
     }
 
-    added.iter().any(|line| {
-        lang.is_test_annotation(line)
-            || lang.assertion_matchers.iter().any(|re| re.is_match(line))
+    let stripped_added = parse::strip_comments(&added.join("\n"), lang.comment_style);
+    stripped_added.lines().any(|line| {
+        let t = line.trim();
+        !t.is_empty()
+            && (lang.is_test_annotation(t)
+                || lang.assertion_matchers.iter().any(|re| re.is_match(t)))
     })
 }
 
@@ -1556,6 +1609,101 @@ mod tests {
             only_report.findings[0].symbol.as_deref(),
             Some("unused_helper")
         );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn require_tests_rejects_comment_blank_and_shrinking_test_edits() {
+        let tmp = std::env::temp_dir().join(format!("hawk_substantive_tests_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("src")).unwrap();
+        fs::create_dir_all(tmp.join("tests")).unwrap();
+
+        git_cmd(&tmp, &["init", "-q"]);
+        git_cmd(&tmp, &["config", "user.email", "test@example.com"]);
+        git_cmd(&tmp, &["config", "user.name", "Test"]);
+
+        fs::write(tmp.join("src/calc.py"), "def add(a, b):\n    return a + b\n").unwrap();
+        fs::write(
+            tmp.join("tests/test_calc.py"),
+            "from src.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n\ndef test_zero():\n    assert add(0, 0) == 0\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.join("src/inline.rs"),
+            "pub fn live() -> i32 { 1 }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn it_works() {\n        assert_eq!(live(), 1);\n    }\n}\n",
+        )
+        .unwrap();
+
+        git_cmd(&tmp, &["add", "."]);
+        git_cmd(&tmp, &["commit", "-q", "-m", "init"]);
+
+        // Modify production files and make only comment/blank edits to tests (and inline #[cfg(test)]).
+        fs::write(
+            tmp.join("src/calc.py"),
+            "def add(a, b):\n    return a + b\n\ndef sub(a, b):\n    return a - b\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.join("tests/test_calc.py"),
+            "from src.calc import add\n\n# touched test file\n\ndef test_add():\n    assert add(1, 2) == 3  # inline comment\n\ndef test_zero():\n    assert add(0, 0) == 0\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.join("src/inline.rs"),
+            "pub fn live() -> i32 { 1 }\npub fn extra() -> i32 { 2 }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    // touched inline tests\n\n    #[test]\n    fn it_works() {\n        assert_eq!(live(), 1);\n    }\n}\n",
+        )
+        .unwrap();
+
+        let cfg = Config::default();
+        let registry = LanguageRegistry::build(&cfg).unwrap();
+        let opts = CheckOptions {
+            root: tmp.clone(),
+            base_ref: "HEAD".into(),
+            staged: false,
+            all: false,
+            only: Some(vec!["require-tests".into()]),
+            skip: vec![],
+            no_cache: false,
+            coverage_file: None,
+            min_coverage: 80.0,
+        };
+
+        let report = run_checks(&opts, &cfg, &registry).unwrap();
+        let files: Vec<&str> = report.findings.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(files, vec!["src/calc.py", "src/inline.rs"]);
+
+        // Deleting a test from test_calc.py must not satisfy HAWK001 either.
+        fs::write(
+            tmp.join("tests/test_calc.py"),
+            "from src.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n",
+        )
+        .unwrap();
+        let shrunk = run_checks(&opts, &cfg, &registry).unwrap();
+        let shrunk_files: Vec<&str> = shrunk.findings.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(shrunk_files, vec!["src/calc.py", "src/inline.rs"]);
+
+        // Comment-only newly added test file must not satisfy HAWK001 either.
+        fs::write(
+            tmp.join("tests/test_calc.py"),
+            "from src.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n\ndef test_zero():\n    assert add(0, 0) == 0\n",
+        )
+        .unwrap();
+        fs::write(tmp.join("tests/test_blank.py"), "# placeholder\n\n").unwrap();
+        let blank_added = run_checks(&opts, &cfg, &registry).unwrap();
+        let blank_files: Vec<&str> = blank_added.findings.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(blank_files, vec!["src/calc.py", "src/inline.rs"]);
+
+        // Adding a real test clears HAWK001 for src/calc.py while src/inline.rs stays flagged.
+        fs::write(
+            tmp.join("tests/test_calc.py"),
+            "from src.calc import add, sub\n\ndef test_add():\n    assert add(1, 2) == 3\n\ndef test_zero():\n    assert add(0, 0) == 0\n\ndef test_sub():\n    assert sub(3, 1) == 2\n",
+        )
+        .unwrap();
+        let updated = run_checks(&opts, &cfg, &registry).unwrap();
+        let updated_files: Vec<&str> = updated.findings.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(updated_files, vec!["src/inline.rs"]);
 
         let _ = fs::remove_dir_all(&tmp);
     }

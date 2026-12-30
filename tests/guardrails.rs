@@ -738,6 +738,41 @@ fn init_detect_generates_valid_tailored_config() {
     assert!(parsed.checks.ci_supply_chain);
 }
 
+#[test]
+fn fix_pin_actions_dry_run_skips_already_pinned_workflows() {
+    let repo = TempRepo::new("fix_pinned");
+    repo.write(
+        ".github/workflows/ci.yml",
+        concat!(
+            "name: CI\n",
+            "on: [push]\n",
+            "jobs:\n",
+            "  test:\n",
+            "    runs-on: ubuntu-latest\n",
+            "    steps:\n",
+            "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n",
+        ),
+    );
+    repo.commit("init pinned workflow");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .args(["fix", "--pin-actions", "--dry-run"])
+        .arg(&repo.dir)
+        .output()
+        .expect("failed to run hawk fix");
+    assert!(
+        out.status.success(),
+        "hawk fix failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("would pin 0 action(s)"),
+        "expected 0 actions to pin: {stdout}"
+    );
+}
+
+
 
 
 

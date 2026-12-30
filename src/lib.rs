@@ -4,6 +4,7 @@ pub mod ci_sec;
 pub mod config;
 pub mod coverage;
 pub mod dashboard;
+pub mod fix;
 pub mod git;
 pub mod hooks;
 pub mod issues;

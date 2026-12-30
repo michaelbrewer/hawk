@@ -44,6 +44,8 @@ pub struct BaselineEntry {
     pub code: String,
     pub file: String,
     pub symbol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
 }
 
 impl BaselineEntry {
@@ -52,6 +54,13 @@ impl BaselineEntry {
             code: f.code.clone(),
             file: f.file.clone(),
             symbol: f.symbol.clone(),
+            // Bind secret and CI/container findings per line so adding a second issue in the
+            // same file is never masked; keep HAWK001–HAWK006 resilient to line shifts.
+            line: if matches!(f.code.as_str(), "HAWK007" | "HAWK008") {
+                f.line
+            } else {
+                None
+            },
         }
     }
 }
@@ -674,6 +683,68 @@ mod tests {
         assert!(clean.report.findings.is_empty());
         assert_eq!(clean.report.summary.errors, 0);
         assert!(clean.report.passed);
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn baseline_keys_hawk007_and_hawk008_by_line() {
+        let path = temp_baseline_path("line-scoped");
+        let mut secret_line_5 = sample_finding("HAWK007", "no-secrets", "config.ts", Some("api-key"));
+        secret_line_5.line = Some(5);
+        let mut ci_line_8 = sample_finding("HAWK008", "ci-supply-chain", "k8s/app.yaml", Some("privileged"));
+        ci_line_8.line = Some(8);
+        let dead_code = sample_finding("HAWK006", "dead-code", "src/old.rs", Some("unused"));
+
+        let initial = sample_report(vec![secret_line_5.clone(), ci_line_8.clone(), dead_code.clone()]);
+        assert_eq!(save_baseline(&path, &initial).unwrap(), 3);
+
+        let raw_json = fs::read_to_string(&path).unwrap();
+        assert!(raw_json.contains("\"line\": 5"), "missing HAWK007 line: {raw_json}");
+        assert!(raw_json.contains("\"line\": 8"), "missing HAWK008 line: {raw_json}");
+        assert_eq!(raw_json.matches("\"line\"").count(), 2, "HAWK006 should omit line: {raw_json}");
+
+        let loaded = load_baseline(&path).unwrap().expect("baseline should load");
+
+        let mut secret_line_12 = secret_line_5.clone();
+        secret_line_12.line = Some(12);
+        let mut ci_line_20 = ci_line_8.clone();
+        ci_line_20.line = Some(20);
+        let mut dead_code_shifted = dead_code;
+        dead_code_shifted.line = Some(99);
+
+        let next = sample_report(vec![
+            secret_line_5,
+            secret_line_12,
+            ci_line_8,
+            ci_line_20,
+            dead_code_shifted,
+        ]);
+        let outcome = apply_policy(next, &PolicyConfig::default(), Some(&loaded), "2026-06-01");
+        assert_eq!(outcome.suppressed_by_baseline, 3);
+        assert_eq!(outcome.report.findings.len(), 2);
+        assert_eq!(outcome.report.findings[0].code, "HAWK007");
+        assert_eq!(outcome.report.findings[0].line, Some(12));
+        assert_eq!(outcome.report.findings[1].code, "HAWK008");
+        assert_eq!(outcome.report.findings[1].line, Some(20));
+        assert!(!outcome.report.passed);
+
+        // Old baseline files lacking `line` still deserialize cleanly and match line-less entries only.
+        let legacy: BaselineFile = serde_json::from_str(
+            r#"{"schema_version":"1.0","entries":[{"code":"HAWK007","file":"config.ts","symbol":"api-key"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.entries[0].line, None);
+        let mut new_secret = sample_finding("HAWK007", "no-secrets", "config.ts", Some("api-key"));
+        new_secret.line = Some(12);
+        let legacy_outcome = apply_policy(
+            sample_report(vec![new_secret]),
+            &PolicyConfig::default(),
+            Some(&legacy),
+            "2026-06-01",
+        );
+        assert_eq!(legacy_outcome.suppressed_by_baseline, 0);
+        assert_eq!(legacy_outcome.report.findings.len(), 1);
 
         let _ = fs::remove_file(&path);
     }

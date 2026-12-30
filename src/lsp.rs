@@ -1,10 +1,12 @@
+use crate::cache::{self, ScanCache};
 use crate::checks::CheckOptions;
 use crate::config;
 use crate::lang::LanguageRegistry;
 use crate::policy;
-use crate::report::{Finding, Severity};
+use crate::report::{CheckReport, Finding, ReportSummary, Severity};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -167,6 +169,21 @@ fn hex_value(b: u8) -> Option<u8> {
     }
 }
 
+struct CachedContext {
+    cfg: config::Config,
+    registry: LanguageRegistry,
+    baseline: Option<policy::BaselineFile>,
+}
+
+impl fmt::Debug for CachedContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CachedContext")
+            .field("cfg", &self.cfg)
+            .field("has_baseline", &self.baseline.is_some())
+            .finish()
+    }
+}
+
 /// Stateful LSP JSON-RPC handler kept pure of stdio so tests can drive it directly.
 #[derive(Debug, Default)]
 pub struct LspServer {
@@ -175,6 +192,8 @@ pub struct LspServer {
     exit_requested: bool,
     published_diagnostics: BTreeMap<String, Vec<Value>>,
     single_file_findings: BTreeMap<PathBuf, Vec<Finding>>,
+    open_buffers: BTreeMap<PathBuf, String>,
+    cached_ctx: Option<CachedContext>,
 }
 
 impl LspServer {
@@ -212,6 +231,7 @@ impl LspServer {
         match method {
             "initialize" => {
                 self.root = extract_root(params);
+                self.cached_ctx = None;
                 let Some(id) = id else {
                     return vec![];
                 };
@@ -221,7 +241,7 @@ impl LspServer {
                         "capabilities": {
                             "textDocumentSync": {
                                 "openClose": true,
-                                "change": 0,
+                                "change": 1,
                                 "save": { "includeText": false }
                             },
                             "codeActionProvider": true
@@ -233,26 +253,80 @@ impl LspServer {
                     }),
                 )]
             }
-            "initialized" | "textDocument/didOpen" | "textDocument/didSave" => {
+            "initialized" => {
                 if self.shutdown_requested {
                     return vec![];
                 }
                 let Some(root) = self.root.clone() else {
                     return vec![];
                 };
-                let active_path = (method != "initialized")
-                    .then(|| extract_doc_uri(params).and_then(uri_to_path))
-                    .flatten();
+                self.scan_and_publish(&root, None)
+            }
+            "textDocument/didOpen" => {
+                if self.shutdown_requested {
+                    return vec![];
+                }
+                let active_path = extract_doc_uri(params).and_then(uri_to_path);
+                if let Some(ref path) = active_path
+                    && let Some(text) = params
+                        .and_then(|p| p.pointer("/textDocument/text"))
+                        .and_then(Value::as_str)
+                {
+                    self.open_buffers.insert(path.clone(), text.to_string());
+                }
+                let Some(root) = self.root.clone() else {
+                    return vec![];
+                };
+                self.scan_and_publish(&root, active_path.as_deref())
+            }
+            "textDocument/didChange" => {
+                if self.shutdown_requested {
+                    return vec![];
+                }
+                let Some(doc_path) = extract_doc_uri(params).and_then(uri_to_path) else {
+                    return vec![];
+                };
+                let Some(text) = params
+                    .and_then(|p| p.get("contentChanges"))
+                    .and_then(Value::as_array)
+                    .and_then(|changes| changes.last())
+                    .and_then(|c| c.get("text"))
+                    .and_then(Value::as_str)
+                else {
+                    return vec![];
+                };
+                self.open_buffers.insert(doc_path.clone(), text.to_string());
+                let Some(root) = self.root.clone() else {
+                    return vec![];
+                };
+                self.scan_single_buffer_and_publish(&root, &doc_path, text)
+            }
+            "textDocument/didSave" => {
+                if self.shutdown_requested {
+                    return vec![];
+                }
+                let active_path = extract_doc_uri(params).and_then(uri_to_path);
+                if let Some(ref path) = active_path {
+                    if let Some(text) = params.and_then(|p| p.get("text")).and_then(Value::as_str) {
+                        self.open_buffers.insert(path.clone(), text.to_string());
+                    } else {
+                        self.open_buffers.remove(path);
+                    }
+                }
+                let Some(root) = self.root.clone() else {
+                    return vec![];
+                };
                 self.scan_and_publish(&root, active_path.as_deref())
             }
             "textDocument/didClose" => {
                 if self.shutdown_requested {
                     return vec![];
                 }
-                let removed = extract_doc_uri(params)
-                    .and_then(uri_to_path)
-                    .is_some_and(|path| self.single_file_findings.remove(&path).is_some());
-                if !removed {
+                let Some(path) = extract_doc_uri(params).and_then(uri_to_path) else {
+                    return vec![];
+                };
+                self.open_buffers.remove(&path);
+                if self.single_file_findings.remove(&path).is_none() {
                     return vec![];
                 }
                 let Some(root) = self.root.clone() else {
@@ -339,11 +413,20 @@ impl LspServer {
             min_coverage: 80.0,
         };
         let outcome = (|| -> Result<policy::PolicyOutcome, String> {
-            let (cfg, registry) = crate::load_config_and_registry(root, None)?;
-            let mut report = crate::checks::run_checks(&opts, &cfg, &registry)?;
+            let ctx = load_context(root)?;
+            let mut report = crate::checks::run_checks(&opts, &ctx.cfg, &ctx.registry)?;
 
             if let Some(doc_path) = active_path {
-                let file_findings = scan_single_file(root, &cfg, &registry, doc_path);
+                let content_override = self.open_buffers.get(doc_path).map(String::as_str);
+                let mut file_findings =
+                    scan_single_file(root, &ctx.cfg, &ctx.registry, doc_path, content_override);
+                file_findings.extend(cached_dead_code_findings(
+                    root,
+                    &ctx.cfg,
+                    &ctx.registry,
+                    doc_path,
+                    content_override,
+                ));
                 if file_findings.is_empty() {
                     self.single_file_findings.remove(doc_path);
                 } else {
@@ -359,15 +442,15 @@ impl LspServer {
             }
             report.findings = dedup_findings(report.findings);
 
-            let bp = crate::resolve_baseline_path(root, &cfg, None);
-            let baseline = policy::load_baseline(&bp)?;
             let today = policy::current_date_ymd();
-            Ok(policy::apply_policy(
+            let outcome = policy::apply_policy(
                 report,
-                &cfg.policy,
-                baseline.as_ref(),
+                &ctx.cfg.policy,
+                ctx.baseline.as_ref(),
                 &today,
-            ))
+            );
+            self.cached_ctx = Some(ctx);
+            Ok(outcome)
         })();
 
         match outcome {
@@ -376,6 +459,61 @@ impl LspServer {
                 1,
                 format!("hawk check failed: {err}"),
             )],
+        }
+    }
+
+    fn scan_single_buffer_and_publish(
+        &mut self,
+        root: &Path,
+        doc_path: &Path,
+        text: &str,
+    ) -> Vec<Value> {
+        if self.cached_ctx.is_none() {
+            match load_context(root) {
+                Ok(ctx) => self.cached_ctx = Some(ctx),
+                Err(err) => {
+                    return vec![log_message_notification(
+                        1,
+                        format!("hawk check failed: {err}"),
+                    )];
+                }
+            }
+        }
+        let ctx = self.cached_ctx.as_ref().expect("cached_ctx initialized");
+        let raw_findings = dedup_findings(scan_single_file(
+            root,
+            &ctx.cfg,
+            &ctx.registry,
+            doc_path,
+            Some(text),
+        ));
+        let today = policy::current_date_ymd();
+        let outcome = policy::apply_policy(
+            single_file_report(root, raw_findings),
+            &ctx.cfg.policy,
+            ctx.baseline.as_ref(),
+            &today,
+        );
+        let findings = outcome.report.findings;
+
+        if findings.is_empty() {
+            self.single_file_findings.remove(doc_path);
+        } else {
+            self.single_file_findings
+                .insert(doc_path.to_path_buf(), findings.clone());
+        }
+
+        let uri = path_to_uri(doc_path);
+        if findings.is_empty() {
+            if self.published_diagnostics.remove(&uri).is_some() {
+                vec![publish_diagnostics_notification(&uri, &[])]
+            } else {
+                vec![]
+            }
+        } else {
+            let diags: Vec<Value> = findings.iter().map(finding_to_diagnostic).collect();
+            self.published_diagnostics.insert(uri.clone(), diags.clone());
+            vec![publish_diagnostics_notification(&uri, &diags)]
         }
     }
 
@@ -397,7 +535,12 @@ impl LspServer {
             .map(Vec::as_slice);
         let diagnostics = cached.or(fallback).unwrap_or(&[]);
 
-        let source = uri_to_path(uri).and_then(|path| fs::read_to_string(path).ok());
+        let source = uri_to_path(uri).and_then(|path| {
+            self.open_buffers
+                .get(&path)
+                .cloned()
+                .or_else(|| fs::read_to_string(path).ok())
+        });
         let Some(source) = source else {
             return vec![];
         };
@@ -456,20 +599,65 @@ fn is_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
     })
 }
 
+fn load_context(root: &Path) -> Result<CachedContext, String> {
+    let (cfg, registry) = crate::load_config_and_registry(root, None)?;
+    let bp = crate::resolve_baseline_path(root, &cfg, None);
+    let baseline = policy::load_baseline(&bp)?;
+    Ok(CachedContext {
+        cfg,
+        registry,
+        baseline,
+    })
+}
+
+fn single_file_report(root: &Path, findings: Vec<Finding>) -> CheckReport {
+    let repo_name = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "repo".to_string());
+    CheckReport {
+        schema_version: "1.0".to_string(),
+        tool: "hawk".to_string(),
+        repo_name,
+        base_ref: None,
+        passed: true,
+        elapsed_ms: 0,
+        files_scanned: 1,
+        bytes_scanned: 0,
+        tokens_saved_estimate: 0,
+        languages_detected: Vec::new(),
+        checks_run: Vec::new(),
+        summary: ReportSummary::default(),
+        findings,
+    }
+}
+
 fn scan_single_file(
     root: &Path,
     cfg: &config::Config,
     registry: &LanguageRegistry,
     doc_path: &Path,
+    content_override: Option<&str>,
 ) -> Vec<Finding> {
     let Some(rel_path) = rel_path_in_root(root, doc_path) else {
         return Vec::new();
     };
-    if is_ignored_rel(&rel_path, &cfg.ignore) || !doc_path.is_file() {
+    if is_ignored_rel(&rel_path, &cfg.ignore) {
         return Vec::new();
     }
-    let Ok(content) = fs::read_to_string(doc_path) else {
-        return Vec::new();
+    let owned_content;
+    let content = match content_override {
+        Some(text) => text,
+        None => {
+            if !doc_path.is_file() {
+                return Vec::new();
+            }
+            let Ok(disk) = fs::read_to_string(doc_path) else {
+                return Vec::new();
+            };
+            owned_content = disk;
+            owned_content.as_str()
+        }
     };
 
     let lang = registry.for_path(Path::new(&rel_path));
@@ -478,20 +666,20 @@ fn scan_single_file(
     if cfg.checks.no_secrets {
         findings.extend(crate::secrets::scan_secrets(
             &rel_path,
-            &content,
+            content,
             lang.map(|l| l.id.as_str()),
         ));
     }
 
     if cfg.checks.ci_supply_chain && crate::ci_sec::is_ci_or_container_path(&rel_path) {
-        findings.extend(crate::ci_sec::scan_ci_and_containers(&rel_path, &content));
+        findings.extend(crate::ci_sec::scan_ci_and_containers(&rel_path, content));
     }
 
     if cfg.checks.require_assertions
         && let Some(lang) = lang
         && (lang.is_test_file(&rel_path) || lang.inline_tests)
     {
-        for test in crate::parse::extract_tests(&content, lang) {
+        for test in crate::parse::extract_tests(content, lang) {
             if test.skipped {
                 continue;
             }
@@ -536,6 +724,91 @@ fn scan_single_file(
     }
 
     findings
+}
+
+fn cached_dead_code_findings(
+    root: &Path,
+    cfg: &config::Config,
+    registry: &LanguageRegistry,
+    doc_path: &Path,
+    content_override: Option<&str>,
+) -> Vec<Finding> {
+    if !cfg.checks.dead_code {
+        return Vec::new();
+    }
+    let Some(rel_path) = rel_path_in_root(root, doc_path) else {
+        return Vec::new();
+    };
+    if is_ignored_rel(&rel_path, &cfg.ignore) {
+        return Vec::new();
+    }
+    let Some(lang) = registry.for_path(Path::new(&rel_path)) else {
+        return Vec::new();
+    };
+    if lang.is_test_file(&rel_path) {
+        return Vec::new();
+    }
+
+    let cpath = cache::cache_path(root);
+    if !cpath.is_file() {
+        return Vec::new();
+    }
+    let cfg_sig = serde_json::to_string(cfg).unwrap_or_default();
+    let fp = cache::config_fingerprint(&cfg_sig);
+    let sc = ScanCache::load(&cpath, fp);
+    let Some(entry) = sc.files.get(&rel_path) else {
+        return Vec::new();
+    };
+    if entry.is_generated || entry.decls.is_empty() {
+        return Vec::new();
+    }
+    // Skip stale cached HAWK006 when an open buffer diverges from the cached file contents.
+    if let Some(text) = content_override
+        && cache::fnv1a_64(text.as_bytes()) != entry.content_hash
+    {
+        return Vec::new();
+    }
+
+    let mut ident_counts: HashMap<&str, usize> = HashMap::new();
+    let mut decl_counts: HashMap<&str, usize> = HashMap::new();
+    for cached in sc.files.values() {
+        for (ident, &count) in &cached.ident_counts {
+            *ident_counts.entry(ident.as_str()).or_insert(0) += count;
+        }
+        if !cached.is_generated {
+            for decl in &cached.decls {
+                *decl_counts.entry(decl.name.as_str()).or_insert(0) += 1;
+            }
+        }
+    }
+
+    entry
+        .decls
+        .iter()
+        .filter(|sym| !sym.is_entrypoint && !sym.is_test && !sym.is_ignored)
+        .filter(|sym| {
+            let total = ident_counts.get(sym.name.as_str()).copied().unwrap_or(0);
+            let decls = decl_counts.get(sym.name.as_str()).copied().unwrap_or(1);
+            total <= decls
+        })
+        .map(|sym| Finding {
+            code: "HAWK006".to_string(),
+            check: "dead-code".to_string(),
+            severity: Severity::Error,
+            language: Some(lang.id.clone()),
+            file: rel_path.clone(),
+            line: Some(sym.line),
+            symbol: Some(sym.name.clone()),
+            message: format!(
+                "Symbol '{}' at {}:{} appears to be dead code (0 references found).",
+                sym.name, rel_path, sym.line
+            ),
+            fix: format!(
+                "Symbol '{}' has 0 references anywhere in the repo. Wire it up in production code, delete it if unused, or if invoked dynamically by a framework, add its annotation/name to `.hawk.toml` or mark it with `hawk:ignore`.",
+                sym.name
+            ),
+        })
+        .collect()
 }
 
 fn dedup_findings(findings: Vec<Finding>) -> Vec<Finding> {
@@ -952,7 +1225,7 @@ mod tests {
         );
         assert_eq!(
             init[0]["result"]["capabilities"]["textDocumentSync"]["change"],
-            json!(0)
+            json!(1)
         );
         assert_eq!(
             init[0]["result"]["capabilities"]["textDocumentSync"]["save"]["includeText"],
@@ -1344,5 +1617,177 @@ mod tests {
         // Non-overlapping range returns empty array.
         let miss = server.handle_message(&code_action_request(10, &rs_uri, 20));
         assert_eq!(miss[0]["result"], json!([]));
+    }
+
+    #[test]
+    fn did_change_scans_unsaved_buffers_without_disk_writes_and_powers_code_actions() {
+        let repo = TempGitRepo::new("unsaved_did_change");
+        let py_test = repo.write("tests/test_live.py", "def test_ok():\n    assert len(\"ok\") == 2\n");
+        let wf = repo.write(
+            "k8s/deploy.yaml",
+            "apiVersion: apps/v1\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          image: app:1.0\n          securityContext:\n            privileged: false\n",
+        );
+        repo.commit("clean baseline");
+
+        let mut server = LspServer::new();
+        let root_uri = path_to_uri(&repo.dir);
+        server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": root_uri }
+        }));
+
+        // Opening the clean test file emits no diagnostics yet and tracks the buffer.
+        let py_uri = path_to_uri(&py_test);
+        let open_py = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": py_uri,
+                    "text": "def test_ok():\n    assert len(\"ok\") == 2\n"
+                }
+            }
+        }));
+        assert!(open_py.is_empty());
+        assert!(server.open_buffers.contains_key(&py_test));
+
+        // Typing an assertion-free test in memory immediately emits HAWK004 without touching disk.
+        let bad_py = "def test_empty():\n    x = 1 + 1\n";
+        let change_py = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": py_uri },
+                "contentChanges": [{ "text": bad_py }]
+            }
+        }));
+        assert_eq!(change_py.len(), 1);
+        assert_eq!(change_py[0]["params"]["uri"], py_uri);
+        assert_eq!(change_py[0]["params"]["diagnostics"][0]["code"], "HAWK004");
+        assert!(fs::read_to_string(&py_test).unwrap().contains("assert len(\"ok\") == 2"));
+
+        // Fixing it in a subsequent didChange clears HAWK004 immediately.
+        let fix_py = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": py_uri },
+                "contentChanges": [
+                    { "text": "def test_intermediate():\n    pass\n" },
+                    { "text": "def test_empty():\n    assert 1 + 1 == 2\n" }
+                ]
+            }
+        }));
+        assert_eq!(fix_py.len(), 1);
+        assert_eq!(fix_py[0]["params"]["diagnostics"], json!([]));
+
+        // Unsaved K8s edit emits HAWK008 and codeAction builds WorkspaceEdit from open_buffers.
+        let wf_uri = path_to_uri(&wf);
+        let bad_wf = "apiVersion: apps/v1\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          image: app:1.0\n          securityContext:\n            privileged: true\n";
+        let change_wf = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": wf_uri },
+                "contentChanges": [{ "text": bad_wf }]
+            }
+        }));
+        assert_eq!(change_wf.len(), 1);
+        assert!(
+            change_wf[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "HAWK008" && d["data"]["symbol"] == "privileged")
+        );
+        assert!(
+            fs::read_to_string(&wf)
+                .unwrap()
+                .contains("privileged: false")
+        );
+
+        let wf_actions = server.handle_message(&code_action_request(2, &wf_uri, 9))[0]["result"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(wf_actions.len(), 1);
+        assert_eq!(
+            wf_actions[0]["edit"]["changes"][&wf_uri][0],
+            json!({
+                "range": { "start": { "line": 9, "character": 24 }, "end": { "line": 9, "character": 28 } },
+                "newText": "false"
+            })
+        );
+
+        // didClose removes the buffer from open_buffers and clears its single-file diagnostics.
+        let close_wf = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": { "textDocument": { "uri": wf_uri } }
+        }));
+        assert!(!server.open_buffers.contains_key(&wf));
+        assert!(!server.single_file_findings.contains_key(&wf));
+        let cleared_wf = close_wf
+            .iter()
+            .find(|m| m["params"]["uri"] == wf_uri)
+            .expect("cleared workflow diagnostics");
+        assert_eq!(cleared_wf["params"]["diagnostics"], json!([]));
+    }
+
+    #[test]
+    fn clean_tree_did_open_emits_cached_hawk006_and_skips_when_buffer_diverges() {
+        let repo = TempGitRepo::new("cached_hawk006");
+        let dead_src = "fn orphan_helper() -> i32 {\n    42\n}\n\npub fn live_fn() -> i32 {\n    1\n}\n";
+        let dead_rs = repo.write("src/helper.rs", dead_src);
+        repo.write("src/main.rs", "fn main() { let _ = live_fn(); }\n");
+        repo.commit("committed dead code");
+
+        let mut server = LspServer::new();
+        let root_uri = path_to_uri(&repo.dir);
+        server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": root_uri }
+        }));
+
+        // Opening the clean committed file populates/reads .hawk/cache.json and surfaces HAWK006.
+        let dead_uri = path_to_uri(&dead_rs);
+        let open_dead = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": { "uri": dead_uri, "text": dead_src }
+            }
+        }));
+        let notif = open_dead
+            .iter()
+            .find(|m| m["params"]["uri"] == dead_uri)
+            .expect("lib.rs diagnostics");
+        let symbols: Vec<&str> = notif["params"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| d["code"] == "HAWK006")
+            .map(|d| d["data"]["symbol"].as_str().unwrap())
+            .collect();
+        assert_eq!(symbols, vec!["orphan_helper"]);
+
+        // Divergent unsaved text on didOpen skips stale cached HAWK006.
+        let modified_src = "pub fn live_fn() -> i32 {\n    1\n}\n";
+        let reopen_diverged = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": { "uri": dead_uri, "text": modified_src }
+            }
+        }));
+        let cleared = reopen_diverged
+            .iter()
+            .find(|m| m["params"]["uri"] == dead_uri)
+            .expect("cleared lib.rs diagnostics");
+        assert_eq!(cleared["params"]["diagnostics"], json!([]));
     }
 }

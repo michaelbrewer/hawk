@@ -131,6 +131,10 @@ hawk issues --provider linear --team <TEAM_ID> --create # create via Linear Grap
 # List all built-in + configured languages and frameworks
 hawk languages
 
+# Auto-pin unpinned GitHub Actions (@v4 -> 40-char commit SHA # v4)
+hawk fix --pin-actions --dry-run
+hawk fix --pin-actions
+
 # Create a starter or auto-detected .hawk.toml (detects languages, monorepo roots & installed plugins)
 hawk init --detect        # non-interactive auto-detection
 hawk init --interactive   # guided onboarding wizard

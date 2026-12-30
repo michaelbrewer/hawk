@@ -5,8 +5,8 @@ use hawk::hooks::{self, HookTarget};
 use hawk::lang::LanguageRegistry;
 use hawk::report::{CheckReport, Severity};
 use hawk::{
-    dashboard, issues, load_config_and_registry, lsp, mcp, plugins, policy, run_with_policy, sarif,
-    wizard,
+    dashboard, fix, issues, load_config_and_registry, lsp, mcp, plugins, policy, run_with_policy,
+    sarif, wizard,
 };
 use std::fs;
 use std::io::{self, Read};
@@ -184,6 +184,25 @@ enum Commands {
 
     /// Run Hawk as an LSP (Language Server Protocol) stdio server for VS Code, Cursor, Neovim, and Zed
     Lsp,
+
+    /// Automatically fix supported guardrail findings (e.g. pin GitHub Actions to 40-char commit SHAs)
+    Fix {
+        /// Repository or directory path to fix
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Pin unpinned third-party GitHub Actions (`@v4`) to verified peeled 40-char commit SHAs
+        #[arg(long)]
+        pin_actions: bool,
+
+        /// Preview changes without modifying files on disk
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Path to config file (default: <path>/.hawk.toml)
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
 
     /// Internal adapter invoked by Antigravity `.agents/hooks.json` Stop hook
     #[command(name = "hook-antigravity-stop", hide = true)]
@@ -584,6 +603,49 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+
+        Commands::Fix {
+            path,
+            pin_actions,
+            dry_run,
+            config,
+        } => {
+            if !pin_actions {
+                eprintln!("hawk error: specify a fixer flag (e.g. `hawk fix --pin-actions [--dry-run]`)");
+                return ExitCode::from(2);
+            }
+            let root = fs::canonicalize(&path).unwrap_or(path);
+            let (cfg, _) = match load_config_and_registry(&root, config) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            match fix::pin_actions_in_repo(&root, &cfg, dry_run) {
+                Ok(report) => {
+                    let mode = if dry_run { " (dry-run)" } else { "" };
+                    println!(
+                        "hawk fix{mode}: scanned {} workflow file(s), {} {} action(s) across {} file(s).",
+                        report.files_scanned,
+                        if dry_run { "would pin" } else { "pinned" },
+                        report.actions_pinned,
+                        report.files_modified
+                    );
+                    for ch in &report.changes {
+                        println!("  - {}:{}  {} -> {}", ch.file, ch.line, ch.original, ch.pinned);
+                    }
+                    for w in &report.warnings {
+                        eprintln!("  warning: {w}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    ExitCode::from(2)
+                }
+            }
+        }
 
         Commands::HookAntigravityStop { path } => {
             let mut stdin_buf = String::new();
