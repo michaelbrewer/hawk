@@ -301,6 +301,12 @@ fn detect_project_root(root: &Path, rel_path: &str) -> String {
         if dir.as_os_str().is_empty() {
             break;
         }
+        // Fixture/test trees often ship their own package.json/Cargo.toml. Those
+        // markers must not isolate tests from the production package they cover.
+        if is_test_or_fixture_dir(dir) {
+            cur = dir.parent();
+            continue;
+        }
         let abs = root.join(dir);
         if MARKERS.iter().any(|m| abs.join(m).exists()) {
             return dir.to_string_lossy().replace('\\', "/");
@@ -308,6 +314,24 @@ fn detect_project_root(root: &Path, rel_path: &str) -> String {
         cur = dir.parent();
     }
     String::new()
+}
+
+fn is_test_or_fixture_dir(dir: &Path) -> bool {
+    dir.iter().any(|seg| {
+        matches!(
+            seg.to_str(),
+            Some(
+                "test"
+                    | "tests"
+                    | "__tests__"
+                    | "testdata"
+                    | "fixture"
+                    | "fixtures"
+                    | "spec"
+                    | "__mocks__"
+            )
+        )
+    })
 }
 
 fn check_require_tests(

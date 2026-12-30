@@ -4,6 +4,13 @@ All notable changes to Hawk are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **HAWK001:** ignore `package.json` / other project markers that live under test or fixture directories (`__tests__/package.json`, `src/test`, `fixtures/`), so fixture manifests no longer isolate real package tests from the production files they cover.
+- **HAWK004:** stop treating JavaScript/TypeScript `.test(` method calls as test declarations; recognize Vitest/Playwright `expect.poll` (including multiline `expect` / `.poll`), SuperTest `.expect(`, Next.js e2e `await check(...)`, Go/Java helpers named `test*`, JUnit `@TestParameter` (no longer matched as `@Test`), C# generic `Assert.ThrowsExactly<T>` / nested generics, `CollectionAssert`, and NSubstitute `.Received(`; Cypress `.should(`, Rust `assert_snapshot!` / `assert_*` helpers including turbofish, pytest fixtures and nested `def test_*` views, and wrapped Python/Java signatures (`def test_x(` / `throws`).
+- **HAWK006:** keep FastAPI/Flask multi-line decorators attached to the following function; count Python f-string interpolations as references; treat Alembic `upgrade`/`downgrade`, Django `clean_*` / admin `lookups`, and Java serialization hooks (`writeReplace`, `readResolve`, …) as entrypoints.
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

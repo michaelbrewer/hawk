@@ -126,6 +126,7 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool) -> String {
             && bytes[i + 2] == b
         {
             let q = b;
+            let fstring = python_fstring_at(bytes, i);
             for _ in 0..3 {
                 out.push(if blank_strings { b' ' } else { q });
             }
@@ -149,6 +150,10 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool) -> String {
                     }
                     i += 3;
                     break;
+                }
+                if fstring && bytes[i] == b'{' {
+                    i = emit_python_fstring_expr(bytes, i, blank_strings, &mut out);
+                    continue;
                 }
                 out.push(if bytes[i] == b'\n' {
                     b'\n'
@@ -241,8 +246,43 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool) -> String {
             }
 
             let q = b;
+            let python_fstring = style == CommentStyle::Hash && python_fstring_at(bytes, i);
             out.push(q);
             i += 1;
+            if python_fstring {
+                while i < len {
+                    let c = bytes[i];
+                    if c == b'\\' && i + 1 < len {
+                        out.push(if blank_strings { b' ' } else { c });
+                        out.push(if bytes[i + 1] == b'\n' {
+                            b'\n'
+                        } else if blank_strings {
+                            b' '
+                        } else {
+                            bytes[i + 1]
+                        });
+                        i += 2;
+                        continue;
+                    }
+                    if c == q {
+                        out.push(q);
+                        i += 1;
+                        break;
+                    }
+                    if c == b'\n' {
+                        out.push(b'\n');
+                        i += 1;
+                        break;
+                    }
+                    if c == b'{' {
+                        i = emit_python_fstring_expr(bytes, i, blank_strings, &mut out);
+                        continue;
+                    }
+                    out.push(if blank_strings { b' ' } else { c });
+                    i += 1;
+                }
+                continue;
+            }
             if q == b'`' && style == CommentStyle::Go {
                 // Go raw string literal: no escape sequences, no `${...}` interpolation.
                 while i < len {
@@ -507,6 +547,8 @@ pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
 
     let mut tests = Vec::new();
     let mut pending_annotations: Vec<String> = Vec::new();
+    let mut annotation_paren_depth: i32 = 0;
+    let mut python_scopes: Vec<(usize, bool)> = Vec::new();
 
     for idx in 0..nc_lines.len() {
         let line = nc_lines[idx];
@@ -517,8 +559,14 @@ pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
             continue;
         }
 
-        if is_annotation_line(trimmed) {
+        if lang.id == "python" {
+            update_python_scopes(&mut python_scopes, st_line);
+        }
+
+        if is_annotation_line(trimmed) || annotation_paren_depth > 0 {
             pending_annotations.push(line.trim().to_string());
+            annotation_paren_depth =
+                (annotation_paren_depth + paren_delta(trimmed)).max(0);
             continue;
         }
 
@@ -539,6 +587,12 @@ pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
                 }
                 // Go's `TestMain(m *testing.M)` is a package test harness, not an assertion test
                 if lang.id == "go" && candidate == "TestMain" {
+                    continue;
+                }
+                if lang.id == "python" && !python_test_scope_ok(&python_scopes, st_line) {
+                    continue;
+                }
+                if lang.id == "python" && is_python_fixture(&pending_annotations) {
                     continue;
                 }
                 matched_name = Some(candidate);
@@ -569,12 +623,12 @@ pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
             let body_nc = if lang.id == "sql" && trimmed.to_ascii_uppercase().starts_with("SELECT ") {
                 nc_lines[idx..].join("\n")
             } else {
-                extract_body(&nc_lines, idx, lang.block_style)
+                extract_body(&nc_lines, idx, lang)
             };
             let body_st = if lang.id == "sql" && trimmed.to_ascii_uppercase().starts_with("SELECT ") {
                 st_lines[idx..].join("\n")
             } else {
-                extract_body(&st_lines, idx, lang.block_style)
+                extract_body(&st_lines, idx, lang)
             };
 
             let skipped = lang.is_skip_marker(&ann_blob)
@@ -613,12 +667,14 @@ pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
                 tautological_only,
             });
             pending_annotations.clear();
+            annotation_paren_depth = 0;
             continue;
         }
 
         // Clear annotations on non-annotation lines (unless it's a Kotlin/Java/C# modifier line)
         if !trimmed.ends_with(')') && !is_annotation_line(trimmed) {
             pending_annotations.clear();
+            annotation_paren_depth = 0;
         }
     }
 
@@ -633,6 +689,7 @@ pub fn extract_symbols(src: &str, lang: &LanguageSpec, rel_path: &str) -> Vec<De
 
     let mut symbols = Vec::new();
     let mut pending_annotations: Vec<String> = Vec::new();
+    let mut annotation_paren_depth: i32 = 0;
     let mut in_cfg_test_mod = false;
     let mut cfg_test_brace_depth: i32 = 0;
     let mut in_trait_or_interface = false;
@@ -655,8 +712,10 @@ pub fn extract_symbols(src: &str, lang: &LanguageSpec, rel_path: &str) -> Vec<De
             continue;
         }
 
-        if is_annotation_line(trimmed) {
+        if is_annotation_line(trimmed) || annotation_paren_depth > 0 {
             pending_annotations.push(trimmed.to_string());
+            annotation_paren_depth =
+                (annotation_paren_depth + paren_delta(trimmed)).max(0);
             continue;
         }
 
@@ -736,11 +795,17 @@ pub fn extract_symbols(src: &str, lang: &LanguageSpec, rel_path: &str) -> Vec<De
                         && trimmed.starts_with("pub ");
                     // Go exported functions in non-main packages may be library APIs,
                     // still check private funcs; for app files (package main), check all non-main.
+                    let is_python_framework_hook = lang.id == "python"
+                        && (name.starts_with("clean_")
+                            || ((name == "upgrade" || name == "downgrade")
+                                && (rel_path.contains("alembic/")
+                                    || rel_path.contains("migrations/"))));
                     let is_entrypoint = is_entry_ann
                         || is_override
                         || is_lib_export
                         || is_rust_pub_lib
                         || is_sql_entrypoint
+                        || is_python_framework_hook
                         || lang.entrypoint_names.contains(&name)
                         || (class_is_entrypoint && trimmed.starts_with("public "));
 
@@ -779,6 +844,7 @@ pub fn extract_symbols(src: &str, lang: &LanguageSpec, rel_path: &str) -> Vec<De
         }
 
         pending_annotations.clear();
+        annotation_paren_depth = 0;
     }
 
     symbols
@@ -812,20 +878,42 @@ pub fn has_substantive_code(lines: &[String], lang: &LanguageSpec) -> bool {
 fn find_asserting_helpers(st_lines: &[&str], lang: &LanguageSpec) -> Vec<String> {
     let mut helpers = Vec::new();
     for (idx, &line) in st_lines.iter().enumerate() {
+        let mut helper_name: Option<String> = None;
         for re in &lang.fn_decl_matchers {
             if let Some(caps) = re.captures(line)
                 && let Some(m) = caps.get(1)
             {
-                let name = m.as_str();
-                if lang.keywords.contains(name) || name.starts_with("test") || name.starts_with("Test") {
-                    break;
-                }
-                let body = extract_body(st_lines, idx, lang.block_style);
-                if lang.assertion_matchers.iter().any(|are| are.is_match(&body)) {
-                    helpers.push(name.to_string());
-                }
+                helper_name = Some(m.as_str().to_string());
                 break;
             }
+        }
+        // Java/C# helpers often wrap parameters across lines, so the strict
+        // `... ) {` matcher misses them. Fall back to the signature name.
+        if helper_name.is_none()
+            && matches!(lang.id.as_str(), "java" | "csharp" | "kotlin")
+            && line.contains('(')
+            && !line.trim_end().ends_with(';')
+        {
+            let t = line.trim_start();
+            if t.starts_with("public ")
+                || t.starts_with("private ")
+                || t.starts_with("protected ")
+                || t.starts_with("internal ")
+                || t.starts_with("static ")
+                || t.contains(" void ")
+            {
+                helper_name = extract_fn_name_fallback(line.trim(), &lang.id);
+            }
+        }
+        let Some(name) = helper_name else {
+            continue;
+        };
+        if lang.keywords.contains(&name) {
+            continue;
+        }
+        let body = extract_body(st_lines, idx, lang);
+        if lang.assertion_matchers.iter().any(|are| are.is_match(&body)) {
+            helpers.push(name);
         }
     }
     helpers
@@ -888,16 +976,27 @@ fn extract_fn_name_fallback(trimmed: &str, lang_id: &str) -> Option<String> {
     }
 }
 
-fn extract_body(lines: &[&str], start_idx: usize, style: BlockStyle) -> String {
-    match style {
+fn extract_body(lines: &[&str], start_idx: usize, lang: &LanguageSpec) -> String {
+    match lang.block_style {
         BlockStyle::Indent => {
             let base_indent = leading_spaces(lines[start_idx]);
             let mut out = String::new();
             out.push_str(lines[start_idx]);
             out.push('\n');
+            // Python signatures may wrap across lines (`def test_x(` ... `) -> None:`).
+            // Keep consuming until the signature colon so the real body is visible.
+            let mut in_signature = lang.id == "python" && !lines[start_idx].trim_end().ends_with(':');
             for &line in &lines[(start_idx + 1)..] {
                 if line.trim().is_empty() {
                     out.push('\n');
+                    continue;
+                }
+                if in_signature {
+                    out.push_str(line);
+                    out.push('\n');
+                    if line.trim_end().ends_with(':') {
+                        in_signature = false;
+                    }
                     continue;
                 }
                 if leading_spaces(line) <= base_indent {
@@ -939,11 +1038,16 @@ fn extract_body(lines: &[&str], start_idx: usize, style: BlockStyle) -> String {
                 // and single-expression Kotlin `fun foo() = assertEquals(...)`,
                 // while preserving Allman brace style (PHP PSR-12 / C# where `{` is on the next line).
                 if !saw_brace {
-                    let next_opens_brace = lines
+                    let next_sig = lines
                         .get(start_idx + offset + 1..)
                         .and_then(|rest| rest.iter().find(|l| !l.trim().is_empty()))
-                        .is_some_and(|l| l.trim_start().starts_with('{'));
-                    if !next_opens_brace {
+                        .map(|l| l.trim_start());
+                    let next_continues_sig = next_sig.is_some_and(|l| {
+                        l.starts_with('{')
+                            || l.starts_with("throws ")
+                            || l.starts_with("where ")
+                    });
+                    if !next_continues_sig {
                         if saw_paren && paren_depth <= 0 && !line.trim_end().ends_with("=>") {
                             break;
                         }
@@ -988,6 +1092,112 @@ fn find_regex_end(bytes: &[u8], start_slash: usize) -> Option<usize> {
         j += 1;
     }
     None
+}
+
+fn paren_delta(line: &str) -> i32 {
+    let mut depth = 0i32;
+    for b in line.bytes() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth
+}
+
+fn python_fstring_at(bytes: &[u8], quote_idx: usize) -> bool {
+    if quote_idx == 0 {
+        return false;
+    }
+    let mut j = quote_idx;
+    let mut saw_f = false;
+    let mut n = 0;
+    while j > 0 && n < 2 {
+        match bytes[j - 1] {
+            b'f' | b'F' => {
+                saw_f = true;
+                j -= 1;
+                n += 1;
+            }
+            b'r' | b'R' => {
+                j -= 1;
+                n += 1;
+            }
+            _ => break,
+        }
+    }
+    if !saw_f {
+        return false;
+    }
+    if j > 0 {
+        let prev = bytes[j - 1];
+        if prev.is_ascii_alphanumeric() || prev == b'_' {
+            return false;
+        }
+    }
+    true
+}
+
+fn emit_python_fstring_expr(
+    bytes: &[u8],
+    start: usize,
+    blank_strings: bool,
+    out: &mut Vec<u8>,
+) -> usize {
+    let len = bytes.len();
+    // Escaped brace `{{` / `}}` is literal text, not an interpolation.
+    if start + 1 < len && bytes[start + 1] == b'{' {
+        out.push(if blank_strings { b' ' } else { b'{' });
+        out.push(if blank_strings { b' ' } else { b'{' });
+        return start + 2;
+    }
+    out.push(b'{');
+    let mut i = start + 1;
+    let mut depth = 1i32;
+    while i < len && depth > 0 {
+        let c = bytes[i];
+        if c == b'{' {
+            depth += 1;
+            out.push(c);
+        } else if c == b'}' {
+            depth -= 1;
+            out.push(c);
+        } else if c == b'\n' {
+            out.push(b'\n');
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    i
+}
+
+fn update_python_scopes(scopes: &mut Vec<(usize, bool)>, line: &str) {
+    let indent = leading_spaces(line);
+    while scopes.last().is_some_and(|(scope_indent, _)| indent <= *scope_indent) {
+        scopes.pop();
+    }
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("class ") {
+        scopes.push((indent, true));
+    } else if trimmed.starts_with("def ") || trimmed.starts_with("async def ") {
+        scopes.push((indent, false));
+    }
+}
+
+fn python_test_scope_ok(scopes: &[(usize, bool)], line: &str) -> bool {
+    let indent = leading_spaces(line);
+    // Nested `def test_*` inside another function is a local helper/view, not a pytest test.
+    !scopes
+        .iter()
+        .rev()
+        .find(|(scope_indent, _)| *scope_indent < indent)
+        .is_some_and(|(_, is_class)| !*is_class)
+}
+
+fn is_python_fixture(annotations: &[String]) -> bool {
+    annotations.iter().any(|a| a.contains("fixture"))
 }
 
 fn is_regex_start(out: &[u8]) -> bool {
@@ -1048,6 +1258,49 @@ const csvRow = (cells) => cells.map(csvCell).join(',');
         let mut counts = HashMap::new();
         count_identifiers(&stripped, &mut counts);
         assert_eq!(counts.get("csvCell").copied(), Some(2));
+    }
+
+    #[test]
+    fn python_fstring_interpolations_count_as_references() {
+        let src = "version = _get_werkzeug_version()\nagent = f\"Werkzeug/{_get_werkzeug_version()}\"\n";
+        let stripped = strip_for_references(src, CommentStyle::Hash);
+        let mut counts = HashMap::new();
+        count_identifiers(&stripped, &mut counts);
+        assert_eq!(counts.get("_get_werkzeug_version").copied(), Some(2));
+    }
+
+    #[test]
+    fn python_multiline_signature_includes_assert_body() {
+        let cfg = crate::config::Config::default();
+        let registry = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let lang = registry.for_path(std::path::Path::new("tests/test_app.py")).unwrap();
+        let src = "def test_create_item(\n    client,\n) -> None:\n    assert client is not None\n";
+        let tests = extract_tests(src, lang);
+        assert_eq!(tests.len(), 1);
+        assert!(tests[0].has_assertion, "wrapped pytest signatures must see body asserts: {tests:?}");
+    }
+
+    #[test]
+    fn js_regex_dot_test_is_not_a_test_case() {
+        let cfg = crate::config::Config::default();
+        let registry = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let lang = registry.for_path(std::path::Path::new("src/filter.spec.ts")).unwrap();
+        let src = "test('matches url', () => {\n  expect(re.test(`new URL('./asset.png')`)).toBe(true);\n});\n";
+        let tests = extract_tests(src, lang);
+        assert_eq!(tests.len(), 1, "`.test(` must not be extracted as a test: {tests:?}");
+        assert_eq!(tests[0].name, "matches url");
+        assert!(tests[0].has_assertion);
+    }
+
+    #[test]
+    fn java_multiline_throws_signature_includes_assertions() {
+        let cfg = crate::config::Config::default();
+        let registry = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let lang = registry.for_path(std::path::Path::new("ReaderTest.java")).unwrap();
+        let src = "class T {\n  @Test\n  public void testSurrogates(\n      String value)\n      throws Exception {\n    assertThrows(Exception.class, () -> {});\n  }\n}\n";
+        let tests = extract_tests(src, lang);
+        assert_eq!(tests.len(), 1, "{tests:?}");
+        assert!(tests[0].has_assertion, "throws-clause signatures must include the body: {tests:?}");
     }
 
     #[test]
