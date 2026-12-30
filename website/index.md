@@ -1,7 +1,7 @@
 ---
 template: home.html
 title: Hawk — Sub-second Rust guardrails for AI coding agents
-description: Deterministic local guardrails HAWK001–HAWK010 + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, MCP, and LSP.
+description: Deterministic local guardrails HAWK001–HAWK018 + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP.
 hide:
   - toc
   - path
@@ -32,7 +32,7 @@ hide:
       </div>
     </div>
     <div class="hawk-wrap hawk-kpis">
-      <div class="hawk-kpi"><strong>HAWK001–010</strong><span>Test integrity, secrets, CI, coverage, and tamper detection</span></div>
+      <div class="hawk-kpi"><strong>HAWK001–018</strong><span>Test integrity, secrets, CI, coverage, and tamper detection</span></div>
       <div class="hawk-kpi"><strong>16 languages</strong><span>Built-in frameworks and monorepo isolation</span></div>
       <div class="hawk-kpi"><strong>15 presets</strong><span>Parallel argv-only SARIF/JSON plugins</span></div>
       <div class="hawk-kpi"><strong>~100 ms</strong><span>Local scans with an incremental cache</span></div>
@@ -61,7 +61,7 @@ hide:
 
   <section class="hawk-section" id="rules">
     <div class="hawk-wrap">
-      <h2>Ten deterministic guardrails in one Rust binary</h2>
+      <h2>Built-in guardrails in one Rust binary</h2>
       <p class="hawk-sub">No LLM-judging-LLM flakiness, no token burn on repo sweeps, and no silent bypasses. Every finding includes an actionable fix prompt. Full reference: <a href="rules/">rules</a>.</p>
       <div class="hawk-grid-3">
         <div class="hawk-card"><span class="hawk-badge">HAWK001</span><h3>Require tests</h3><p>Flags modified production files without matching test updates, isolated per sub-project. Counts cross-language tests and sibling workspace packages, and ignores generated manifests plus k6 load scripts.</p></div>
@@ -72,6 +72,8 @@ hide:
         <div class="hawk-card"><span class="hawk-badge">HAWK008</span><h3>CI, Docker, and K8s</h3><p>Flags unpinned GitHub Actions, <code>pull_request_target</code> head checkouts, expression injection, <code>curl | bash</code>, CI weakening, root Dockerfiles, and privileged Kubernetes manifests.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK009</span><h3>Diff line coverage</h3><p>Ingests LCOV, Cobertura XML, or JaCoCo XML to verify newly added lines actually executed.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK010</span><h3>Base-revision tamper detection</h3><p>Flags disabled checks, new ignores or waivers, same-diff baseline absorption, new <code>hawk:ignore</code> comments, and deleted or weakened Hawk hook/CI runners. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK014 · HAWK015</span><h3>Python test integrity and settings</h3><p>Catches xfail/skipif/expectedFailure, <code>pytestmark</code>, lost parametrize cases, loosened pytest/coverage config, conftest collection hooks, and files that shadow pytest.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK016 · HAWK017 · HAWK018</span><h3>Special-casing, Ruff, and ty</h3><p>Flags production code that detects the test runner, reports only new Ruff/ty/pyright/mypy findings, and surfaces newly added <code># noqa</code> / <code># type: ignore</code> / <code># ty: ignore</code> suppressions.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK_PLUGIN</span><h3>SARIF / JSON plugins</h3><p>Runs opt-in external analyzers in parallel via argv only and normalizes findings into one report and offline HTML dashboard.</p></div>
         <div class="hawk-card"><span class="hawk-badge">Policy-as-Code</span><h3>Legacy ratcheting and waivers</h3><p><code>hawk baseline</code> snapshots legacy debt so PRs block only new violations. Path-scoped <code>[[policy.overrides]]</code> enforce strict <code>YYYY-MM-DD</code> expiring waivers.</p></div>
       </div>
@@ -142,7 +144,7 @@ hide:
           <span class="hawk-badge">MIT · free forever</span>
           <h3>Hawk CLI</h3>
           <ul>
-            <li>Full HAWK001–HAWK010 engine across 16 languages</li>
+            <li>Full HAWK001–HAWK018 engine across 16 languages</li>
             <li>Incremental <code>.hawk/cache.json</code> and 15 SARIF/JSON presets</li>
             <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
             <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>

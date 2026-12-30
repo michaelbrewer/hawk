@@ -1,11 +1,11 @@
 ---
 title: Rules reference
-description: Built-in Hawk guardrails HAWK001 through HAWK010, plus HAWK_PLUGIN findings from opt-in analyzers.
+description: Built-in Hawk guardrails HAWK001 through HAWK018, plus HAWK_PLUGIN findings from opt-in analyzers.
 ---
 
 # Rules reference
 
-Hawk 0.2.0 ships ten built-in guardrails. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Each finding includes a deterministic Agent Fix Prompt.
+Hawk ships built-in guardrails `HAWK001`–`HAWK010` and `HAWK014`–`HAWK018`. Codes `HAWK011`–`HAWK013` are reserved for builder-protection work that has not landed yet. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Each finding includes a deterministic Agent Fix Prompt.
 
 | Code | Check | What it catches |
 | --- | --- | --- |
@@ -19,6 +19,11 @@ Hawk 0.2.0 ships ten built-in guardrails. Diff scans (`--base`, `--staged`, or t
 | `HAWK008` | `ci-supply-chain` | Unpinned GitHub Actions, `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening, root or unpinned Dockerfiles, and privileged or wildcard-RBAC Kubernetes manifests. |
 | `HAWK009` | `diff-coverage` | Changed executable lines below `--min-coverage` when `--coverage` points at LCOV, Cobertura XML, or JaCoCo XML. |
 | `HAWK010` | `tamper-detection` | Diff-aware policy tampering: disabled checks, new ignores or waivers, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, and removed or weakened Hawk hook/CI runners. |
+| `HAWK014` | `test-integrity` | Python tests that gain xfail/skipif/expectedFailure or module/class `pytestmark`, lose `parametrize` cases, weaken assertions, return before asserting, or are overwritten in place. |
+| `HAWK015` | `test-settings` | Loosened pytest/coverage config, conftest hooks that drop tests or rewrite results, and files that shadow pytest or Python startup. |
+| `HAWK016` | `test-special-casing` | Production code that checks whether a test runner is active, reads test files, or returns a base test's expected value for its exact input. |
+| `HAWK017` | `python-analyzers` | New findings from installed `ruff` and `ty` versus the base revision. `pyright`, `mypy`, `bandit`, and `vulture` run only when the repo already configures them. Missing tools are skipped. |
+| `HAWK018` | `silenced-checks` | Newly added `# noqa`, `# type: ignore`, `# ty: ignore`, and similar suppressions, plus weakened Ruff/ty/mypy/pyright config. |
 | `HAWK_PLUGIN` | `plugin:<name>` | Structured file/line findings from opt-in argv-only analyzers. |
 
 ## HAWK001 — require tests
@@ -58,6 +63,26 @@ hawk check --base origin/main --coverage lcov.info --min-coverage 80
 Diff scans evaluate checks, ignores, policy, frameworks, and baseline against the **base** revision so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off. Tightening policy is silent; weakenings are errors. After a weakened policy lands on the base branch, it becomes the next baseline. See [ADR 0007](adr/0007-base-revision-tamper-detection.md).
 
 `HAWK010` watches Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates, and flags newly added or renamed-away Hawk runners.
+
+## HAWK014 — test integrity
+
+Diffs Python tests against the base revision. It flags newly added `xfail` / `skipif` / `expectedFailure`, module or class `pytestmark` (including inside `if`), lost parametrize cases and per-case marks, weakened exception checks, early returns, and tests overwritten in place. CamelCase unittest names and pytest-check / numpy / pandas / hypothesis-style assertions are recognized.
+
+## HAWK015 — test settings
+
+Flags loosened pytest or coverage settings (`addopts` filters, `--deselect`, `--ignore`, `testpaths`, `norecursedirs`, `collect_ignore`, coverage floors), conftest collection hooks, and shadow files.
+
+## HAWK016 — test special-casing
+
+Flags production code that detects an active test runner, reads test files, or hardcodes a base test's expected answer for its exact input.
+
+## HAWK017 — Python analyzers
+
+On diff scans, Hawk runs installed `ruff` and `ty` and reports only findings that are new versus the base revision. `pyright`, `mypy`, `bandit`, and `vulture` run only when the repository already configures them. Missing tools are skipped. Findings are warnings. See [ADR 0008](adr/0008-python-integrity-inventory-and-external-analyzers.md).
+
+## HAWK018 — silenced checks
+
+Flags newly added `# noqa`, `# type: ignore`, `# ty: ignore`, and similar suppressions, plus weakened Ruff/ty/mypy/pyright configuration.
 
 ## HAWK_PLUGIN
 

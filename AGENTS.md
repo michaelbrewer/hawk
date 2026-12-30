@@ -9,6 +9,7 @@ If a change affects install steps, CLI flags, rule codes, hooks, CI templates, c
 - Landing and marketing copy: `website/index.md`
 - Install, quick start, rules, integrations, configuration: `website/*.md`
 - Architecture decisions: `docs/adr/` (published through the `website/adr` symlink)
+- Site preview, new pages, Pages switch, first deploy, and rollback: [CONTRIBUTING.md](CONTRIBUTING.md)
 
 Do not treat `docs/index.html` as the live site after the Zensical migration. If a concurrent change still lands on `docs/index.html`, port it with this map:
 

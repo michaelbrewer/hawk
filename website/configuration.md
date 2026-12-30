@@ -22,7 +22,14 @@ dead_code = true
 no_secrets = true
 ci_supply_chain = true
 tamper_detection = true
+test_integrity = true
+test_settings = true
+test_special_casing = true
+python_analyzers = true
+silenced_checks = true
 ```
+
+`HAWK017` invokes already-installed local analyzers and skips any tool that is not on `PATH`. It does not install Ruff or ty.
 
 On diff scans, `HAWK010` evaluates this file against the base revision. A working-tree edit that disables a check or adds an ignore is itself a finding, and the rest of the scan keeps the base policy.
 
