@@ -94,7 +94,8 @@ pub fn is_manifest_path(rel_path: &str) -> bool {
     )
 }
 
-/// Diff-aware dependency review: newly added packages (warn) and offline typosquats (error).
+/// Diff-aware dependency review: offline typosquats only.
+/// Warning on every newly added package is too noisy for ordinary application PRs.
 /// Registry lookups are intentionally omitted so scans stay offline by default.
 pub fn scan_dependency_diff(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
     if !is_manifest_path(rel_path) {
@@ -116,17 +117,6 @@ pub fn scan_dependency_diff(rel_path: &str, old: &str, new: &str) -> Vec<Finding
                     "Confirm `{name}` is the intended package. Prefer `{target}` unless this alternate name is deliberate and reviewed."
                 ),
                 Severity::Error,
-            ));
-        } else {
-            findings.push(finding(
-                rel_path,
-                first_line_containing(new, name),
-                &format!("dependency-added:{name}"),
-                format!("New dependency `{name}` was added in {rel_path}"),
-                format!(
-                    "Review newly added dependency `{name}` for necessity, license, and supply-chain risk before merging."
-                ),
-                Severity::Warning,
             ));
         }
     }
@@ -328,9 +318,8 @@ mod tests {
         assert!(
             findings
                 .iter()
-                .any(|f| f.symbol.as_deref() == Some("dependency-added:lodash")
-                    && f.severity == Severity::Warning),
-            "{findings:?}"
+                .all(|f| f.symbol.as_deref() != Some("dependency-added:lodash")),
+            "ordinary new packages should stay quiet: {findings:?}"
         );
         assert!(
             findings
@@ -354,7 +343,7 @@ mod tests {
         let new = r#"{ "dependencies": { "react": "18.0.0", "preact": "10.0.0", "vuex": "4.0.0", "nuxt": "3.0.0", "serve": "14.0.0", "typescript7": "0.0.1" } }"#;
         let findings = scan_dependency_diff("package.json", old, new);
         assert!(
-            findings.iter().all(|f| f.symbol.as_deref().is_some_and(|s| s.starts_with("dependency-added:"))),
+            findings.is_empty(),
             "known packages must not be typosquats: {findings:?}"
         );
     }

@@ -7,11 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- **`HAWK007` builder secret coverage:** detect Supabase `sb_secret_` keys, privileged `service_role` JWTs, Stripe test secret keys, and common AI-provider tokens (legacy OpenAI `sk-`, OpenRouter, xAI, Groq, Linear, SendGrid). Skip intentionally public Supabase anon/publishable keys. Scan committed MCP configs, agent settings, and chat/transcript logs, including under default-ignored dirs such as `.claude/`.
+- **`HAWK007` builder secret coverage:** detect Supabase `sb_secret_` keys, privileged `service_role` JWTs, and common AI-provider tokens (legacy OpenAI `sk-`, OpenRouter, xAI, Groq, Linear, SendGrid). Skip intentionally public Supabase anon/publishable keys, well-known `supabase-demo` JWTs, placeholder/example database URLs, Stripe test keys, and test/fixture paths that commonly hold synthetic credentials. Scan committed MCP configs, agent settings, and chat/transcript logs, including under default-ignored dirs such as `.claude/`.
 - **`HAWK011` (`backend-exposure`):** flag secret-bearing public env prefixes (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`), Supabase service-role usage in client code, Supabase tables created without RLS (**warning**), disabled RLS, and wide-open Firebase write rules.
 - **`HAWK012` (`agent-config`):** diff-aware **warnings** for newly added MCP servers, agent skills, and loosened permissions (`bypassPermissions`, disabled hooks, auto-run).
-- **`HAWK013` (`dependency-review`):** diff-aware **warnings** for newly added packages and **errors** for offline typosquat names. No registry lookup.
-- **Destructive-command pre-tool guard:** `hawk hook-pretool` asks or denies `git reset --hard`, `git clean`, force push, recursive deletes outside the project, and forced schema/database resets on hosts with blocking hooks. Documented as a pattern-matching guardrail, not a sandbox.
+- **`HAWK013` (`dependency-review`):** diff-aware **errors** for offline typosquat names. Ordinary newly added packages are not flagged. No registry lookup.
+- **Destructive-command pre-tool guard:** `hawk hook-pretool` asks on Claude, Cursor, and Copilot, and denies on Grok, Codex, and Gemini, for `git reset --hard`, `git clean`, force push, recursive deletes outside the project, and forced schema/database resets. Hosts whose docs only guarantee `deny` do not return `ask`, because an unrecognized decision can fail open. Documented as a pattern-matching guardrail, not a sandbox.
 - **`HAWK010`:** flag removal of `hawk hook-pretool` from watched hook files.
 
 ## [0.2.0] - 2026-12-30

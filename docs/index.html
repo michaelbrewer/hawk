@@ -531,7 +531,7 @@
           <div class="card">
             <span class="badge badge-red">HAWK007</span>
             <h3>Hardcoded Secret Detection</h3>
-            <p>Catches cloud keys, GitHub/GitLab/npm/HF tokens, Supabase <code>sb_secret_</code> keys, privileged <code>service_role</code> JWTs, AI-provider tokens, private keys, and DB URIs across code, <code>.env*</code>, YAML, JSON, Dockerfiles, MCP configs, and committed agent logs—redacted in output. Public Supabase anon/publishable keys stay allowed.</p>
+            <p>Catches cloud keys, GitHub/GitLab/npm/HF tokens, Supabase <code>sb_secret_</code> keys, privileged <code>service_role</code> JWTs, AI-provider tokens, private keys, and DB URIs across code, <code>.env*</code>, YAML, JSON, Dockerfiles, MCP configs, and committed agent logs—redacted in output. Public Supabase anon/publishable keys, well-known demo JWTs, placeholder database URLs, and Stripe test keys stay allowed.</p>
           </div>
           <div class="card">
             <span class="badge badge-red">HAWK008</span>
@@ -551,7 +551,7 @@
           <div class="card">
             <span class="badge badge-red">HAWK011</span>
             <h3>Backend Exposure Checks</h3>
-            <p>Catches secret-bearing <code>NEXT_PUBLIC_</code> / <code>VITE_</code> / <code>EXPO_PUBLIC_</code> env vars, Supabase service-role keys in client code, tables created without RLS, and wide-open Firebase write rules.</p>
+            <p>Catches secret-bearing <code>NEXT_PUBLIC_</code> / <code>VITE_</code> / <code>EXPO_PUBLIC_</code> / <code>REACT_APP_</code> env vars, Supabase service-role keys in client code, tables created without RLS, and wide-open Firebase write rules.</p>
           </div>
           <div class="card">
             <span class="badge">HAWK012</span>
@@ -561,7 +561,7 @@
           <div class="card">
             <span class="badge">HAWK013</span>
             <h3>Offline Dependency Review</h3>
-            <p>Warns on newly added packages and errors on likely typosquats using an offline popular-package list. No registry lookup and no telemetry.</p>
+            <p>Errors on likely typosquats using an offline popular-package list. Ordinary new dependencies stay quiet. No registry lookup and no telemetry.</p>
           </div>
           <div class="card">
             <span class="badge">Policy-as-Code</span>

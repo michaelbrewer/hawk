@@ -154,7 +154,14 @@ pub fn is_exposure_scan_path(rel_path: &str) -> bool {
 pub fn scan_exposure(rel_path: &str, content: &str, supabase_repo: bool) -> Vec<Finding> {
     let mut findings = Vec::new();
     let test_path = is_test_like_path(rel_path);
+    let pages_server = content.contains("getStaticProps") || content.contains("getServerSideProps");
+    let example_path = {
+        let p = rel_path.replace('\\', "/").to_ascii_lowercase();
+        p.contains("/example/") || p.contains("/examples/") || p.starts_with("examples/")
+    };
     let client = !test_path
+        && !pages_server
+        && !example_path
         && (is_client_code_path(rel_path)
             || content.contains("\"use client\"")
             || content.contains("'use client'"));
@@ -170,6 +177,7 @@ pub fn scan_exposure(rel_path: &str, content: &str, supabase_repo: bool) -> Vec<
             let upper = name.to_ascii_uppercase();
             if upper.contains("ANON")
                 || upper.contains("PUBLISHABLE")
+                || upper.contains("FIREBASE_DATABASE_URL")
                 || (upper.ends_with("_URL") && !upper.contains("DATABASE_URL"))
             {
                 continue;
@@ -347,6 +355,17 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
             !findings.iter().any(|f| f.message.contains("ANON_KEY")),
             "anon key must stay allowed: {findings:?}"
         );
+        let firebase = scan_exposure(
+            "src/lib/firebase.ts",
+            "const url = process.env.NEXT_PUBLIC_FIREBASE_DATABASE_URL;\n",
+            false,
+        );
+        assert!(
+            firebase
+                .iter()
+                .all(|f| f.symbol.as_deref() != Some("public-secret-env")),
+            "Firebase database URLs are public endpoints: {firebase:?}"
+        );
     }
 
     #[test]
@@ -358,6 +377,13 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
                 .iter()
                 .all(|f| f.symbol.as_deref() != Some("service-role-in-client")),
             "{findings:?}"
+        );
+        let pages = "export const getStaticProps = async () => ({ props: {} });\nconst key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n";
+        assert!(
+            scan_exposure("pages/tickets.tsx", pages, false)
+                .iter()
+                .all(|f| f.symbol.as_deref() != Some("service-role-in-client")),
+            "Pages Router data functions run on the server"
         );
     }
 

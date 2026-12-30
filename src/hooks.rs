@@ -190,8 +190,9 @@ fn format_destructive_decision(agent: StopAgent, reason: &str) -> String {
             "agent_message": reason
         }))
         .unwrap_or_else(|_| "{}".to_string()),
+        // Grok terminal docs: only an explicit deny blocks. `ask` can fail open.
         StopAgent::Grok => serde_json::to_string(&json!({
-            "decision": "ask",
+            "decision": "deny",
             "reason": reason
         }))
         .unwrap_or_else(|_| "{}".to_string()),
@@ -208,6 +209,8 @@ fn format_destructive_decision(agent: StopAgent, reason: &str) -> String {
             "permissionDecisionReason": reason
         }))
         .unwrap_or_else(|_| "{}".to_string()),
+        // Gemini official BeforeTool docs only guarantee deny/allow. Use deny so an
+        // unrecognized `ask` cannot fail open.
         StopAgent::Gemini | StopAgent::Antigravity => serde_json::to_string(&DecisionReason {
             decision: "deny",
             reason: reason.to_string(),
@@ -429,6 +432,11 @@ fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
         None,
         false,
     );
+    if let Some(group) = pre_tool_use.iter_mut().find(|entry| value_contains_hawk(entry))
+        && let Some(obj) = group.as_object_mut()
+    {
+        obj.insert("failClosed".to_string(), json!(true));
+    }
 
     let stop = ensure_array_field(hooks, "Stop", &hooks_path)?;
     upsert_nested_command_hook(stop, GROK_STOP_CMD, Some(30));
@@ -932,7 +940,7 @@ Run `hawk check` before concluding any turn and resolve all errors:
 
 Project hooks load from `.grok/hooks/*.json` after the folder is trusted (`/hooks-trust` or `--trust`). Hawk installs `.grok/hooks/hawk.json`:
 
-- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `hawk hook-pretool --agent grok`, which asks before destructive commands (`git reset --hard`, `git clean`, force push, recursive deletes outside the project, schema resets) and denies `git commit` when `hawk check --staged` fails. Pattern matching is a guardrail, not a sandbox.
+- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `hawk hook-pretool --agent grok`, which denies destructive commands (`git reset --hard`, `git clean`, force push, recursive deletes outside the project, schema resets) and denies `git commit` when `hawk check --staged` fails. Pattern matching is a guardrail, not a sandbox.
 - `Stop` runs `hawk hook-stop --agent grok`, which returns `{"decision":"block","reason":"..."}` with Hawk fix prompts when guardrails fail.
 
 These instructions live in `.grok/hawk-agent.md`.
@@ -1592,7 +1600,7 @@ mod tests {
         let payload = r#"{"cwd":"/tmp/proj","toolInput":{"command":"git reset --hard"}}"#;
         let grok: Value =
             serde_json::from_str(&format_pretool_response(StopAgent::Grok, payload, None)).unwrap();
-        assert_eq!(grok["decision"], "ask");
+        assert_eq!(grok["decision"], "deny");
         let claude: Value =
             serde_json::from_str(&format_pretool_response(StopAgent::Claude, payload, None))
                 .unwrap();

@@ -62,7 +62,7 @@ fn secret_rules() -> &'static [SecretRule] {
             (
                 "api-secret-key",
                 "API secret key",
-                r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,}|sk_test_[A-Za-z0-9]{20,}|rk_test_[A-Za-z0-9]{20,})\b",
+                r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,})\b",
             ),
             (
                 "openai-legacy-key",
@@ -117,7 +117,7 @@ fn secret_rules() -> &'static [SecretRule] {
             (
                 "hardcoded-secret",
                 "hardcoded secret",
-                r#"(?i)\b(?:api_key|secret_key|private_key|auth_token|access_token|db_password|service_role(?:_key)?|supabase_secret(?:_key)?)["']?\s*[:=]\s*["'][A-Za-z0-9_\-/+=]{16,}["']"#,
+                r#"(?i)(?:^|[^A-Za-z0-9_])(?:api_key|secret_key|private_key|auth_token|access_token|db_password|service_role(?:_key)?|supabase_secret(?:_key)?)["']?\s*[:=]\s*["'][A-Za-z0-9_\-/+=]{16,}["']"#,
             ),
         ];
 
@@ -195,19 +195,20 @@ fn decode_b64(input: &str) -> Option<Vec<u8>> {
 
 /// Privileged JWTs (`service_role` / `supabase_admin`) are secrets. Anon and
 /// authenticated user tokens are intentionally public or session-scoped.
+fn jwt_payload_compact(token: &str) -> Option<String> {
+    let payload = token.split('.').nth(1)?;
+    let bytes = decode_b64url(payload)?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    Some(text.chars().filter(|c| !c.is_whitespace()).collect())
+}
+
 fn jwt_is_privileged_secret(token: &str) -> bool {
-    let mut parts = token.split('.');
-    let _header = parts.next();
-    let Some(payload) = parts.next() else {
+    let Some(compact) = jwt_payload_compact(token) else {
         return false;
     };
-    let Some(bytes) = decode_b64url(payload) else {
+    if compact.contains("supabase-demo") {
         return false;
-    };
-    let Ok(text) = std::str::from_utf8(&bytes) else {
-        return false;
-    };
-    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    }
     compact.contains("\"role\":\"service_role\"")
         || compact.contains("\"role\":\"supabase_admin\"")
 }
@@ -222,9 +223,15 @@ fn is_demo_supabase_secret(value: &str) -> bool {
 /// Intentionally public client keys that must never be reported as secrets.
 pub fn is_public_client_key(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
-    lower.starts_with("sb_publishable_")
+    lower.contains("sb_publishable_")
         || lower.contains("supabase_anon")
-        || (value.starts_with("eyJ") && jwt_payload_role(value).is_some_and(|r| r == "anon" || r == "authenticated"))
+        || (value.contains("eyJ")
+            && value
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
+                .any(|part| {
+                    part.starts_with("eyJ")
+                        && jwt_payload_role(part).is_some_and(|r| r == "anon" || r == "authenticated")
+                }))
 }
 
 fn jwt_payload_role(token: &str) -> Option<String> {
@@ -290,8 +297,104 @@ fn redact(raw: &str) -> String {
     format!("{prefix}****")
 }
 
+fn is_example_or_template_path(rel_path: &str) -> bool {
+    let base = rel_path
+        .replace('\\', "/")
+        .rsplit('/')
+        .next()
+        .unwrap_or(rel_path)
+        .to_ascii_lowercase();
+    base.ends_with(".example")
+        || base.ends_with(".sample")
+        || base.ends_with(".template")
+        || base.contains(".env.example")
+        || base.contains(".env.sample")
+}
+
+fn is_placeholder_database_url(matched: &str) -> bool {
+    let lower = matched.to_ascii_lowercase();
+    matched.contains("${")
+        || matched.contains('<')
+        || matched.contains('>')
+        || lower.contains("...")
+        || lower.contains("username")
+        || lower.contains("password")
+        || lower.contains(":user@")
+        || lower.contains("://user:")
+        || lower.contains("@host:")
+        || lower.contains("@host/")
+        || lower.contains("@hostname:")
+        || lower.contains("@hostname/")
+        || lower.contains(":port/")
+        || lower.contains("__user__")
+        || lower.contains("__host__")
+        || lower.contains("__password__")
+}
+
+fn is_placeholder_private_key_line(line: &str) -> bool {
+    line.contains("...")
+        || line.contains("toMatch")
+        || line.contains("toContain")
+        || line.contains("regex")
+}
+
+fn is_test_fixture_path(rel_path: &str) -> bool {
+    let p = rel_path.replace('\\', "/").to_ascii_lowercase();
+    p.contains(".test.")
+        || p.contains(".spec.")
+        || p.contains("/__tests__/")
+        || p.contains("/tests/")
+        || p.contains("/test/")
+        || p.contains("/fixtures/")
+}
+
+fn is_local_or_placeholder_db_host(matched: &str) -> bool {
+    let lower = matched.to_ascii_lowercase();
+    [
+        "@localhost",
+        "@127.0.0.1",
+        "@postgres:",
+        "@postgres/",
+        "@db:",
+        "@db/",
+        "@mysql:",
+        "@mongo:",
+        "@redis:",
+        "@host:",
+        "@hostname:",
+    ]
+    .iter()
+    .any(|h| lower.contains(h))
+}
+
+fn is_env_var_name_value(matched: &str) -> bool {
+    let Some(value) = matched.rsplit([':', '=']).next() else {
+        return false;
+    };
+    let value = value.trim().trim_matches(['"', '\'']);
+    !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        && value.contains('_')
+}
+
+fn is_placeholder_pem_body(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("placeholder=")
+        || lower.contains("\\nabc\\n")
+        || lower.contains("\\nkey\\n")
+        || lower.contains("\\nprivate-key\\n")
+        || lower.contains("-----begin private key-----\\n...")
+}
+
 /// Scan source text for hardcoded secrets and credentials (HAWK007).
 pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec<Finding> {
+    // Test fixtures in framework repos commonly commit synthetic keys and connection strings.
+    // Skipping those paths keeps `--all` usable; production and `.env` files are still scanned.
+    if is_test_fixture_path(rel_path) {
+        return Vec::new();
+    }
     let rules = secret_rules();
     let mut findings = Vec::new();
 
@@ -307,12 +410,21 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
                 if has_placeholder(m.as_str())
                     || is_public_client_key(m.as_str())
                     || is_demo_supabase_secret(m.as_str())
+                    || is_env_var_name_value(m.as_str())
+                    || (rule.name == "database-url"
+                        && (is_placeholder_database_url(m.as_str())
+                            || is_local_or_placeholder_db_host(m.as_str())
+                            || is_example_or_template_path(rel_path)))
                 {
                     continue;
                 }
                 // Skip dynamic PEM templates (e.g. `` `-----BEGIN PRIVATE KEY-----\n${btoa(...)}` ``)
                 if rule.name == "private-key"
-                    && (line.contains("${") || line.contains("format!(") || line.contains("btoa("))
+                    && (line.contains("${")
+                        || line.contains("format!(")
+                        || line.contains("btoa(")
+                        || is_placeholder_private_key_line(line)
+                        || is_placeholder_pem_body(line))
                 {
                     break;
                 }
@@ -644,6 +756,8 @@ mod tests {
             format!("const SG = \"{sendgrid}\";"),
             format!("const STRIPE_TEST = \"{stripe_test}\";"),
             format!("const STRIPE_DUMMY = \"{stripe_dummy}\";"),
+            "DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/DATABASE".to_string(),
+            "const url = `postgresql://${user}:${pass}@${host}:5432/db`;".to_string(),
             format!("const SR = \"{service_jwt}\";"),
             format!("const ANON = \"{anon_jwt}\";"),
             format!("const USER = \"{user_jwt}\";"),
@@ -665,13 +779,12 @@ mod tests {
                 "groq-api-key",
                 "linear-api-key",
                 "sendgrid-api-key",
-                "api-secret-key",
                 "privileged-jwt",
             ],
             "findings: {findings:?}"
         );
-        // Dummy Stripe test keys stay ignored; public anon/publishable keys stay ignored.
-        let _ = stripe_dummy;
+        // Stripe test keys, placeholder DB URLs, and public anon/publishable keys stay ignored.
+        let _ = (stripe_test, stripe_dummy);
         for raw in [
             sb_secret.as_str(),
             openai_legacy.as_str(),
@@ -685,6 +798,31 @@ mod tests {
         assert!(is_public_client_key(&sb_pub));
         assert!(is_public_client_key(&anon_jwt));
         assert!(!is_public_client_key(&sb_secret));
+
+        let demo = format!(
+            "{}.{}.{}",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "eyJyb2xlIjoic2VydmljZV9yb2xlIiwiaXNzIjoic3VwYWJhc2UtZGVtbyJ9",
+            "sigvalue1234567890abcd"
+        );
+        assert!(scan_secrets("apps/studio/.env", &format!("SUPABASE_SERVICE_KEY={demo}"), None).is_empty());
+        let example_url = format!(
+            "DATABASE_URL=postgresql://{}:{}@db.internal:5432/app",
+            "svc", "RealLookingPass99"
+        );
+        assert!(scan_secrets(".env.example", &example_url, None).is_empty());
+        assert!(scan_secrets(
+            "src/db.test.ts",
+            &format!("const KEY = \"{}\";", sb_secret),
+            None
+        )
+        .is_empty());
+        assert!(scan_secrets(
+            "src/sheet.tsx",
+            "process.env.${secretKey ? 'SUPABASE_SECRET_KEY' : 'SUPABASE_SERVICE_ROLE_KEY'}",
+            None
+        )
+        .is_empty());
     }
 
     #[test]
