@@ -96,15 +96,24 @@ fn hit(kind: &'static str, reason: &str) -> DestructiveHit {
     }
 }
 
+fn looks_absolute_path(token: &str) -> bool {
+    Path::new(token).is_absolute()
+        || token.starts_with('/')
+        || token.starts_with('\\')
+        || token.as_bytes().get(1) == Some(&b':')
+}
+
+fn path_is_within(path: &Path, cwd: &Path) -> bool {
+    let path_norm = path.to_string_lossy().replace('\\', "/");
+    let cwd_norm = cwd.to_string_lossy().replace('\\', "/");
+    path_norm == cwd_norm || path_norm.starts_with(&(cwd_norm.trim_end_matches('/').to_string() + "/"))
+}
+
 fn recursive_delete_escapes_project(command: &str, cwd: Option<&Path>) -> bool {
     let lower = command.to_ascii_lowercase();
-    if lower.contains("rm -rf /")
-        || lower.contains("rm -rf ~")
-        || lower.contains("rm -rf $home")
-        || lower.contains("rm -rf \"$home\"")
-        || lower.contains("rm -rf ..")
-        || lower.contains("rm -fr /")
-        || lower.contains("remove-item") && (lower.contains(" -recurse") && (lower.contains("c:\\") || lower.contains("$home") || lower.contains("..")))
+    if lower.contains("remove-item")
+        && lower.contains(" -recurse")
+        && (lower.contains("c:\\") || lower.contains("$home") || lower.contains(".."))
     {
         return true;
     }
@@ -125,10 +134,12 @@ fn recursive_delete_escapes_project(command: &str, cwd: Option<&Path>) -> bool {
         {
             return true;
         }
-        let path = PathBuf::from(cleaned);
-        if path.is_absolute() {
+        // Windows `Path::is_absolute` is false for Unix paths such as `/tmp/outside`,
+        // but agent shells still emit those paths. Treat a leading slash as absolute.
+        if looks_absolute_path(cleaned) {
+            let path = PathBuf::from(cleaned);
             let resolved = path.canonicalize().unwrap_or(path);
-            if !resolved.starts_with(&cwd) {
+            if !path_is_within(&resolved, &cwd) {
                 return true;
             }
         }
@@ -206,7 +217,7 @@ mod tests {
         );
         assert_eq!(
             classify_command("rm -r /tmp/outside", Some(Path::new("/tmp/hawk-project")))
-                .unwrap()
+                .expect("Unix absolute delete outside the project must be flagged on every OS")
                 .kind,
             "recursive-delete-outside-project"
         );
@@ -218,6 +229,7 @@ mod tests {
     fn allows_recursive_delete_inside_project_but_flags_escape() {
         let cwd = Path::new("/tmp/hawk-project");
         assert!(classify_command("rm -rf node_modules", Some(cwd)).is_none());
+        assert!(classify_command("rm -rf /tmp/hawk-project/dist", Some(cwd)).is_none());
         assert_eq!(
             classify_command("rm -rf /", Some(cwd)).unwrap().kind,
             "recursive-delete-outside-project"

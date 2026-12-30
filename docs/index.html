@@ -17,7 +17,7 @@
   <meta property="og:image:height" content="640" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta name="twitter:description" content="Deterministic local guardrails + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, MCP, and LSP." />
+  <meta name="twitter:description" content="Deterministic local guardrails HAWK001–HAWK010 + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, MCP, and LSP." />
   <meta name="twitter:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
 
   <style>
@@ -511,22 +511,22 @@
           <div class="card">
             <span class="badge">HAWK001</span>
             <h3>Require Tests (Monorepo-Scoped)</h3>
-            <p>Flags modified production files without matching test updates, isolated per sub-project so billing tests never excuse untested auth code.</p>
+            <p>Flags modified production files without matching test updates, isolated per sub-project. Counts cross-language tests, sibling workspace packages, and ignores generated manifests plus k6 load scripts.</p>
           </div>
           <div class="card">
             <span class="badge badge-red">HAWK002 &middot; HAWK003</span>
             <h3>Block Deleted &amp; Skipped Tests</h3>
-            <p>Diff-aware anti-cheat check stopping agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>.</p>
+            <p>Diff-aware anti-cheat check stopping agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>. Renamed or retitled tests are recognized; real deletions still fail.</p>
           </div>
           <div class="card">
             <span class="badge">HAWK004 &middot; HAWK005</span>
             <h3>Real, Non-Tautological Assertions</h3>
-            <p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code> while propagating same-file assertion helpers.</p>
+            <p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code>. Follows assertion helpers across files, Cypress <code>.contains(</code>, AVA <code>t.is</code>, and Go <code>Example</code> tests.</p>
           </div>
           <div class="card">
             <span class="badge">HAWK006</span>
             <h3>Fast Lexical Dead-Code Scan</h3>
-            <p>Parallel cross-repo identifier scanning backed by <code>.hawk/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, Laravel, Rails, SwiftUI, and MDX/template refs.</p>
+            <p>Parallel cross-repo identifier scanning backed by <code>.hawk/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, React, Laravel, Rails, SwiftUI, public library exports, and MDX/template refs.</p>
           </div>
           <div class="card">
             <span class="badge badge-red">HAWK007</span>
@@ -546,7 +546,7 @@
           <div class="card">
             <span class="badge badge-red">HAWK010</span>
             <h3>Base-Revision Tamper Detection</h3>
-            <p>Flags disabled checks, new ignores/waivers, same-diff baseline absorption, new <code>hawk:ignore</code> suppressions, and removed Hawk runners—including <code>hawk hook-pretool</code>—so an agent cannot silently switch guardrails off.</p>
+            <p>Flags disabled checks, new ignores/waivers, same-diff baseline absorption, new <code>hawk:ignore</code> suppressions, and removed Hawk runners—including <code>hawk hook-pretool</code>—so an agent cannot silently switch guardrails off. Diff scans evaluate policy against the base revision.</p>
           </div>
           <div class="card">
             <span class="badge badge-red">HAWK011</span>
@@ -642,7 +642,7 @@
           <div class="card">
             <span class="badge">Agent &amp; Git Hooks</span>
             <h3>One-Command Install</h3>
-            <p><code>hawk hooks install --target all</code> wires idempotent guardrails for <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>GitHub Copilot</strong>, and <strong>Git pre-commit</strong>. Pre-tool hooks ask or deny destructive commands such as <code>git reset --hard</code>, <code>git clean</code>, force push, and schema resets. Pattern matching is a guardrail, not a sandbox.</p>
+            <p><code>hawk hooks install --target all</code> wires idempotent guardrails for <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>GitHub Copilot</strong>, and <strong>Git pre-commit</strong>. Pre-tool hooks ask or deny destructive commands such as <code>git reset --hard</code>, <code>git clean</code>, force push, and schema resets. Grok Terminal UI loads rules from <code>.grok/rules/hawk.md</code>; Stop stdout is passive there, so Hawk denies failing <code>git commit</code>/<code>git push</code> on <code>PreToolUse</code>. Pattern matching is a guardrail, not a sandbox.</p>
           </div>
           <div class="card">
             <span class="badge">Native MCP + LSP</span>
@@ -652,7 +652,7 @@
           <div class="card">
             <span class="badge">CI &amp; Issue Queues</span>
             <h3>PR Gates &amp; Remediation</h3>
-            <p>Drop-in <code>action.yml</code> &amp; non-root <code>Dockerfile</code> emit SARIF 2.1.0 for GitHub Code Scanning. <code>hawk issues</code> files deduplicated GitHub &amp; Linear cleanup tickets.</p>
+            <p>Drop-in <code>action.yml</code>, GitLab CI template, and non-root <code>Dockerfile</code> emit SARIF 2.1.0 for GitHub Code Scanning. <code>hawk issues</code> files deduplicated GitHub &amp; Linear cleanup tickets.</p>
           </div>
         </div>
       </div>

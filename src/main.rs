@@ -689,7 +689,9 @@ fn main() -> ExitCode {
             let report = if agent == hooks::StopAgent::Grok
                 && hooks::grok_pretool_is_git_commit(&stdin_buf)
             {
-                run_hook_check(&stdin_buf, path, true)
+                // Scan the working tree, not only the index, so `git commit -am` cannot
+                // bypass unstaged production changes.
+                run_hook_check(&stdin_buf, path, false)
             } else {
                 None
             };
