@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **HAWK002:** recognize renamed or retitled tests by body similarity instead of reporting them as deletions. Real deletions, including unmatched test-file removals, still fail.
+- **HAWK004:** follow assertion helpers defined in other test/support files; treat Cypress `.contains(` as an assertion; treat Go `Example` tests as documented/compile-only samples rather than missing `t.Errorf` calls; recognize AVA `t.is` / `t.throwsAsync` / `test.macro` helpers; keep wrapped pytest signatures with parameter annotations (`app: Flask`) from dropping the test body.
+- **HAWK002:** treat `test.serial(...)` / `test.failing(...)` as tests so promoting a case to serial is not reported as a deletion. If a removed test title is still present as a quoted string, the case is treated as retained under an alias.
+- **HAWK006:** count identifier references in `.rst` docs so documented public APIs such as Flask methods are not flagged as dead code.
+- **HAWK001:** count cross-language coverage when a changed test mentions the production file; allow sibling workspace packages to cover each other when tests reference the package or file; ignore generated manifests such as Capacitor `Package.swift`; skip k6 load scripts.
+- **HAWK006:** stop flagging documented public library exports, exported React components/hooks, and Next.js app/pages exports; extract Bash `function name` declarations so same-file calls stay referenced and unused helpers are still caught.
+- TypeScript/JavaScript fix hints mention `node:assert` when the repository already uses it. `*.test.sql` pgTAP files outside `tests/` now count as tests.
+- **Grok hooks:** write live rules to `.grok/rules/hawk.md` (the Terminal UI discovery path). Document that Terminal UI `Stop` is passive; enforce via `PreToolUse` deny of `git commit`/`git push` against the working tree, set `failClosed` on that hook, and install a Cursor-style `stop` hook for Agents Window / Grok Build desktop.
+- **Review follow-ups:** keep HAWK001 from treating a bare filename stem or a `do not modify` comment as coverage/generated; count Cypress `.contains(` only in Cypress sources; ignore helper names that a test rebinds locally; quiet library exports only on package entry files; scope `node:assert` hints to the current package.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

@@ -150,7 +150,7 @@ pub fn stop_fail_open_response() -> &'static str {
     "{}"
 }
 
-/// Deny a Grok `git commit` when staged guardrails fail; otherwise allow.
+/// Deny a Grok `git commit`/`git push` when working-tree guardrails fail; otherwise allow.
 pub fn format_grok_pretool_response(
     stdin_json: &str,
     staged_report: Option<&CheckReport>,
@@ -180,7 +180,7 @@ pub fn grok_pretool_is_git_commit(stdin_json: &str) -> bool {
         .or_else(|| value.pointer("/tool_input/command"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    looks_like_git_commit(command)
+    looks_like_git_commit(command) || looks_like_git_push(command)
 }
 
 pub fn hook_scan_root(stdin_json: &str, fallback: PathBuf) -> PathBuf {
@@ -280,6 +280,11 @@ fn looks_like_git_commit(command: &str) -> bool {
     lower.contains("git commit") || lower.contains("git.exe commit")
 }
 
+fn looks_like_git_push(command: &str) -> bool {
+    let lower = command.to_ascii_lowercase();
+    lower.contains("git push") || lower.contains("git.exe push")
+}
+
 fn install_antigravity(root: &Path) -> Result<Vec<PathBuf>, String> {
     let hooks_path = root.join(".agents/hooks.json");
     let mut hooks_obj = read_json_object(&hooks_path)?;
@@ -346,15 +351,63 @@ fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
         None,
         false,
     );
-
     let stop = ensure_array_field(hooks, "Stop", &hooks_path)?;
     upsert_nested_command_hook(stop, GROK_STOP_CMD, Some(30));
+    if let Some(groups) = root_obj
+        .get_mut("hooks")
+        .and_then(|h| h.get_mut("PreToolUse"))
+        .and_then(Value::as_array_mut)
+    {
+        for group in groups {
+            if value_contains_hawk(group)
+                && let Some(pre_hooks) = group.get_mut("hooks").and_then(Value::as_array_mut)
+            {
+                for hook in pre_hooks {
+                    if value_contains_hawk(hook)
+                        && let Some(obj) = hook.as_object_mut()
+                    {
+                        obj.insert("failClosed".to_string(), json!(true));
+                    }
+                }
+            }
+        }
+    }
 
     let hooks_written = write_json_object(&hooks_path, &root_obj)?;
-    let doc_path = root.join(".grok/hawk-agent.md");
-    let doc_written = write_text_file(&doc_path, GROK_AGENT_MD)?;
+    // Terminal UI loads every `*.md` in `.grok/rules/`. `.grok/hawk-agent.md` is not
+    // on that discovery path, so keep a compatibility copy and write the live rule.
+    let compat_path = root.join(".grok/hawk-agent.md");
+    let compat_written = write_text_file(&compat_path, GROK_AGENT_MD)?;
+    let rules_path = root.join(".grok/rules/hawk.md");
+    let rules_written = write_text_file(&rules_path, GROK_AGENT_MD)?;
 
-    Ok(vec![hooks_written, doc_written])
+    // Agents Window / Grok Build desktop honor `stop` + `followup_message` from
+    // `.cursor/hooks.json`. Terminal UI Stop is passive (stdout ignored), so the
+    // PreToolUse commit/push gate remains the TUI enforcement path.
+    let cursor_hooks = install_cursor_stop_only(root)?;
+
+    let mut written = vec![hooks_written, compat_written, rules_written];
+    written.extend(cursor_hooks);
+    Ok(written)
+}
+
+fn install_cursor_stop_only(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let hooks_path = root.join(".cursor/hooks.json");
+    let mut root_obj = read_json_object(&hooks_path)?;
+    root_obj
+        .entry("version".to_string())
+        .or_insert_with(|| json!(1));
+    let hooks = ensure_object_field(&mut root_obj, "hooks", &hooks_path)?;
+    let stop = ensure_array_field(hooks, "stop", &hooks_path)?;
+    upsert_flat_command_hook(
+        stop,
+        json!({
+            "command": CURSOR_STOP_CMD,
+            "timeout": 30,
+            "loop_limit": CURSOR_LOOP_LIMIT
+        }),
+    );
+    Ok(vec![write_json_object(&hooks_path, &root_obj)?])
 }
 
 fn install_codex(root: &Path) -> Result<Vec<PathBuf>, String> {
@@ -821,10 +874,10 @@ Run `hawk check` before concluding any turn and resolve all errors:
 
 Project hooks load from `.grok/hooks/*.json` after the folder is trusted (`/hooks-trust` or `--trust`). Hawk installs `.grok/hooks/hawk.json`:
 
-- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `hawk hook-pretool --agent grok`, which denies `git commit` when `hawk check --staged` fails.
-- `Stop` runs `hawk hook-stop --agent grok`, which returns `{"decision":"block","reason":"..."}` with Hawk fix prompts when guardrails fail.
+- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `hawk hook-pretool --agent grok`, which denies `git commit` and `git push` when the working-tree `hawk check` fails. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate; `Stop` is passive and its stdout is ignored.
+- `Stop` still runs `hawk hook-stop --agent grok` for hosts that honor a block decision. Grok Build desktop / Agents Window also get a Cursor-style `stop` hook in `.cursor/hooks.json` that continues with `followup_message`.
 
-These instructions live in `.grok/hawk-agent.md`.
+These instructions live in `.grok/rules/hawk.md` (loaded by the Terminal UI). A compatibility copy is also written to `.grok/hawk-agent.md`.
 
 ## Grokbot PR / CI Integration
 
@@ -977,7 +1030,7 @@ mod tests {
         fs::create_dir_all(dir.path().join(".git")).expect("create .git");
 
         let written = install_hooks(dir.path(), HookTarget::All).expect("install all hooks");
-        assert_eq!(written.len(), 13);
+        assert_eq!(written.len(), 15);
 
         let ag_hooks: Value = serde_json::from_str(
             &fs::read_to_string(dir.path().join(".agents/hooks.json")).unwrap(),
@@ -1019,14 +1072,20 @@ mod tests {
             GROK_PRETOOL_CMD
         );
         assert_eq!(
+            grok["hooks"]["PreToolUse"][0]["hooks"][0]["failClosed"],
+            true
+        );
+        assert_eq!(
             grok["hooks"]["Stop"][0]["hooks"][0]["command"],
             GROK_STOP_CMD
         );
-        let grok_doc = fs::read_to_string(dir.path().join(".grok/hawk-agent.md")).unwrap();
+        let grok_doc = fs::read_to_string(dir.path().join(".grok/rules/hawk.md")).unwrap();
         assert!(grok_doc.contains(".grok/hooks/hawk.json"));
         assert!(grok_doc.contains("git commit"));
         assert!(grok_doc.contains("--format json"));
         assert!(grok_doc.contains("--format sarif"));
+        assert!(dir.path().join(".grok/hawk-agent.md").exists());
+        assert!(dir.path().join(".cursor/hooks.json").exists());
 
         let codex: Value = serde_json::from_str(
             &fs::read_to_string(dir.path().join(".codex/hooks.json")).unwrap(),
@@ -1087,7 +1146,7 @@ mod tests {
     fn git_hook_skips_in_all_and_errors_when_explicit_without_git_dir() {
         let dir = TempDir::new("nogit");
         let written = install_hooks(dir.path(), HookTarget::All).expect("all skips missing .git");
-        assert_eq!(written.len(), 12);
+        assert_eq!(written.len(), 14);
         assert!(!dir.path().join(".git/hooks/pre-commit").exists());
 
         let err = install_hooks(dir.path(), HookTarget::Git).unwrap_err();
@@ -1446,6 +1505,7 @@ mod tests {
         let passing = make_report(vec![]);
         let commit =
             r#"{"toolName":"run_terminal_command","toolInput":{"command":"git commit -m wip"}}"#;
+        let push = r#"{"toolName":"Bash","toolInput":{"command":"git push origin HEAD"}}"#;
         let other = r#"{"toolName":"run_terminal_command","toolInput":{"command":"ls"}}"#;
 
         assert_eq!(format_grok_pretool_response(other, Some(&failing)), "{}");
@@ -1454,5 +1514,8 @@ mod tests {
             serde_json::from_str(&format_grok_pretool_response(commit, Some(&failing))).unwrap();
         assert_eq!(denied["decision"], "deny");
         assert!(denied["reason"].as_str().unwrap().contains("Fix:"));
+        let push_denied: Value =
+            serde_json::from_str(&format_grok_pretool_response(push, Some(&failing))).unwrap();
+        assert_eq!(push_denied["decision"], "deny");
     }
 }

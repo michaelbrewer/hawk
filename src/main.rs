@@ -695,7 +695,9 @@ fn main() -> ExitCode {
                 println!("{{}}");
                 return ExitCode::SUCCESS;
             }
-            let report = run_hook_check(&stdin_buf, path, true);
+            // Scan the working tree, not only the index, so `git commit -am` cannot
+            // bypass unstaged production changes.
+            let report = run_hook_check(&stdin_buf, path, false);
             println!(
                 "{}",
                 hooks::format_grok_pretool_response(&stdin_buf, report.as_ref())
