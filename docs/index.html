@@ -4,20 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hawk — Sub-Second Rust Guardrails for AI Coding Agents</title>
-  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK009) that stops AI coding agents from deleting tests, faking assertions, leaking secrets, or weakening CI/CD across 16 languages and 15 SARIF plugins." />
+  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK010) that stops AI coding agents from deleting tests, faking assertions, leaking secrets, weakening CI/CD, or tampering with policy across 16 languages and 15 SARIF plugins." />
   <link rel="icon" href="./assets/hawk-logo.jpg" type="image/jpeg" />
 
   <!-- Open Graph / LinkedIn / X Social Preview -->
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://michaelbrewer.github.io/hawk/" />
   <meta property="og:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta property="og:description" content="Single ~4.7 MB MIT Rust binary enforcing HAWK001–HAWK009 across 16 languages, CI/Docker/K8s, diff coverage, native MCP & LSP, and 15 SARIF/JSON plugins." />
+  <meta property="og:description" content="Single ~4.7 MB MIT Rust binary enforcing HAWK001–HAWK010 across 16 languages, CI/Docker/K8s, diff coverage, tamper detection, native MCP & LSP, and 15 SARIF/JSON plugins." />
   <meta property="og:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta name="twitter:description" content="Deterministic local guardrails + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, MCP, and LSP." />
+  <meta name="twitter:description" content="Deterministic local guardrails HAWK001–HAWK010 + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, MCP, and LSP." />
   <meta name="twitter:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
 
   <style>
@@ -446,8 +446,8 @@
       <!-- KPI Strip -->
       <div class="kpi-strip">
         <div class="kpi">
-          <div class="kpi-val">HAWK001–009</div>
-          <div class="kpi-lbl">Test integrity, secrets, CI &amp; diff coverage</div>
+          <div class="kpi-val">HAWK001–010</div>
+          <div class="kpi-lbl">Test integrity, secrets, CI, coverage &amp; tamper detection</div>
         </div>
         <div class="kpi">
           <div class="kpi-val">16 Languages</div>
@@ -497,11 +497,11 @@
       </div>
     </section>
 
-    <!-- 9 Built-in Guardrails -->
+    <!-- 10 Built-in Guardrails -->
     <section id="rules">
       <div class="container">
         <div class="section-head">
-          <h2>Nine deterministic guardrails built into one Rust binary</h2>
+          <h2>Ten deterministic guardrails built into one Rust binary</h2>
           <p class="section-sub">
             No LLM-judging-LLM flakiness, no token burn on repo sweeps, and no silent bypasses—every finding includes an actionable fix prompt.
           </p>
@@ -511,22 +511,22 @@
           <div class="card">
             <span class="badge">HAWK001</span>
             <h3>Require Tests (Monorepo-Scoped)</h3>
-            <p>Flags modified production files without matching test updates, isolated per sub-project so billing tests never excuse untested auth code.</p>
+            <p>Flags modified production files without matching test updates, isolated per sub-project. Counts cross-language tests, sibling workspace packages, and ignores generated manifests plus k6 load scripts.</p>
           </div>
           <div class="card">
             <span class="badge badge-red">HAWK002 &middot; HAWK003</span>
             <h3>Block Deleted &amp; Skipped Tests</h3>
-            <p>Diff-aware anti-cheat check stopping agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>.</p>
+            <p>Diff-aware anti-cheat check stopping agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>. Renamed or retitled tests are recognized; real deletions still fail.</p>
           </div>
           <div class="card">
             <span class="badge">HAWK004 &middot; HAWK005</span>
             <h3>Real, Non-Tautological Assertions</h3>
-            <p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code> while propagating same-file assertion helpers.</p>
+            <p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code>. Follows assertion helpers across files, Cypress <code>.contains(</code>, AVA <code>t.is</code>, and Go <code>Example</code> tests.</p>
           </div>
           <div class="card">
             <span class="badge">HAWK006</span>
             <h3>Fast Lexical Dead-Code Scan</h3>
-            <p>Parallel cross-repo identifier scanning backed by <code>.hawk/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, Laravel, Rails, SwiftUI, and MDX/template refs.</p>
+            <p>Parallel cross-repo identifier scanning backed by <code>.hawk/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, React, Laravel, Rails, SwiftUI, public library exports, and MDX/template refs.</p>
           </div>
           <div class="card">
             <span class="badge badge-red">HAWK007</span>
@@ -542,6 +542,11 @@
             <span class="badge badge-green">HAWK009</span>
             <h3>Zero-Dep Diff Line Coverage</h3>
             <p>Ingests existing LCOV, Cobertura XML, or JaCoCo XML reports (<code>--coverage lcov.info --min-coverage 80</code>) to verify newly added lines actually executed.</p>
+          </div>
+          <div class="card">
+            <span class="badge badge-red">HAWK010</span>
+            <h3>Base-Revision Tamper Detection</h3>
+            <p>Flags disabled checks, new ignores or waivers, same-diff baseline absorption, new <code>hawk:ignore</code> comments, and deleted or weakened Hawk hook/CI runners. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p>
           </div>
           <div class="card">
             <span class="badge">Policy-as-Code</span>
@@ -622,7 +627,7 @@
           <div class="card">
             <span class="badge">Agent &amp; Git Hooks</span>
             <h3>One-Command Install</h3>
-            <p><code>hawk hooks install --target all</code> wires idempotent guardrails for <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>GitHub Copilot</strong>, and <strong>Git pre-commit</strong>.</p>
+            <p><code>hawk hooks install --target all</code> wires idempotent guardrails for <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>GitHub Copilot</strong>, and <strong>Git pre-commit</strong>. Grok Terminal UI loads rules from <code>.grok/rules/hawk.md</code>; Stop stdout is passive there, so Hawk denies failing <code>git commit</code>/<code>git push</code> on <code>PreToolUse</code>.</p>
           </div>
           <div class="card">
             <span class="badge">Native MCP + LSP</span>
@@ -632,7 +637,7 @@
           <div class="card">
             <span class="badge">CI &amp; Issue Queues</span>
             <h3>PR Gates &amp; Remediation</h3>
-            <p>Drop-in <code>action.yml</code> &amp; non-root <code>Dockerfile</code> emit SARIF 2.1.0 for GitHub Code Scanning. <code>hawk issues</code> files deduplicated GitHub &amp; Linear cleanup tickets.</p>
+            <p>Drop-in <code>action.yml</code>, GitLab CI template, and non-root <code>Dockerfile</code> emit SARIF 2.1.0 for GitHub Code Scanning. <code>hawk issues</code> files deduplicated GitHub &amp; Linear cleanup tickets.</p>
           </div>
         </div>
       </div>
@@ -653,7 +658,7 @@
             <span class="badge badge-green">MIT License &middot; Free Forever</span>
             <h3>Hawk CLI (This Repository)</h3>
             <ul>
-              <li>Full <code>HAWK001</code>–<code>HAWK009</code> engine across 16 languages</li>
+              <li>Full <code>HAWK001</code>–<code>HAWK010</code> engine across 16 languages</li>
               <li>Incremental <code>.hawk/cache.json</code> &amp; 15 SARIF/JSON presets</li>
               <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
               <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>

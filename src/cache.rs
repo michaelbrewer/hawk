@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const CACHE_SCHEMA_VERSION: u32 = 2;
+pub const CACHE_SCHEMA_VERSION: u32 = 4;
 
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
@@ -74,6 +74,7 @@ impl From<&CachedTestCase> for TestCase {
             skipped: tc.skipped,
             has_assertion: tc.has_assertion,
             tautological_only: tc.tautological_only,
+            body: String::new(),
         }
     }
 }
@@ -477,6 +478,7 @@ mod tests {
             skipped: true,
             has_assertion: false,
             tautological_only: true,
+            body: String::new(),
         };
         let cached_tc = CachedTestCase::from(&tc);
         let round_tc = TestCase::from(&cached_tc);

@@ -256,7 +256,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\.(test|spec|e2e)\.(ts|tsx|mts|cts)$",
         ])?,
         test_fn_matchers: compile_all(&[
-            r#"(?:^|[^.\w])(?:it|test|xit|xtest|fit)\s*(?:\.(?:only|skip|todo|concurrent|each\([^)]*\)))?\s*\(\s*["'`]([^"'`]+)["'`]"#,
+            r#"(?:^|[^.\w])(?:it|test|xit|xtest|fit)\s*(?:\.(?:only|skip|todo|concurrent|serial|failing|each\([^)]*\)))?\s*\(\s*["'`]([^"'`]+)["'`]"#,
         ])?,
         test_annotation_markers: vec![],
         skip_markers: str_vec(&[".skip(", ".todo(", "xit(", "xtest("]),
@@ -273,6 +273,8 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\bassertRejects\s*\(",
             r"\.expect\s*\(",
             r"\bawait\s+check\s*\(\s*(?:async\s*)?\(",
+            r"\.contains\s*\(",
+            r"\bt\.(?:is|true|false|truthy|falsy|like|deepEqual|throws|throwsAsync|notThrows|notThrowsAsync|regex|not|fail|pass|assert)\b",
         ])?,
         tautology_matchers: compile_all(&[
             r"\bexpect\s*\(\s*true\s*\)\s*\.\s*to(?:Be|Equal|StrictEqual)\s*\(\s*true\s*\)",
@@ -283,6 +285,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         fn_decl_matchers: compile_all(&[
             r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_]\w*)\s*[<(]",
             r"^\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_]\w*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>",
+            r"^\s*(?:export\s+)?(?:const|let)\s+([A-Za-z_]\w*)\s*=\s*(?:test|it)\.macro(?:<[^>]*>)?\s*\(",
             r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:async\s+)?([A-Za-z_]\w*)\s*\([^;]*\)\s*(?::[^{;]+)?\{",
         ])?,
         entrypoint_annotations: str_vec(&[
@@ -320,7 +323,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\.(test|spec|e2e)\.(js|jsx|mjs|cjs)$",
         ])?,
         test_fn_matchers: compile_all(&[
-            r#"(?:^|[^.\w])(?:it|test|xit|xtest|fit)\s*(?:\.(?:only|skip|todo|concurrent|each\([^)]*\)))?\s*\(\s*["'`]([^"'`]+)["'`]"#,
+            r#"(?:^|[^.\w])(?:it|test|xit|xtest|fit)\s*(?:\.(?:only|skip|todo|concurrent|serial|failing|each\([^)]*\)))?\s*\(\s*["'`]([^"'`]+)["'`]"#,
         ])?,
         test_annotation_markers: vec![],
         skip_markers: str_vec(&[".skip(", ".todo(", "xit(", "xtest("]),
@@ -332,6 +335,8 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\.should\s*\(",
             r"\.expect\s*\(",
             r"\bawait\s+check\s*\(\s*(?:async\s*)?\(",
+            r"\.contains\s*\(",
+            r"\bt\.(?:is|true|false|truthy|falsy|like|deepEqual|throws|throwsAsync|notThrows|notThrowsAsync|regex|not|fail|pass|assert)\b",
         ])?,
         tautology_matchers: compile_all(&[
             r"\bexpect\s*\(\s*true\s*\)\s*\.\s*to(?:Be|Equal)\s*\(\s*true\s*\)",
@@ -340,6 +345,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         fn_decl_matchers: compile_all(&[
             r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_]\w*)\s*\(",
             r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>",
+            r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:test|it)\.macro(?:<[^>]*>)?\s*\(",
         ])?,
         entrypoint_annotations: vec![],
         entrypoint_names: ts.entrypoint_names.clone(),
@@ -761,6 +767,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         test_file_matchers: compile_all(&[
             r"(^|/)(tests?|pgtap)/",
             r"(_test|_spec)\.sql$",
+            r"\.(test|spec)\.sql$",
             r"(^|/)test_[^/]+\.sql$",
         ])?,
         test_fn_matchers: compile_all(&[
@@ -785,7 +792,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         entrypoint_annotations: vec![],
         entrypoint_names: str_set(&["up", "down", "seed"]),
         keywords: common_kw.clone(),
-        suggested_test_hint: "Add or update a matching pgTAP/SQL test file under `tests/` with `is(...)`/`ok(...)`/`results_eq(...)` assertions.".into(),
+        suggested_test_hint: "Add or update a matching pgTAP/SQL test file (`*.test.sql` or under `tests/`) with `is(...)`/`ok(...)`/`results_eq(...)` assertions.".into(),
     };
 
     // 12. Terraform / HCL (GitHub Octoverse Top 10 — Terraform, OpenTofu, terraform test)
@@ -965,6 +972,8 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         ])?,
         fn_decl_matchers: compile_all(&[
             r"^\s*(?:function\s+)?([A-Za-z_]\w*)\s*\(\s*\)\s*\{",
+            r"^\s*function\s+([A-Za-z_]\w*)\s*(?:\(\s*\))?\s*\{",
+            r"^\s*(?:function\s+)?([A-Za-z_]\w*)\s*\(\s*\)\s*$",
         ])?,
         entrypoint_annotations: vec![],
         entrypoint_names: str_set(&[

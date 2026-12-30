@@ -13,16 +13,22 @@ See [CHANGELOG.md](CHANGELOG.md) for shipped release details, [CONTRIBUTING.md](
 - **Agent, IDE, and CI integrations:** `hawk hooks install` (Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, GitHub Copilot, Git pre-commit), GitLab CI template/component, read-only `hawk mcp`, stdio `hawk lsp` + VS Code extension (`editors/vscode/`), `hawk issues` (GitHub/Linear drafts), composite `action.yml`, non-root `Dockerfile`, and multi-target GitHub Releases with `SHA256SUMS.txt`.
 - **Outputs & open-core schema:** versioned `CheckReport` JSON, SARIF 2.1.0, offline HTML dashboard with Agent Fix Prompts, `hawk baseline` ratcheting, expiring `[[policy.overrides]]` waivers, and opt-in `--upload <url>` ([ADR 0001](docs/adr/0001-canonical-report-schema-open-core.md)).
 
-## In Progress (`v0.2` — OSS Core)
+## Shipped (`v0.2`)
 
-- **Package manager distribution:** Homebrew formula template ([packaging/homebrew/hawk.rb](packaging/homebrew/hawk.rb)) finalized with real `SHA256SUMS.txt` hashes on release, `cargo-binstall` metadata in `Cargo.toml`, and `crates.io` publication readiness.
-- **Optional AST feature seam (`--features ast`):** Cargo feature gate declared with zero default C/C++ dependencies so Tree-sitter grammars can plug into `src/parse.rs` without changing `src/checks.rs` or `CheckReport` ([ADR 0003](docs/adr/0003-lexical-scanner-before-tree-sitter.md), [ADR 0006](docs/adr/0006-optional-ast-feature-gate.md)).
-- **Rule signal-to-noise tuning:** tighten false positives and false negatives across real repositories for `HAWK001`–`HAWK009`, with regression tests per fix.
-- **Editor & plugin polish:** refine `hawk lsp` diagnostics/quick-fix ergonomics and expand structured plugin presets based on contributor demand.
+- **HAWK010 tamper detection:** base-revision evaluation of policy, ignores, waivers, baseline, and Hawk hook/CI runners ([ADR 0007](docs/adr/0007-base-revision-tamper-detection.md)).
+- **Agent, GitLab, and hook enforcement:** Codex, Gemini CLI, and GitHub Copilot hooks; GitLab CI template/component; Stop adapters that return each host's continue payload.
+- **Package manager distribution:** Homebrew formula with release `SHA256SUMS.txt` hashes, `cargo-binstall` metadata, and Action/docs pins for `v0.2.0`.
+- **Optional AST feature seam (`--features ast`):** Cargo feature gate declared with zero default C/C++ dependencies ([ADR 0003](docs/adr/0003-lexical-scanner-before-tree-sitter.md), [ADR 0006](docs/adr/0006-optional-ast-feature-gate.md)).
+- **Rule signal-to-noise tuning:** HAWK001–HAWK006 false-positive reductions on mainstream frameworks, with regression tests.
 
-## Planned (`v0.3` & Commercial Hawk Cloud)
+## In Progress (`v0.3` — trustworthy checks on real PRs)
 
-### Open-Source CLI (`v0.3`, MIT)
+- **HAWK001–HAWK006 signal on popular stacks:** renamed tests, cross-file assertion helpers, Cypress/Go examples, cross-language and workspace coverage, generated manifests, k6 scripts, Next.js/React/library dead-code noise, `node:assert` hints, and `*.test.sql` pgTAP files.
+- **Agent hook verification:** Grok Terminal UI rules path and PreToolUse enforcement, plus live checks of other hosts where the environment allows.
+
+## Planned (after `v0.3` & Commercial Hawk Cloud)
+
+### Open-Source CLI (MIT)
 
 - **Opt-in Tree-sitter language adapters:** graduate high-value languages under `--features ast` in `src/parse.rs` with parity tests against the lexical baseline ([ADR 0006](docs/adr/0006-optional-ast-feature-gate.md)).
 - **Optional `+ast` release artifacts:** publish `+ast` binaries alongside the lean default artifact once demand justifies the CI matrix cost ([ADR 0006](docs/adr/0006-optional-ast-feature-gate.md)).
