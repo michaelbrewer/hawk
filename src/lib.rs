@@ -16,6 +16,7 @@ pub mod policy;
 pub mod report;
 pub mod sarif;
 pub mod secrets;
+pub mod wizard;
 
 use checks::{CheckOptions, run_checks};
 use config::Config;

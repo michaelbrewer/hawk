@@ -27,7 +27,20 @@ npm install
 ```
 
 - **Try it locally:** Open `editors/vscode` in VS Code or Cursor and press `F5` (Extension Development Host).
-- **Package as `.vsix`:** Run `npx @vscode/vsce package` and install the generated `.vsix` via Extensions → *Install from VSIX...*.
+- **Run unit tests:** `npm test` (runs `node --test extension.test.js`).
+- **Package as `.vsix`:**
+
+```bash
+cd editors/vscode
+npx @vscode/vsce package
+```
+
+Install the generated `.vsix` via Extensions → *Install from VSIX...*.
+
+### Commands
+
+- **`Hawk: Run Guardrail Check`** (`hawk.checkWorkspace`): runs `hawk check --format json <workspaceFolder>` (using `execFile` with argv only) and displays a summary of errors, warnings, and elapsed time.
+- **`Hawk: Copy Agent Fix Prompts for Active File`** (`hawk.copyFixPrompt`): collects all `hawk` diagnostics for the active editor, formats them into a numbered Agent Fix Prompt block, and copies it to the clipboard.
 
 Override the binary path in `settings.json` if `hawk` is not on `PATH`:
 

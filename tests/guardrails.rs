@@ -712,6 +712,33 @@ fn diff_coverage_enforces_hawk009_on_uncovered_added_lines() {
     assert_eq!(pass_code, 0);
 }
 
+#[test]
+fn init_detect_generates_valid_tailored_config() {
+    let repo = TempRepo::new("init_detect");
+    repo.write("services/api/pyproject.toml", "[project]\nname = \"api\"\n");
+    repo.write("services/api/app.py", "def run():\n    return 1\n");
+    repo.write("services/web/package.json", "{\"name\":\"web\"}\n");
+    repo.write("services/web/index.ts", "export const x = 1;\n");
+
+    let cfg_path = repo.dir.join(".hawk.toml");
+    let out = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .args(["init", "--detect"])
+        .arg(&cfg_path)
+        .output()
+        .expect("failed to run hawk init --detect");
+    assert!(
+        out.status.success(),
+        "hawk init --detect failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let content = fs::read_to_string(&cfg_path).expect("generated .hawk.toml");
+    assert!(content.contains("python") && content.contains("typescript"));
+    assert!(content.contains("[checks]"));
+    let parsed: hawk::config::Config = toml::from_str(&content).expect("valid Config TOML");
+    assert!(parsed.checks.ci_supply_chain);
+}
+
+
 
 
 

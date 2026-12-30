@@ -4,6 +4,19 @@
   "description": "Inline Hawk guardrail diagnostics and fix hints via LSP.",
   "version": "0.1.0",
   "publisher": "hawk",
+  "license": "MIT",
+  "repository": "https://github.com/michaelbrewer/hawk",
+  "homepage": "https://github.com/michaelbrewer/hawk#readme",
+  "bugs": "https://github.com/michaelbrewer/hawk/issues",
+  "keywords": [
+    "hawk",
+    "guardrails",
+    "ai-agents",
+    "lsp",
+    "lint",
+    "security",
+    "sarif"
+  ],
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -20,7 +33,21 @@
     "onStartupFinished"
   ],
   "main": "./extension.js",
+  "scripts": {
+    "test": "node --test extension.test.js",
+    "vscode:prepublish": "node --check extension.js"
+  },
   "contributes": {
+    "commands": [
+      {
+        "command": "hawk.checkWorkspace",
+        "title": "Hawk: Run Guardrail Check"
+      },
+      {
+        "command": "hawk.copyFixPrompt",
+        "title": "Hawk: Copy Agent Fix Prompts for Active File"
+      }
+    ],
     "configuration": {
       "title": "Hawk",
       "properties": {

@@ -6,6 +6,7 @@ use hawk::lang::LanguageRegistry;
 use hawk::report::{CheckReport, Severity};
 use hawk::{
     dashboard, issues, load_config_and_registry, lsp, mcp, plugins, policy, run_with_policy, sarif,
+    wizard,
 };
 use std::fs;
 use std::io::{self, Read};
@@ -116,7 +117,7 @@ enum Commands {
         config: PathBuf,
     },
 
-    /// Create a starter .hawk.toml configuration file
+    /// Create a starter or auto-detected .hawk.toml configuration file
     Init {
         /// Target file path
         #[arg(default_value = ".hawk.toml")]
@@ -125,6 +126,14 @@ enum Commands {
         /// Overwrite existing file
         #[arg(long)]
         force: bool,
+
+        /// Auto-detect languages, monorepo subprojects, and installed SARIF analyzers on PATH
+        #[arg(long)]
+        detect: bool,
+
+        /// Run the interactive onboarding wizard (implies --detect)
+        #[arg(long, short = 'i')]
+        interactive: bool,
     },
 
     /// Generate deduplicated, agent-ready GitHub or Linear issues from guardrail findings
@@ -447,7 +456,29 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
 
-        Commands::Init { path, force } => {
+        Commands::Init {
+            path,
+            force,
+            detect,
+            interactive,
+        } => {
+            if detect || interactive {
+                let root = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from("."));
+                match wizard::run_interactive_wizard(&root, &path, force, !interactive) {
+                    Ok(summary) => {
+                        println!("{summary}");
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(e) => {
+                        eprintln!("hawk error: {e}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
             if path.exists() && !force {
                 eprintln!(
                     "hawk error: {} already exists (pass --force to overwrite)",

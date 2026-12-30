@@ -129,8 +129,9 @@ hawk issues --provider linear --team <TEAM_ID> --create # create via Linear Grap
 # List all built-in + configured languages and frameworks
 hawk languages
 
-# Create a starter .hawk.toml in the current repository
-hawk init
+# Create a starter or auto-detected .hawk.toml (detects languages, monorepo roots & installed plugins)
+hawk init --detect        # non-interactive auto-detection
+hawk init --interactive   # guided onboarding wizard
 ```
 
 Open `hawk-report.html` directly in any browser (`file://`) to inspect KPIs, filter findings by check/severity/language, copy single or batched **Agent Fix Prompts**, or download the canonical JSON report.
