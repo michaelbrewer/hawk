@@ -1,8 +1,7 @@
-use crate::checks::{self, CheckOptions};
+use crate::checks::CheckOptions;
 use crate::config::Config;
 use crate::git;
 use crate::lang::LanguageRegistry;
-use crate::policy;
 use crate::report::{CheckReport, Severity};
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -123,7 +122,7 @@ fn tools_list() -> Value {
         "tools": [
             {
                 "name": "hawk_check",
-                "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain) on a repository path, applying .hawk.toml policy and baseline ratcheting.",
+                "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection) on a repository path, applying base-revision policy and baseline ratcheting.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -227,11 +226,6 @@ fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
     }
     let root = fs::canonicalize(&target).unwrap_or(target);
 
-    let (cfg, registry) = match load_config_and_registry(&root) {
-        Ok(v) => v,
-        Err(e) => return Ok(tool_error(e)),
-    };
-
     let opts = CheckOptions {
         root: root.clone(),
         base_ref,
@@ -244,19 +238,10 @@ fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
         min_coverage: 80.0,
     };
 
-    let raw_report = match checks::run_checks(&opts, &cfg, &registry) {
-        Ok(r) => r,
+    let outcome = match crate::run_with_policy(&opts, None, None, false) {
+        Ok(o) => o,
         Err(e) => return Ok(tool_error(e)),
     };
-
-    let baseline_path = resolve_baseline_path(&root, &cfg);
-    let baseline_data = match policy::load_baseline(&baseline_path) {
-        Ok(b) => b,
-        Err(e) => return Ok(tool_error(e)),
-    };
-
-    let today = policy::current_date_ymd();
-    let outcome = policy::apply_policy(raw_report, &cfg.policy, baseline_data.as_ref(), &today);
     let report = outcome.report;
 
     let summary = format_check_summary(
@@ -348,14 +333,6 @@ fn load_config_and_registry(root: &Path) -> Result<(Config, LanguageRegistry), S
     let cfg = Config::load(&cfg_path)?;
     let registry = LanguageRegistry::build(&cfg)?;
     Ok((cfg, registry))
-}
-
-fn resolve_baseline_path(root: &Path, cfg: &Config) -> PathBuf {
-    cfg.policy
-        .baseline_file
-        .as_ref()
-        .map(|s| root.join(s))
-        .unwrap_or_else(|| root.join(".hawk-baseline.json"))
 }
 
 fn format_check_summary(
@@ -460,6 +437,7 @@ fn opt_string_vec(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::policy;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_temp_dir(label: &str) -> PathBuf {

@@ -173,6 +173,7 @@ struct CachedContext {
     cfg: config::Config,
     registry: LanguageRegistry,
     baseline: Option<policy::BaselineFile>,
+    base_policy: Option<policy::PolicyConfig>,
 }
 
 impl fmt::Debug for CachedContext {
@@ -443,12 +444,16 @@ impl LspServer {
             report.findings = dedup_findings(report.findings);
 
             let today = policy::current_date_ymd();
-            let outcome = policy::apply_policy(
+            let mut outcome = policy::apply_policy(
                 report,
                 &ctx.cfg.policy,
                 ctx.baseline.as_ref(),
                 &today,
             );
+            if let Some(ref base_policy) = ctx.base_policy {
+                crate::tamper::apply_hawk010_level(&mut outcome.report.findings, base_policy);
+                outcome.report = outcome.report.finalize();
+            }
             self.cached_ctx = Some(ctx);
             Ok(outcome)
         })();
@@ -600,13 +605,20 @@ fn is_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
 }
 
 fn load_context(root: &Path) -> Result<CachedContext, String> {
-    let (cfg, registry) = crate::load_config_and_registry(root, None)?;
+    let current_cfg = crate::tamper::load_current_config(root, None, false)?;
+    let snapshot = crate::tamper::load_base_snapshot(root, "HEAD", false, &current_cfg);
+    let cfg = snapshot
+        .as_ref()
+        .map(|snap| crate::tamper::enforcement_config(&snap.config, &current_cfg))
+        .unwrap_or(current_cfg);
+    let registry = LanguageRegistry::build(&cfg)?;
     let bp = crate::resolve_baseline_path(root, &cfg, None);
     let baseline = policy::load_baseline(&bp)?;
     Ok(CachedContext {
         cfg,
         registry,
         baseline,
+        base_policy: snapshot.map(|s| s.config.policy),
     })
 }
 

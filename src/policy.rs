@@ -49,14 +49,14 @@ pub struct BaselineEntry {
 }
 
 impl BaselineEntry {
-    fn from_finding(f: &Finding) -> Self {
+    pub fn from_finding(f: &Finding) -> Self {
         Self {
             code: f.code.clone(),
             file: f.file.clone(),
             symbol: f.symbol.clone(),
-            // Bind secret and CI/container findings per line so adding a second issue in the
-            // same file is never masked; keep HAWK001–HAWK006 resilient to line shifts.
-            line: if matches!(f.code.as_str(), "HAWK007" | "HAWK008") {
+            // Bind secret, CI/container, and tamper findings per line so adding a second issue
+            // in the same file is never masked; keep HAWK001–HAWK006 resilient to line shifts.
+            line: if matches!(f.code.as_str(), "HAWK007" | "HAWK008" | "HAWK010") {
                 f.line
             } else {
                 None
@@ -180,10 +180,12 @@ pub fn apply_policy(
         match level {
             RuleLevel::Off => continue,
             RuleLevel::Warn => finding.severity = Severity::Warning,
-            RuleLevel::Error => finding.severity = Severity::Error,
+            RuleLevel::Error if finding.code != "HAWK010" => finding.severity = Severity::Error,
+            RuleLevel::Error => {}
         }
 
-        if let Some(ref e) = entry
+        if finding.code != "HAWK010"
+            && let Some(ref e) = entry
             && baseline_set.contains(e)
         {
             suppressed_by_baseline += 1;

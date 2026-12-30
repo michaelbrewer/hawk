@@ -24,6 +24,7 @@ pub struct ChecksConfig {
     pub dead_code: bool,
     pub no_secrets: bool,
     pub ci_supply_chain: bool,
+    pub tamper_detection: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -100,6 +101,7 @@ impl Default for ChecksConfig {
             dead_code: true,
             no_secrets: true,
             ci_supply_chain: true,
+            tamper_detection: true,
         }
     }
 }
@@ -111,8 +113,11 @@ impl Config {
         }
         let raw = fs::read_to_string(path)
             .map_err(|e| format!("failed to read config {}: {e}", path.display()))?;
-        toml::from_str(&raw)
-            .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))
+        Self::parse(&raw, &path.display().to_string())
+    }
+
+    pub fn parse(raw: &str, label: &str) -> Result<Self, String> {
+        toml::from_str(raw).map_err(|e| format!("invalid TOML in {label}: {e}"))
     }
 }
 
@@ -165,6 +170,7 @@ require_assertions = true
 dead_code = true
 no_secrets = true
 ci_supply_chain = true
+tamper_detection = true
 
 # Policy-as-code for gradual legacy migration (off | warn | error):
 # [policy]

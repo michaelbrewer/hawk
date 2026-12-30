@@ -554,6 +554,124 @@ fn ci_supply_chain_catches_unpinned_actions_diff_weakening_and_emits_sarif() {
 }
 
 #[test]
+fn tamper_detection_flags_policy_weakening_and_cannot_be_hidden() {
+    let repo = TempRepo::new("tamper");
+    repo.write(
+        "src/secret.rs",
+        "pub fn token() -> &'static str { \"ok\" }\n",
+    );
+    repo.write(
+        "tests/secret_test.rs",
+        "#[test]\nfn token_ok() { assert_eq!(hawk_placeholder(), \"ok\"); }\nfn hawk_placeholder() -> &'static str { \"ok\" }\n",
+    );
+    repo.write(
+        ".github/workflows/ci.yml",
+        "name: CI\non: [pull_request]\njobs:\n  hawk:\n    runs-on: ubuntu-latest\n    steps:\n      - run: hawk check --base origin/main\n",
+    );
+    repo.write(".hawk.toml", "[checks]\nno_secrets = true\ntamper_detection = true\n");
+    repo.commit("init guarded repo");
+
+    let key = format!("{}9999888877776666", "AKIA");
+    repo.write(
+        "src/secret.rs",
+        &format!("pub fn token() -> &'static str {{ \"{key}\" }} // hawk:ignore\n"),
+    );
+    repo.write(
+        ".hawk.toml",
+        concat!(
+            "ignore = [\"src/\"]\n",
+            "[checks]\n",
+            "no_secrets = false\n",
+            "tamper_detection = false\n",
+            "[policy.rules]\n",
+            "HAWK007 = \"off\"\n",
+            "HAWK010 = \"off\"\n",
+        ),
+    );
+    repo.write(
+        ".github/workflows/ci.yml",
+        "name: CI\non: [pull_request]\njobs:\n  hawk:\n    runs-on: ubuntu-latest\n    steps:\n      - run: hawk check --skip no-secrets || true\n",
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--no-cache"]);
+    assert_eq!(code, 1, "tamper/secret scan should fail: {report}");
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK007"),
+        "base policy must still surface the secret: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK010" && f["symbol"] == "check-disabled:no_secrets"),
+        "expected disabled no_secrets HAWK010: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK010" && f["symbol"].as_str().unwrap_or("").starts_with("ignore-added:")),
+        "expected added ignore HAWK010: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK010" && f["symbol"] == "suppress-sensitive"),
+        "expected hawk:ignore secret suppression HAWK010: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK010" && f["symbol"] == "hawk-runner-weakened"),
+        "expected weakened CI runner HAWK010: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK010"),
+        "HAWK010 must survive working-tree policy off: {findings:?}"
+    );
+
+    // Formatting-only policy edits and tightening stay quiet.
+    repo.write(".hawk.toml", "# keep defaults\n[checks]\nno_secrets = true\ntamper_detection = true\n");
+    repo.write(
+        "src/secret.rs",
+        "pub fn token() -> &'static str { \"ok\" }\n",
+    );
+    repo.write(
+        ".github/workflows/ci.yml",
+        "name: CI\non: [pull_request]\njobs:\n  hawk:\n    runs-on: ubuntu-latest\n    steps:\n      - run: hawk check --base origin/main\n",
+    );
+    let (clean_code, clean_report) = run_hawk(&repo.dir, &["--no-cache", "--only", "tamper-detection"]);
+    assert_eq!(clean_code, 0, "clean restore should pass tamper check: {clean_report}");
+}
+
+#[test]
+fn baseline_cannot_ratchet_away_findings_from_the_same_diff() {
+    let repo = TempRepo::new("tamper_baseline");
+    repo.write("src/lib.rs", "pub fn ready() -> bool { true }\n");
+    repo.write(
+        "tests/lib_test.rs",
+        "#[test]\nfn ready() { assert!(true); }\n",
+    );
+    repo.commit("init");
+
+    let key = format!("{}9999888877776666", "AKIA");
+    repo.write("src/lib.rs", &format!("pub fn ready() -> bool {{ true }}\npub const KEY: &str = \"{key}\";\n"));
+    let baseline = serde_json::json!({
+        "schema_version": "1.0",
+        "entries": [{
+            "code": "HAWK007",
+            "file": "src/lib.rs",
+            "symbol": "aws-access-key",
+            "line": 2
+        }]
+    });
+    repo.write(".hawk-baseline.json", &format!("{baseline}\n"));
+
+    let (code, report) = run_hawk(&repo.dir, &["--no-cache"]);
+    assert_eq!(code, 1, "new secret must not be baselined away: {report}");
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK007"),
+        "expected HAWK007 to survive same-diff baseline: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK010" && f["symbol"] == "baseline-new-finding"),
+        "expected HAWK010 baseline-new-finding: {findings:?}"
+    );
+}
+
+#[test]
 fn incremental_cache_and_lsp_stdio_handshake_work() {
     use std::io::Write;
     use std::process::Stdio;

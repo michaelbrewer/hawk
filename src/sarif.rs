@@ -102,6 +102,7 @@ fn rule_description(code: &str, check: &str) -> String {
         "HAWK007" => "Hardcoded secret or credential detected".to_string(),
         "HAWK008" => "CI/CD, container, or Kubernetes supply-chain security risk detected".to_string(),
         "HAWK009" => "Diff line coverage below configured threshold".to_string(),
+        "HAWK010" => "Hawk policy, baseline, suppression, or runner tampering detected".to_string(),
         _ => format!("Hawk guardrail check: {check}"),
     }
 }
