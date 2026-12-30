@@ -346,32 +346,6 @@
     }
     .pill span { color: var(--muted); font-size: 0.8rem; margin-left: 4px; }
 
-    /* Comparison Table */
-    .table-wrap {
-      overflow-x: auto;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      background: var(--bg-card);
-    }
-    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    th, td {
-      text-align: left;
-      padding: 13px 16px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-    }
-    th {
-      background: var(--bg-elev);
-      font-size: 0.82rem;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-    }
-    tr:last-child td { border-bottom: none; }
-    td.yes { color: var(--green); font-weight: 600; }
-    td.no { color: var(--muted); }
-    td.hawk-col { background: rgba(249, 115, 22, 0.06); }
-
     /* Open-core tiers */
     .tier {
       background: var(--bg-card);
@@ -433,7 +407,6 @@
         <a href="#rules">Guardrails</a>
         <a href="#languages">Languages &amp; Plugins</a>
         <a href="#agents">Agents &amp; IDEs</a>
-        <a href="#compare">Compare</a>
         <a href="#open-core">Open Core</a>
       </nav>
       <a class="btn btn-primary btn-sm" href="https://github.com/michaelbrewer/hawk" target="_blank" rel="noopener">
@@ -659,69 +632,6 @@
             <h3>PR Gates &amp; Remediation</h3>
             <p>Drop-in <code>action.yml</code> &amp; non-root <code>Dockerfile</code> emit SARIF 2.1.0 for GitHub Code Scanning. <code>hawk issues</code> files deduplicated GitHub &amp; Linear cleanup tickets.</p>
           </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Honest Comparison -->
-    <section id="compare">
-      <div class="container">
-        <div class="section-head">
-          <h2>How Hawk compares (and complements existing tools)</h2>
-          <p class="section-sub">
-            Hawk is not trying to replace compiler-level SAST or CVE databases—it closes the AI-agent test-integrity and CI-weakening gap locally in milliseconds, and ingests deep tools via SARIF.
-          </p>
-        </div>
-
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Capability</th>
-                <th>Hawk (MIT)</th>
-                <th>SonarQube / Semgrep</th>
-                <th>Skylos</th>
-                <th>HexStrike AI</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Stops deleted / skipped / empty tests (<code>HAWK001</code>–<code>005</code>)</td>
-                <td class="hawk-col yes">Yes (diff-aware, 16 langs)</td>
-                <td class="no">No</td>
-                <td class="no">No</td>
-                <td class="no">No</td>
-              </tr>
-              <tr>
-                <td>CI/Docker/K8s supply-chain + anti-weakening (<code>HAWK008</code>)</td>
-                <td class="hawk-col yes">Yes (built-in)</td>
-                <td class="no">Partial (separate rules)</td>
-                <td class="no">No</td>
-                <td class="no">Wraps external CLIs</td>
-              </tr>
-              <tr>
-                <td>Diff line coverage (LCOV / Cobertura / JaCoCo)</td>
-                <td class="hawk-col yes">Yes (<code>HAWK009</code>, zero-dep)</td>
-                <td class="yes">Yes (server/CI)</td>
-                <td class="no">No</td>
-                <td class="no">No</td>
-              </tr>
-              <tr>
-                <td>Runtime &amp; Security Posture</td>
-                <td class="hawk-col yes">4.4 MB Rust binary, read-only, argv-only plugins</td>
-                <td class="no">JVM / Python / Cloud</td>
-                <td class="no">Python + Tree-sitter</td>
-                <td class="no">Python monolith + offensive exec endpoints</td>
-              </tr>
-              <tr>
-                <td>Honest Limits / Trade-offs</td>
-                <td class="hawk-col">Lexical scanner (ADR-0003); opt-in SARIF plugins for deep AST/CVEs</td>
-                <td>Heavy setup; slow inner loop</td>
-                <td>Python-centric; heavier runtime</td>
-                <td>Offensive dual-use; not an AppSec PR gate</td>
-              </tr>
-            </tbody>
-          </table>
         </div>
       </div>
     </section>
