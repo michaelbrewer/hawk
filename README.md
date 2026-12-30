@@ -108,7 +108,7 @@ hawk check --all --dashboard hawk-report.html
 hawk check --format json
 hawk check --base origin/main --format sarif > hawk.sarif
 
-# One-command hook setup (Antigravity, Claude Code, Cursor, Grokbot/Grok CLI, Git)
+# One-command hook setup (Antigravity, Claude Code, Cursor, Grok, Codex, Gemini CLI, Copilot, Git)
 hawk hooks install --target all
 
 # Run Hawk as a native MCP stdio server (read-only: hawk_check, hawk_languages; baselining stays human-only CLI)
@@ -147,12 +147,17 @@ Open `hawk-report.html` directly in any browser (`file://`) to inspect KPIs, fil
 
 ## AI Agent, PR & Git Hook Integration
 
-Run `hawk hooks install --target all` (or pick `antigravity`, `claude`, `cursor`, `grok`, `git`) to install hooks automatically:
+Run `hawk hooks install --target all` (or pick `antigravity`, `claude`, `cursor`, `grok`, `codex`, `gemini`, `copilot`, `git`) to install hooks automatically. Existing hook files are merged in place, re-running install is idempotent, and older Hawk entries that invoked plain `hawk check` are upgraded to the enforcing adapters below.
 
-- **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`
-- **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk check`)
-- **Cursor:** `.cursor/hooks.json` + `.cursor/rules/hawk.mdc`
-- **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` + `Stop`) + `.grok/hawk-agent.md`
+Stop / AfterAgent adapters print the host's continue payload and Hawk fix prompts when findings remain. They fail open if `hawk check` itself cannot run, and they honor each host's loop guard (`continuationActive` / `executionNum` for Antigravity, Cursor `loop_count` / `loop_limit`, and `stop_hook_active` / `stopHookActive` on Claude Code, Grok, Codex, Gemini CLI, and Copilot).
+
+- **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`. On failure the adapter returns `{"decision":"continue","reason":"..."}`.
+- **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk hook-stop --agent claude`). Claude Code treats exit `1` as non-blocking, so the adapter returns `{"decision":"block","reason":"..."}` instead of plain `hawk check`.
+- **Cursor:** `.cursor/hooks.json` (`stop` hook running `hawk hook-stop --agent cursor`) + `.cursor/rules/hawk.mdc`. Cursor continues only when the hook prints a non-empty `followup_message`.
+- **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` + `Stop`) + `.grok/hawk-agent.md`. Project hooks use Grok's official `{ "hooks": { ... } }` schema. `Stop` returns `{"decision":"block"}`; `PreToolUse` denies `git commit` when `hawk check --staged` fails. Trust the folder with `/hooks-trust` before project hooks run.
+- **OpenAI Codex:** `.codex/hooks.json` (`Stop` hook running `hawk hook-stop --agent codex`). Review and trust the hook with `/hooks` before Codex will run it.
+- **Gemini CLI:** `.gemini/settings.json` (`AfterAgent` hook running `hawk hook-stop --agent gemini`). On failure the adapter returns `{"decision":"deny","reason":"..."}` so Gemini retries with the fix prompts. Gemini ignores project hooks until the folder is trusted (`GEMINI_CLI_TRUST_WORKSPACE=true` or the interactive trust prompt).
+- **GitHub Copilot coding agent / CLI:** `.github/hooks/hawk.json` (`sessionStart` installs a checksum-verified Hawk binary when missing; `agentStop` runs `hawk hook-stop --agent copilot`), Hawk rules appended to `.github/copilot-instructions.md`, and `.github/workflows/copilot-setup-steps.yml` when that file is not already present (installs Hawk for Copilot sessions that run on GitHub Actions).
 - **Git:** `.git/hooks/pre-commit` (`hawk check --staged`)
 
 ### Pull Request CI Gate (GitHub Actions)
@@ -165,6 +170,17 @@ Drop Hawk into any GitHub Actions workflow using the included [`action.yml`](act
   with:
     upload-sarif: true
 ```
+
+### Pull Request CI Gate (GitLab CI)
+
+Copy [`templates/hawk.gitlab-ci.yml`](templates/hawk.gitlab-ci.yml) into your pipeline, or include it remotely:
+
+```yaml
+include:
+  - remote: https://raw.githubusercontent.com/michaelbrewer/hawk/main/templates/hawk.gitlab-ci.yml
+```
+
+The same job is also packaged as a GitLab CI/CD component in [`templates/hawk.yml`](templates/hawk.yml) (`stage`, `hawk_version`, `hawk_args`, `fail_on_error` inputs). Use the remote include above from this GitHub repository; `include:component` works after the component is published to a GitLab instance.
 
 ### Legacy Migration & Policy-as-Code
 

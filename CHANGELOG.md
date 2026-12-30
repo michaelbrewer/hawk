@@ -10,9 +10,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`HAWK010` (`tamper-detection`):** diff-aware check that flags disabled `[checks]`, new `ignore` entries, downgraded `[policy.rules]`, added or expanded waivers, baseline entries that suppress findings in the same diff, new `hawk:ignore` comments, and deleted or weakened Hawk hook/CI runners (`--skip`, `--only`, `|| true`, `fail-on-error: false`).
 - Diff scans evaluate checks, ignores, policy, frameworks, and baseline against the **base revision** so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off; the GitHub Action enforces it via `hawk check --base <pr-base>`.
 - `HAWK010` also watches Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates, and flags newly added or renamed-away Hawk runners.
+- **Codex, Gemini CLI, and GitHub Copilot coding agent hooks:** `hawk hooks install --target codex|gemini|copilot` writes `.codex/hooks.json`, Gemini CLI `AfterAgent` settings, and Copilot `.github/hooks/hawk.json` (`agentStop`) plus instruction/setup files.
+- **GitLab CI template and component:** [`templates/hawk.gitlab-ci.yml`](templates/hawk.gitlab-ci.yml) and [`templates/hawk.yml`](templates/hawk.yml) download a checksum-verified Hawk release and run `hawk check --base` on merge requests.
 
 ### Fixed
 - `SECURITY.md` now documents that `hawk:ignore` covers `HAWK006`, `HAWK007`, and `HAWK008`, and states the local-CLI limits (`--no-verify`, skipped hooks, `--skip`).
+- **Agent Stop hooks now enforce failures:** Claude Code, Cursor, and Grok previously ran plain `hawk check`, which exits `1` and prints human text. Claude Code only continues on exit `2` or `{"decision":"block"}`, Cursor continues only on a non-empty `followup_message`, and Grok continues on `{"decision":"block"}`. `hawk hooks install` now writes dedicated adapters (`hawk hook-stop --agent …`) that return those payloads plus Hawk fix prompts, fail open if the scan cannot run, and honor host loop guards.
+- **Grok hook schema and PreToolUse matcher:** `.grok/hooks/hawk.json` now uses Grok's official `{ "hooks": { ... } }` format. The previous `git_commit` matcher never matched Grok tool names; `PreToolUse` now matches `Bash|run_terminal_command` and denies `git commit` when staged guardrails fail.
+- **Antigravity loop guard:** Stop adapter also treats `executionNum > 0` as an in-progress continuation, covering hosts that leave `continuationActive` false after a forced continue.
+- **Hook upgrades:** Reinstalling replaces legacy `hawk check` Stop commands in place and preserves unrelated user hooks.
+- **Stop-hook loop guards:** Claude, Grok, Codex, Gemini, and Copilot adapters now honor `stop_hook_active` / `stopHookActive` so a still-failing retry cannot loop forever.
+- **Copilot cloud agent bootstrap:** `sessionStart` installs Hawk when the sandbox does not already have it, and `agentStop` fails open if the binary is still missing.
+- **Upgrade matching:** Hawk only rewrites commands that are Hawk hook invocations, leaving user commands such as `npm test && hawk check` untouched.
 
 ## [0.1.0] - 2026-12-30
 

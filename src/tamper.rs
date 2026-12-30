@@ -752,6 +752,7 @@ fn hawk_commands(content: &str) -> Vec<String> {
             || trimmed.contains("hawk hook-")
             || trimmed.contains("michaelbrewer/hawk")
             || trimmed.contains("fail-on-error")
+            || trimmed.contains("fail_on_error")
         {
             cmds.push(trimmed.to_string());
         }
@@ -785,6 +786,7 @@ fn command_is_weakened(cmd: &str) -> bool {
         || lower.contains("|| exit 0")
         || lower.contains("fail-on-error: false")
         || lower.contains("fail-on-error:false")
+        || (lower.contains("fail_on_error") && lower.contains("false"))
 }
 
 fn newly_added_false_guard(old: &str, new: &str) -> bool {
