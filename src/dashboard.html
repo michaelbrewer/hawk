@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>__HAWK_TITLE__</title>
+  <style>
+    :root {
+      color-scheme: dark light;
+      --bg: #0b0f14;
+      --surface: #121821;
+      --surface-2: #18202c;
+      --border: #253042;
+      --text: #e6edf3;
+      --muted: #8b98aa;
+      --accent: #38bdf8;
+      --accent-soft: rgba(56, 189, 248, 0.13);
+      --pass: #22c55e;
+      --pass-soft: rgba(34, 197, 94, 0.14);
+      --fail: #ef4444;
+      --fail-soft: rgba(239, 68, 68, 0.14);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.14);
+      --purple: #a78bfa;
+      --pink: #f472b6;
+      --teal: #2dd4bf;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --radius: 10px;
+      --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme="dark"]) {
+        --bg: #f6f8fa;
+        --surface: #ffffff;
+        --surface-2: #f1f5f9;
+        --border: #d8dee6;
+        --text: #0f172a;
+        --muted: #526071;
+        --accent: #0284c7;
+        --accent-soft: rgba(2, 132, 199, 0.10);
+        --pass: #15803d;
+        --pass-soft: rgba(21, 128, 61, 0.11);
+        --fail: #dc2626;
+        --fail-soft: rgba(220, 38, 38, 0.10);
+        --warn: #b45309;
+        --warn-soft: rgba(180, 83, 9, 0.12);
+        --purple: #7c3aed;
+        --pink: #db2777;
+        --teal: #0d9488;
+        --shadow: 0 1px 3px rgba(15, 23, 42, 0.07);
+      }
+    }
+
+    :root[data-theme="light"] {
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #d8dee6;
+      --text: #0f172a;
+      --muted: #526071;
+      --accent: #0284c7;
+      --accent-soft: rgba(2, 132, 199, 0.10);
+      --pass: #15803d;
+      --pass-soft: rgba(21, 128, 61, 0.11);
+      --fail: #dc2626;
+      --fail-soft: rgba(220, 38, 38, 0.10);
+      --warn: #b45309;
+      --warn-soft: rgba(180, 83, 9, 0.12);
+      --purple: #7c3aed;
+      --pink: #db2777;
+      --teal: #0d9488;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.07);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 24px 20px 48px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .logo {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 16px;
+      color: var(--accent);
+      letter-spacing: -0.04em;
+      flex-shrink: 0;
+      box-shadow: var(--shadow);
+    }
+
+    .brand-title {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .meta-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button, select, input[type="search"] {
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    button {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    button:hover { border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; border-color: var(--border); }
+
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #04131d;
+    }
+
+    button.primary:hover { filter: brightness(1.08); }
+
+    button.copied {
+      background: var(--pass-soft);
+      border-color: var(--pass);
+      color: var(--pass);
+    }
+
+    .status-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 18px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      margin-bottom: 18px;
+      box-shadow: var(--shadow);
+    }
+
+    .status-banner.pass {
+      background: var(--pass-soft);
+      border-color: color-mix(in srgb, var(--pass) 45%, var(--border));
+    }
+
+    .status-banner.fail {
+      background: var(--fail-soft);
+      border-color: color-mix(in srgb, var(--fail) 45%, var(--border));
+    }
+
+    .status-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .status-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .pass .status-dot { background: var(--pass); box-shadow: 0 0 0 4px var(--pass-soft); }
+    .fail .status-dot { background: var(--fail); box-shadow: 0 0 0 4px var(--fail-soft); }
+
+    .status-title {
+      font-weight: 700;
+      font-size: 15px;
+    }
+
+    .status-sub {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 960px) { .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 540px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px 15px;
+      box-shadow: var(--shadow);
+    }
+
+    .kpi-label {
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 6px;
+    }
+
+    .kpi-value {
+      font-size: 24px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+
+    .kpi-value.pass { color: var(--pass); }
+    .kpi-value.fail { color: var(--fail); }
+    .kpi-value.warn { color: var(--warn); }
+
+    .panels-row {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 820px) { .panels-row { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .panel-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 0 0 11px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .bar-track {
+      height: 10px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      display: flex;
+      margin-bottom: 12px;
+      border: 1px solid var(--border);
+    }
+
+    .bar-seg {
+      height: 100%;
+      transition: width 0.2s ease;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .check-chip, .lang-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .check-chip.active, .lang-chip.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .chip-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .chip-count {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      box-shadow: var(--shadow);
+    }
+
+    .filter-bar input[type="search"] {
+      flex: 1 1 240px;
+      min-width: 180px;
+      background: var(--surface-2);
+    }
+
+    .filter-bar select {
+      background: var(--surface-2);
+    }
+
+    .filter-count {
+      margin-left: auto;
+      font-size: 12.5px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .findings-list {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .finding-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--fail);
+      border-radius: var(--radius);
+      padding: 15px 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .finding-card.warning { border-left-color: var(--warn); }
+
+    .finding-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .badge-error { background: var(--fail-soft); color: var(--fail); }
+    .badge-warning { background: var(--warn-soft); color: var(--warn); }
+    .badge-code { background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
+    .badge-check { background: var(--accent-soft); color: var(--accent); }
+    .badge-lang { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
+
+    .finding-loc {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text);
+      margin-bottom: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      word-break: break-all;
+    }
+
+    .symbol-pill {
+      padding: 1px 7px;
+      border-radius: 5px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--purple);
+      font-size: 12px;
+    }
+
+    .finding-msg {
+      margin: 0 0 12px;
+      color: var(--text);
+      font-size: 13.5px;
+    }
+
+    .fix-box {
+      background: var(--surface-2);
+      border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+      border-radius: 8px;
+      padding: 11px 13px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .fix-content {
+      flex: 1 1 320px;
+      min-width: 0;
+    }
+
+    .fix-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 4px;
+    }
+
+    .fix-text {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 44px 20px;
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      color: var(--muted);
+    }
+
+    .empty-state strong {
+      display: block;
+      font-size: 16px;
+      color: var(--text);
+      margin-bottom: 6px;
+    }
+
+    footer {
+      margin-top: 28px;
+      padding: 16px 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      box-shadow: var(--shadow);
+    }
+
+    .cloud-note {
+      max-width: 720px;
+    }
+
+    .cloud-heading {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .cloud-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .cloud-desc {
+      margin: 0;
+      color: var(--muted);
+      font-size: 12.5px;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.92em;
+      background: var(--surface-2);
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="logo" aria-hidden="true">HK</div>
+        <div>
+          <div class="brand-title">
+            <h1 id="repo-name">Hawk Guardrail Report</h1>
+            <span class="meta-pill" id="tool-meta"></span>
+            <span class="meta-pill" id="base-ref-pill" hidden></span>
+            <span class="meta-pill" id="schema-pill"></span>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="copy-all-btn" class="primary" type="button">Copy All Fixes as Agent Prompt</button>
+        <button id="download-top-btn" type="button">Download JSON</button>
+        <button id="theme-btn" type="button" title="Toggle dark/light theme">Theme</button>
+      </div>
+    </header>
+
+    <section id="status-banner" class="status-banner" aria-live="polite">
+      <div class="status-left">
+        <span class="status-dot" aria-hidden="true"></span>
+        <div>
+          <div class="status-title" id="status-title"></div>
+          <div class="status-sub" id="status-sub"></div>
+        </div>
+      </div>
+      <span class="meta-pill" id="checks-run-pill"></span>
+    </section>
+
+    <section class="kpi-grid" aria-label="Summary metrics">
+      <div class="kpi-card">
+        <div class="kpi-label">Status</div>
+        <div class="kpi-value" id="kpi-status"></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Findings</div>
+        <div class="kpi-value" id="kpi-total"></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Errors</div>
+        <div class="kpi-value" id="kpi-errors"></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Warnings</div>
+        <div class="kpi-value" id="kpi-warnings"></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Files Scanned</div>
+        <div class="kpi-value" id="kpi-files"></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Scan Time</div>
+        <div class="kpi-value" id="kpi-elapsed"></div>
+      </div>
+    </section>
+
+    <section class="panels-row">
+      <div class="panel">
+        <div class="panel-title">
+          <span>Breakdown by Check</span>
+          <span style="font-weight: 500; text-transform: none;">Click to filter</span>
+        </div>
+        <div class="bar-track" id="check-bar" role="img" aria-label="Findings breakdown by check"></div>
+        <div class="badge-row" id="check-chips"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-title">
+          <span>Detected Languages</span>
+          <span style="font-weight: 500; text-transform: none;">Click to filter</span>
+        </div>
+        <div class="badge-row" id="lang-chips"></div>
+      </div>
+    </section>
+
+    <section class="filter-bar" aria-label="Filter findings">
+      <select id="filter-check" aria-label="Filter by check">
+        <option value="all">All checks</option>
+      </select>
+      <select id="filter-severity" aria-label="Filter by severity">
+        <option value="all">All severities</option>
+        <option value="error">Errors only</option>
+        <option value="warning">Warnings only</option>
+      </select>
+      <select id="filter-lang" aria-label="Filter by language">
+        <option value="all">All languages</option>
+      </select>
+      <input id="filter-search" type="search" placeholder="Search file, symbol, code, or message..." aria-label="Search findings" />
+      <button id="clear-filters-btn" type="button">Reset</button>
+      <span class="filter-count" id="filter-count"></span>
+    </section>
+
+    <main id="findings-list" class="findings-list"></main>
+
+    <footer>
+      <div class="cloud-note">
+        <div class="cloud-heading">
+          <span>Open-Core Cloud Ready</span>
+          <span class="cloud-tag" id="footer-schema-tag"></span>
+        </div>
+        <p class="cloud-desc">
+          Generated locally with zero telemetry from Hawk's canonical <code>CheckReport</code> JSON schema.
+          The exact same payload powers this MIT offline dashboard and future hosted cloud ingestion
+          (<code>POST /v1/reports</code>) for PR trendlines, org-wide policy enforcement, and historical AI agent compliance metrics.
+        </p>
+      </div>
+      <div>
+        <button id="download-footer-btn" type="button"></button>
+      </div>
+    </footer>
+  </div>
+
+  <script id="hawk-report-data" type="application/json">__HAWK_REPORT_JSON__</script>
+  <script>
+    (function () {
+      const report = JSON.parse(document.getElementById("hawk-report-data").textContent);
+
+      const CHECK_COLORS = {
+        "require-tests": "var(--accent)",
+        "no-removed-tests": "var(--fail)",
+        "require-assertions": "var(--warn)",
+        "dead-code": "var(--purple)"
+      };
+      const FALLBACK_COLORS = ["var(--teal)", "var(--pink)", "var(--pass)", "var(--accent)"];
+
+      function colorForCheck(name, idx) {
+        return CHECK_COLORS[name] || FALLBACK_COLORS[idx % FALLBACK_COLORS.length];
+      }
+
+      const state = {
+        check: "all",
+        severity: "all",
+        language: "all",
+        query: ""
+      };
+
+      // Theme toggle (safe on file:// origins where storage may be blocked)
+      const root = document.documentElement;
+      const themeBtn = document.getElementById("theme-btn");
+      function applyTheme(theme) {
+        if (theme === "dark" || theme === "light") {
+          root.setAttribute("data-theme", theme);
+        } else {
+          root.removeAttribute("data-theme");
+        }
+        const effective = theme || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        themeBtn.textContent = effective === "dark" ? "Light mode" : "Dark mode";
+      }
+      let savedTheme = null;
+      try { savedTheme = localStorage.getItem("hawk-dashboard-theme"); } catch (_) {}
+      applyTheme(savedTheme);
+      themeBtn.addEventListener("click", () => {
+        const current = root.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        const next = current === "dark" ? "light" : "dark";
+        try { localStorage.setItem("hawk-dashboard-theme", next); } catch (_) {}
+        applyTheme(next);
+      });
+
+      // Header & status banner
+      document.getElementById("repo-name").textContent = report.repo_name || "Hawk Report";
+      document.getElementById("tool-meta").textContent = report.tool || "hawk";
+      document.getElementById("schema-pill").textContent = "schema " + (report.schema_version || "1.0");
+      document.getElementById("footer-schema-tag").textContent = "schema_version: " + (report.schema_version || "1.0");
+      document.getElementById("download-footer-btn").textContent =
+        "Download JSON Report (" + (report.schema_version || "1.0") + ")";
+
+      if (report.base_ref) {
+        const basePill = document.getElementById("base-ref-pill");
+        basePill.textContent = "base: " + report.base_ref;
+        basePill.hidden = false;
+      }
+
+      const banner = document.getElementById("status-banner");
+      banner.classList.add(report.passed ? "pass" : "fail");
+      document.getElementById("status-title").textContent = report.passed
+        ? "All Guardrails Passed"
+        : "Guardrail Violations Detected";
+      const summary = report.summary || { total_findings: 0, errors: 0, warnings: 0, by_check: {} };
+      document.getElementById("status-sub").textContent = report.passed
+        ? `Scanned ${report.files_scanned} file(s) in ${report.elapsed_ms} ms with 0 blocking errors (${summary.warnings} warning(s)).`
+        : `${summary.errors} blocking error(s) and ${summary.warnings} warning(s) found across ${report.files_scanned} file(s) in ${report.elapsed_ms} ms.`;
+      document.getElementById("checks-run-pill").textContent =
+        `${(report.checks_run || []).length} checks run`;
+
+      // KPIs
+      const kpiStatus = document.getElementById("kpi-status");
+      kpiStatus.textContent = report.passed ? "PASS" : "FAIL";
+      kpiStatus.classList.add(report.passed ? "pass" : "fail");
+      document.getElementById("kpi-total").textContent = String(summary.total_findings);
+      const kpiErrors = document.getElementById("kpi-errors");
+      kpiErrors.textContent = String(summary.errors);
+      if (summary.errors > 0) kpiErrors.classList.add("fail");
+      const kpiWarnings = document.getElementById("kpi-warnings");
+      kpiWarnings.textContent = String(summary.warnings);
+      if (summary.warnings > 0) kpiWarnings.classList.add("warn");
+      document.getElementById("kpi-files").textContent = String(report.files_scanned);
+      document.getElementById("kpi-elapsed").textContent = `${report.elapsed_ms} ms`;
+
+      // Collect check & language sets
+      const coreChecks = ["require-tests", "no-removed-tests", "require-assertions", "dead-code"];
+      const checkSet = new Set([...coreChecks, ...(report.checks_run || []), ...Object.keys(summary.by_check || {})]);
+      (report.findings || []).forEach(f => checkSet.add(f.check));
+      const allChecks = Array.from(checkSet);
+
+      const langSet = new Set(report.languages_detected || []);
+      (report.findings || []).forEach(f => { if (f.language) langSet.add(f.language); });
+      const allLangs = Array.from(langSet).sort();
+
+      const checkSelect = document.getElementById("filter-check");
+      allChecks.forEach(c => {
+        const opt = document.createElement("option");
+        opt.value = c;
+        opt.textContent = `${c} (${(summary.by_check && summary.by_check[c]) || 0})`;
+        checkSelect.appendChild(opt);
+      });
+
+      const langSelect = document.getElementById("filter-lang");
+      allLangs.forEach(l => {
+        const opt = document.createElement("option");
+        opt.value = l;
+        opt.textContent = l;
+        langSelect.appendChild(opt);
+      });
+
+      // Clipboard helper with file:// fallback
+      async function copyText(text, buttonEl) {
+        let ok = false;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          try {
+            await navigator.clipboard.writeText(text);
+            ok = true;
+          } catch (_) {}
+        }
+        if (!ok) {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { ok = document.execCommand("copy"); } catch (_) {}
+          document.body.removeChild(ta);
+        }
+        if (ok && buttonEl) {
+          const orig = buttonEl.textContent;
+          buttonEl.textContent = "Copied!";
+          buttonEl.classList.add("copied");
+          setTimeout(() => {
+            buttonEl.textContent = orig;
+            buttonEl.classList.remove("copied");
+          }, 1500);
+        }
+      }
+
+      function formatLocation(f) {
+        return f.line != null ? `${f.file}:${f.line}` : f.file;
+      }
+
+      function buildSinglePrompt(f) {
+        const lines = [
+          `Fix Hawk guardrail violation [${f.code}] (${f.check}, ${f.severity}):`,
+          `File: ${formatLocation(f)}`
+        ];
+        if (f.symbol) lines.push(`Symbol: ${f.symbol}`);
+        lines.push(`Issue: ${f.message}`);
+        lines.push(`Required fix: ${f.fix}`);
+        return lines.join("\n");
+      }
+
+      function buildAllPrompt(findings) {
+        const header = [
+          `Resolve the following ${findings.length} Hawk guardrail finding(s) in ${report.repo_name}:`,
+          "Do not delete or skip existing tests; write real assertions and remove or wire up dead code.",
+          ""
+        ];
+        const body = findings.map((f, i) => {
+          const sym = f.symbol ? ` (symbol: ${f.symbol})` : "";
+          return `${i + 1}. [${f.code}] (${f.check}/${f.severity}) ${formatLocation(f)}${sym}\n   Issue: ${f.message}\n   Fix: ${f.fix}`;
+        });
+        return header.concat(body).join("\n");
+      }
+
+      function downloadJson() {
+        const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        const slug = (report.repo_name || "hawk").replace(/[^a-zA-Z0-9._-]+/g, "-");
+        a.href = url;
+        a.download = `${slug}-hawk-report.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      document.getElementById("download-top-btn").addEventListener("click", downloadJson);
+      document.getElementById("download-footer-btn").addEventListener("click", downloadJson);
+
+      const copyAllBtn = document.getElementById("copy-all-btn");
+      copyAllBtn.addEventListener("click", () => {
+        const list = getFilteredFindings();
+        if (list.length > 0) copyText(buildAllPrompt(list), copyAllBtn);
+      });
+
+      function renderBreakdown() {
+        const bar = document.getElementById("check-bar");
+        const chips = document.getElementById("check-chips");
+        bar.textContent = "";
+        chips.textContent = "";
+
+        const total = summary.total_findings || 0;
+        allChecks.forEach((chk, idx) => {
+          const count = (summary.by_check && summary.by_check[chk]) || 0;
+          const color = colorForCheck(chk, idx);
+
+          if (total > 0 && count > 0) {
+            const seg = document.createElement("div");
+            seg.className = "bar-seg";
+            seg.style.width = `${(count / total) * 100}%`;
+            seg.style.background = color;
+            seg.title = `${chk}: ${count}`;
+            bar.appendChild(seg);
+          }
+
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "check-chip" + (state.check === chk ? " active" : "");
+          const dot = document.createElement("span");
+          dot.className = "chip-dot";
+          dot.style.background = color;
+          const label = document.createElement("span");
+          label.textContent = chk;
+          const cnt = document.createElement("span");
+          cnt.className = "chip-count";
+          cnt.textContent = String(count);
+          btn.append(dot, label, cnt);
+          btn.addEventListener("click", () => {
+            state.check = state.check === chk ? "all" : chk;
+            checkSelect.value = state.check;
+            render();
+          });
+          chips.appendChild(btn);
+        });
+
+        const langChips = document.getElementById("lang-chips");
+        langChips.textContent = "";
+        if (allLangs.length === 0) {
+          const none = document.createElement("span");
+          none.className = "status-sub";
+          none.textContent = "No supported languages detected in scanned files.";
+          langChips.appendChild(none);
+        } else {
+          const langCounts = {};
+          (report.findings || []).forEach(f => {
+            if (f.language) langCounts[f.language] = (langCounts[f.language] || 0) + 1;
+          });
+          allLangs.forEach(lang => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "lang-chip" + (state.language === lang ? " active" : "");
+            const label = document.createElement("span");
+            label.textContent = lang;
+            const cnt = document.createElement("span");
+            cnt.className = "chip-count";
+            cnt.textContent = String(langCounts[lang] || 0);
+            btn.append(label, cnt);
+            btn.addEventListener("click", () => {
+              state.language = state.language === lang ? "all" : lang;
+              langSelect.value = state.language;
+              render();
+            });
+            langChips.appendChild(btn);
+          });
+        }
+      }
+
+      function getFilteredFindings() {
+        const q = state.query.trim().toLowerCase();
+        return (report.findings || []).filter(f => {
+          if (state.check !== "all" && f.check !== state.check) return false;
+          if (state.severity !== "all" && f.severity !== state.severity) return false;
+          if (state.language !== "all" && (f.language || "") !== state.language) return false;
+          if (q) {
+            const hay = `${f.code} ${f.check} ${f.file} ${f.symbol || ""} ${f.message} ${f.fix} ${f.language || ""}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+
+      function renderFindings() {
+        const container = document.getElementById("findings-list");
+        container.textContent = "";
+        const total = (report.findings || []).length;
+        const filtered = getFilteredFindings();
+
+        document.getElementById("filter-count").textContent = `Showing ${filtered.length} of ${total}`;
+        copyAllBtn.disabled = filtered.length === 0;
+        copyAllBtn.textContent = filtered.length === total
+          ? `Copy All Fixes as Agent Prompt (${total})`
+          : `Copy Filtered Fixes as Agent Prompt (${filtered.length})`;
+
+        if (total === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          const h = document.createElement("strong");
+          h.textContent = "Zero guardrail findings";
+          const p = document.createElement("span");
+          p.textContent = "All checks passed cleanly. Your AI coding agent stayed honest.";
+          empty.append(h, p);
+          container.appendChild(empty);
+          return;
+        }
+
+        if (filtered.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          const h = document.createElement("strong");
+          h.textContent = "No matching findings";
+          const p = document.createElement("span");
+          p.textContent = "Try clearing or relaxing your active filters.";
+          empty.append(h, p);
+          container.appendChild(empty);
+          return;
+        }
+
+        filtered.forEach(f => {
+          const card = document.createElement("article");
+          card.className = "finding-card " + (f.severity === "warning" ? "warning" : "error");
+
+          const head = document.createElement("div");
+          head.className = "finding-head";
+
+          const sev = document.createElement("span");
+          sev.className = "badge " + (f.severity === "warning" ? "badge-warning" : "badge-error");
+          sev.textContent = String(f.severity || "error").toUpperCase();
+
+          const code = document.createElement("span");
+          code.className = "badge badge-code";
+          code.textContent = f.code;
+
+          const chk = document.createElement("span");
+          chk.className = "badge badge-check";
+          chk.textContent = f.check;
+
+          head.append(sev, code, chk);
+          if (f.language) {
+            const lang = document.createElement("span");
+            lang.className = "badge badge-lang";
+            lang.textContent = f.language;
+            head.appendChild(lang);
+          }
+
+          const loc = document.createElement("div");
+          loc.className = "finding-loc";
+          const fileSpan = document.createElement("span");
+          fileSpan.textContent = formatLocation(f);
+          loc.appendChild(fileSpan);
+          if (f.symbol) {
+            const sym = document.createElement("span");
+            sym.className = "symbol-pill";
+            sym.textContent = f.symbol;
+            loc.appendChild(sym);
+          }
+
+          const msg = document.createElement("p");
+          msg.className = "finding-msg";
+          msg.textContent = f.message;
+
+          const fixBox = document.createElement("div");
+          fixBox.className = "fix-box";
+          const fixContent = document.createElement("div");
+          fixContent.className = "fix-content";
+          const fixLabel = document.createElement("div");
+          fixLabel.className = "fix-label";
+          fixLabel.textContent = "Agent Fix Prompt";
+          const fixText = document.createElement("p");
+          fixText.className = "fix-text";
+          fixText.textContent = f.fix;
+          fixContent.append(fixLabel, fixText);
+
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.textContent = "Copy Fix Prompt for Agent";
+          copyBtn.addEventListener("click", () => copyText(buildSinglePrompt(f), copyBtn));
+
+          fixBox.append(fixContent, copyBtn);
+          card.append(head, loc, msg, fixBox);
+          container.appendChild(card);
+        });
+      }
+
+      function render() {
+        renderBreakdown();
+        renderFindings();
+      }
+
+      checkSelect.addEventListener("change", e => { state.check = e.target.value; render(); });
+      document.getElementById("filter-severity").addEventListener("change", e => { state.severity = e.target.value; render(); });
+      langSelect.addEventListener("change", e => { state.language = e.target.value; render(); });
+      document.getElementById("filter-search").addEventListener("input", e => { state.query = e.target.value; render(); });
+      document.getElementById("clear-filters-btn").addEventListener("click", () => {
+        state.check = "all";
+        state.severity = "all";
+        state.language = "all";
+        state.query = "";
+        checkSelect.value = "all";
+        document.getElementById("filter-severity").value = "all";
+        langSelect.value = "all";
+        document.getElementById("filter-search").value = "";
+        render();
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

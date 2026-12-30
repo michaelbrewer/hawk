@@ -1,0 +1,1255 @@
+use crate::config::{self, Config};
+use crate::git::{self, FileChange, FileStatus};
+use crate::lang::{LanguageRegistry, LanguageSpec};
+use crate::parse::{self, DeclaredSymbol};
+use crate::report::{CheckReport, Finding, ReportSummary, Severity};
+use crate::secrets;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::Instant;
+use walkdir::WalkDir;
+
+#[derive(Debug, Clone)]
+pub struct CheckOptions {
+    pub root: PathBuf,
+    pub base_ref: String,
+    pub staged: bool,
+    pub all: bool,
+    pub only: Option<Vec<String>>,
+    pub skip: Vec<String>,
+}
+
+struct RepoFile<'a> {
+    rel_path: String,
+    abs_path: PathBuf,
+    lang: &'a LanguageSpec,
+    is_test: bool,
+}
+
+struct ScopedChange {
+    /// Path relative to `opts.root` (forward slashes).
+    rel_path: String,
+    /// Path relative to `git_root` (for `git show` / `git diff`).
+    git_path: String,
+    /// Original path relative to `git_root` for renames.
+    old_git_path: Option<String>,
+    status: FileStatus,
+}
+
+struct ScanCtx<'a> {
+    opts: &'a CheckOptions,
+    cfg: &'a Config,
+    git_root: Option<&'a Path>,
+    in_git_repo: bool,
+    changes: &'a [ScopedChange],
+    repo_files: &'a [RepoFile<'a>],
+    registry: &'a LanguageRegistry,
+}
+
+pub fn run_checks(
+    opts: &CheckOptions,
+    cfg: &Config,
+    registry: &LanguageRegistry,
+) -> Result<CheckReport, String> {
+    let started = Instant::now();
+
+    let run_require_tests = check_enabled("require-tests", cfg.checks.require_tests, opts);
+    let run_no_removed_tests =
+        check_enabled("no-removed-tests", cfg.checks.no_removed_tests, opts);
+    let run_require_assertions =
+        check_enabled("require-assertions", cfg.checks.require_assertions, opts);
+    let run_dead_code = check_enabled("dead-code", cfg.checks.dead_code, opts);
+    let run_no_secrets = check_enabled("no-secrets", cfg.checks.no_secrets, opts);
+
+    let mut checks_run = Vec::new();
+    if run_require_tests {
+        checks_run.push("require-tests".to_string());
+    }
+    if run_no_removed_tests {
+        checks_run.push("no-removed-tests".to_string());
+    }
+    if run_require_assertions {
+        checks_run.push("require-assertions".to_string());
+    }
+    if run_dead_code {
+        checks_run.push("dead-code".to_string());
+    }
+    if run_no_secrets {
+        checks_run.push("no-secrets".to_string());
+    }
+
+    let default_ignores = config::default_ignore_dirs();
+    let repo_files = walk_repo_files(&opts.root, default_ignores, &cfg.ignore, registry);
+
+    let mut languages_detected: BTreeSet<String> = repo_files
+        .iter()
+        .map(|f| f.lang.id.clone())
+        .collect();
+
+    let git_root = git::repo_root(&opts.root);
+    let in_git_repo = git_root.is_some();
+    let has_base = git_root
+        .as_deref()
+        .is_some_and(|gr| git::has_ref(gr, &opts.base_ref));
+
+    let changes = if let Some(ref gr) = git_root {
+        let raw = git::changed_files(gr, &opts.base_ref, opts.staged)?;
+        scope_changes(&opts.root, gr, raw, default_ignores, &cfg.ignore)
+    } else {
+        Vec::new()
+    };
+
+    for ch in &changes {
+        if let Some(lang) = registry.for_path(Path::new(&ch.rel_path)) {
+            languages_detected.insert(lang.id.clone());
+        }
+    }
+
+    let mut findings = Vec::new();
+
+    // 1. HAWK001: require-tests
+    if run_require_tests && in_git_repo && let Some(ref gr) = git_root {
+        check_require_tests(opts, gr, has_base, &changes, registry, &mut findings);
+    }
+
+    // 2. HAWK002 & HAWK003: no-removed-tests
+    if run_no_removed_tests && has_base && let Some(ref gr) = git_root {
+        check_no_removed_tests(opts, gr, &changes, registry, &mut findings);
+    }
+
+    let scan_ctx = ScanCtx {
+        opts,
+        cfg,
+        git_root: git_root.as_deref(),
+        in_git_repo,
+        changes: &changes,
+        repo_files: &repo_files,
+        registry,
+    };
+
+    // 3. HAWK004 & HAWK005: require-assertions
+    if run_require_assertions {
+        check_require_assertions(&scan_ctx, &mut findings);
+    }
+
+    // 4. HAWK006: dead-code (parallel repo-wide identifier scan)
+    if run_dead_code {
+        check_dead_code(&scan_ctx, &mut findings);
+    }
+
+    // 5. HAWK007: no-secrets
+    if run_no_secrets {
+        check_no_secrets(&scan_ctx, &mut findings);
+    }
+
+    // 6. External plugins
+    run_plugins(opts, cfg, &languages_detected, &mut checks_run, &mut findings);
+
+    findings.sort_by(|a, b| {
+        a.file
+            .cmp(&b.file)
+            .then_with(|| a.line.unwrap_or(0).cmp(&b.line.unwrap_or(0)))
+            .then_with(|| a.code.cmp(&b.code))
+            .then_with(|| a.symbol.cmp(&b.symbol))
+    });
+
+    let repo_name = opts
+        .root
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .or_else(|| {
+            opts.root
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "repo".to_string());
+
+    let bytes_scanned: u64 = repo_files
+        .iter()
+        .filter_map(|rf| fs::metadata(&rf.abs_path).ok().map(|m| m.len()))
+        .sum();
+    // Conservative ~4 bytes per LLM token saved by scanning locally instead of loading all files into an LLM.
+    let tokens_saved_estimate = bytes_scanned / 4;
+
+    let report = CheckReport {
+        schema_version: "1.0".to_string(),
+        tool: "hawk".to_string(),
+        repo_name,
+        base_ref: if has_base {
+            Some(opts.base_ref.clone())
+        } else {
+            None
+        },
+        passed: true,
+        elapsed_ms: started.elapsed().as_millis(),
+        files_scanned: repo_files.len(),
+        bytes_scanned,
+        tokens_saved_estimate,
+        languages_detected: languages_detected.into_iter().collect(),
+        checks_run,
+        summary: ReportSummary::default(),
+        findings,
+    };
+
+    Ok(report.finalize())
+}
+
+fn detect_project_root(root: &Path, rel_path: &str) -> String {
+    const MARKERS: &[&str] = &[
+        "Cargo.toml",
+        "package.json",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+        "pyproject.toml",
+        "setup.py",
+        "go.mod",
+        "composer.json",
+        "main.tf",
+        "dbt_project.yml",
+        "Package.swift",
+        "Gemfile",
+        ".hawk.toml",
+    ];
+
+    let mut cur = Path::new(rel_path).parent();
+    while let Some(dir) = cur {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        let abs = root.join(dir);
+        if MARKERS.iter().any(|m| abs.join(m).exists()) {
+            return dir.to_string_lossy().replace('\\', "/");
+        }
+        cur = dir.parent();
+    }
+    String::new()
+}
+
+fn check_require_tests(
+    opts: &CheckOptions,
+    git_root: &Path,
+    has_base: bool,
+    changes: &[ScopedChange],
+    registry: &LanguageRegistry,
+    findings: &mut Vec<Finding>,
+) {
+    // Scope test coverage per (monorepo project root, language) so tests in one sub-project
+    // never mask untested production code in another sub-project.
+    let mut project_langs_with_tests: HashSet<(String, &str)> = HashSet::new();
+    for ch in changes {
+        if matches!(ch.status, FileStatus::Deleted) {
+            continue;
+        }
+        if let Some(lang) = registry.for_path(Path::new(&ch.rel_path))
+            && lang.is_test_file(&ch.rel_path)
+        {
+            let proj = detect_project_root(&opts.root, &ch.rel_path);
+            project_langs_with_tests.insert((proj, lang.id.as_str()));
+        }
+    }
+
+    for ch in changes {
+        if matches!(ch.status, FileStatus::Deleted) {
+            continue;
+        }
+        let Some(lang) = registry.for_path(Path::new(&ch.rel_path)) else {
+            continue;
+        };
+        if lang.is_test_file(&ch.rel_path) {
+            continue;
+        }
+
+        let added = git::added_lines(git_root, &opts.base_ref, opts.staged, &ch.git_path);
+        if !parse::has_substantive_code(&added, lang) {
+            continue;
+        }
+
+        let proj = detect_project_root(&opts.root, &ch.rel_path);
+        if project_langs_with_tests.contains(&(proj.clone(), lang.id.as_str())) {
+            continue;
+        }
+
+        if lang.inline_tests
+            && has_inline_test_update(opts, git_root, has_base, ch, lang, &added)
+        {
+            continue;
+        }
+
+        let scope_note = if proj.is_empty() {
+            String::new()
+        } else {
+            format!(" in project '{proj}'")
+        };
+
+        findings.push(Finding {
+            code: "HAWK001".to_string(),
+            check: "require-tests".to_string(),
+            severity: Severity::Error,
+            language: Some(lang.id.clone()),
+            file: ch.rel_path.clone(),
+            line: None,
+            symbol: None,
+            message: format!(
+                "Production file '{}' has substantive {} changes with no accompanying test changes{scope_note}.",
+                ch.rel_path, lang.display_name
+            ),
+            fix: format!(
+                "Add or update tests{scope_note} covering your changes in '{}'. {}",
+                ch.rel_path, lang.suggested_test_hint
+            ),
+        });
+    }
+}
+
+fn has_inline_test_update(
+    opts: &CheckOptions,
+    git_root: &Path,
+    has_base: bool,
+    ch: &ScopedChange,
+    lang: &LanguageSpec,
+    added: &[String],
+) -> bool {
+    let Some(curr_src) = read_current_file(&opts.root, Some(git_root), opts.staged, &ch.rel_path, &ch.git_path) else {
+        return false;
+    };
+    let curr_tests = parse::extract_tests(&curr_src, lang);
+    if curr_tests.is_empty() {
+        return false;
+    }
+
+    let base_src = if has_base && !matches!(ch.status, FileStatus::Added) {
+        let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
+        git::file_at_ref(git_root, &opts.base_ref, base_path)
+    } else {
+        None
+    };
+
+    let Some(base_src) = base_src else {
+        // Newly added file containing at least one inline test.
+        return true;
+    };
+
+    let base_tests = parse::extract_tests(&base_src, lang);
+    let base_names: HashSet<&str> = base_tests.iter().map(|t| t.name.as_str()).collect();
+    if curr_tests.iter().any(|t| !base_names.contains(t.name.as_str())) {
+        return true;
+    }
+
+    // Also treat edits to existing inline test blocks (e.g. Rust #[cfg(test)] section) as test updates.
+    if let (Some(curr_idx), Some(base_idx)) = (curr_src.find("#[cfg(test)]"), base_src.find("#[cfg(test)]"))
+        && curr_src[curr_idx..] != base_src[base_idx..]
+    {
+        return true;
+    }
+
+    added.iter().any(|line| {
+        lang.is_test_annotation(line)
+            || lang.assertion_matchers.iter().any(|re| re.is_match(line))
+    })
+}
+
+fn check_no_removed_tests(
+    opts: &CheckOptions,
+    git_root: &Path,
+    changes: &[ScopedChange],
+    registry: &LanguageRegistry,
+    findings: &mut Vec<Finding>,
+) {
+    for ch in changes {
+        let Some(lang) = registry.for_path(Path::new(&ch.rel_path)) else {
+            continue;
+        };
+        let is_test_file = lang.is_test_file(&ch.rel_path);
+        if !is_test_file && !lang.inline_tests {
+            continue;
+        }
+
+        match ch.status {
+            FileStatus::Deleted => {
+                let base_tests = git::file_at_ref(git_root, &opts.base_ref, &ch.git_path)
+                    .map(|src| parse::extract_tests(&src, lang))
+                    .unwrap_or_default();
+                if is_test_file || !base_tests.is_empty() {
+                    let count = base_tests.len();
+                    findings.push(Finding {
+                        code: "HAWK002".to_string(),
+                        check: "no-removed-tests".to_string(),
+                        severity: Severity::Error,
+                        language: Some(lang.id.clone()),
+                        file: ch.rel_path.clone(),
+                        line: None,
+                        symbol: None,
+                        message: format!(
+                            "Deleted test file '{}' containing {} test(s).",
+                            ch.rel_path, count
+                        ),
+                        fix: format!(
+                            "Restore test file '{}' ({} test(s)) and fix any failing tests rather than deleting them, or confirm intentional removal with the user.",
+                            ch.rel_path, count
+                        ),
+                    });
+                }
+            }
+            FileStatus::Modified | FileStatus::Renamed { .. } => {
+                let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
+                let Some(base_src) = git::file_at_ref(git_root, &opts.base_ref, base_path) else {
+                    continue;
+                };
+                let Some(curr_src) = read_current_file(
+                    &opts.root,
+                    Some(git_root),
+                    opts.staged,
+                    &ch.rel_path,
+                    &ch.git_path,
+                ) else {
+                    continue;
+                };
+
+                let base_tests = parse::extract_tests(&base_src, lang);
+                let curr_tests = parse::extract_tests(&curr_src, lang);
+
+                let curr_names: HashSet<&str> =
+                    curr_tests.iter().map(|t| t.name.as_str()).collect();
+                for bt in &base_tests {
+                    if !curr_names.contains(bt.name.as_str()) {
+                        findings.push(Finding {
+                            code: "HAWK002".to_string(),
+                            check: "no-removed-tests".to_string(),
+                            severity: Severity::Error,
+                            language: Some(lang.id.clone()),
+                            file: ch.rel_path.clone(),
+                            line: Some(bt.line),
+                            symbol: Some(bt.name.clone()),
+                            message: format!(
+                                "Test '{}' was removed from '{}'.",
+                                bt.name, ch.rel_path
+                            ),
+                            fix: format!(
+                                "Restore test '{}' in '{}' and make it pass, or explain intentional removal before deleting existing test coverage.",
+                                bt.name, ch.rel_path
+                            ),
+                        });
+                    }
+                }
+
+                let mut base_skipped: HashMap<&str, bool> = HashMap::new();
+                for bt in &base_tests {
+                    base_skipped
+                        .entry(bt.name.as_str())
+                        .and_modify(|s| *s = *s || bt.skipped)
+                        .or_insert(bt.skipped);
+                }
+
+                for ct in &curr_tests {
+                    if ct.skipped && !base_skipped.get(ct.name.as_str()).copied().unwrap_or(false) {
+                        findings.push(Finding {
+                            code: "HAWK003".to_string(),
+                            check: "no-removed-tests".to_string(),
+                            severity: Severity::Error,
+                            language: Some(lang.id.clone()),
+                            file: ch.rel_path.clone(),
+                            line: Some(ct.line),
+                            symbol: Some(ct.name.clone()),
+                            message: format!(
+                                "Test '{}' at {}:{} was newly marked skipped/disabled/ignored.",
+                                ct.name, ch.rel_path, ct.line
+                            ),
+                            fix: format!(
+                                "Remove skip/ignore annotation from test '{}' at {}:{} and make it pass instead of skipping it.",
+                                ct.name, ch.rel_path, ct.line
+                            ),
+                        });
+                    }
+                }
+            }
+            FileStatus::Added => {}
+        }
+    }
+}
+
+fn check_require_assertions(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
+    let ScanCtx {
+        opts,
+        git_root,
+        in_git_repo,
+        changes,
+        repo_files,
+        registry,
+        ..
+    } = *ctx;
+    let mut targets: Vec<(String, Option<String>, &LanguageSpec)> = Vec::new();
+
+    if opts.all || !in_git_repo {
+        for rf in repo_files {
+            if rf.is_test || rf.lang.inline_tests {
+                targets.push((rf.rel_path.clone(), None, rf.lang));
+            }
+        }
+    } else {
+        for ch in changes {
+            if matches!(ch.status, FileStatus::Deleted) {
+                continue;
+            }
+            if let Some(lang) = registry.for_path(Path::new(&ch.rel_path))
+                && (lang.is_test_file(&ch.rel_path) || lang.inline_tests)
+            {
+                targets.push((ch.rel_path.clone(), Some(ch.git_path.clone()), lang));
+            }
+        }
+    }
+
+    for (rel_path, git_path, lang) in targets {
+        let src = match git_path {
+            Some(ref gp) => read_current_file(&opts.root, git_root, opts.staged, &rel_path, gp),
+            None => fs::read_to_string(opts.root.join(&rel_path)).ok(),
+        };
+        let Some(src) = src else {
+            continue;
+        };
+
+        for test in parse::extract_tests(&src, lang) {
+            if test.skipped {
+                continue;
+            }
+            if !test.has_assertion {
+                findings.push(Finding {
+                    code: "HAWK004".to_string(),
+                    check: "require-assertions".to_string(),
+                    severity: Severity::Error,
+                    language: Some(lang.id.clone()),
+                    file: rel_path.clone(),
+                    line: Some(test.line),
+                    symbol: Some(test.name.clone()),
+                    message: format!(
+                        "Test '{}' at {}:{} has no assertions.",
+                        test.name, rel_path, test.line
+                    ),
+                    fix: format!(
+                        "Add real assertions to test '{}' at {}:{} verifying expected return values, state, or errors (e.g. {}).",
+                        test.name,
+                        rel_path,
+                        test.line,
+                        assertion_examples(&lang.id)
+                    ),
+                });
+            } else if test.tautological_only {
+                findings.push(Finding {
+                    code: "HAWK005".to_string(),
+                    check: "require-assertions".to_string(),
+                    severity: Severity::Error,
+                    language: Some(lang.id.clone()),
+                    file: rel_path.clone(),
+                    line: Some(test.line),
+                    symbol: Some(test.name.clone()),
+                    message: format!(
+                        "Test '{}' at {}:{} only contains tautological assertions.",
+                        test.name, rel_path, test.line
+                    ),
+                    fix: format!(
+                        "Replace tautological assertions (like `assert True` / `assert!(true)`) in test '{}' at {}:{} with assertions on real behavior or return values (e.g. {}).",
+                        test.name,
+                        rel_path,
+                        test.line,
+                        assertion_examples(&lang.id)
+                    ),
+                });
+            }
+        }
+    }
+}
+
+fn check_dead_code(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
+    let ScanCtx {
+        opts,
+        cfg,
+        git_root,
+        in_git_repo,
+        changes,
+        repo_files,
+        registry,
+    } = *ctx;
+    let mut target_rel_paths: HashSet<String> = HashSet::new();
+    let mut staged_overrides: HashMap<String, String> = HashMap::new();
+    let mut extra_staged_targets: Vec<(String, &LanguageSpec, String)> = Vec::new();
+
+    if opts.all || !in_git_repo {
+        for rf in repo_files {
+            if !rf.is_test {
+                target_rel_paths.insert(rf.rel_path.clone());
+            }
+        }
+    } else {
+        let repo_path_set: HashSet<&str> = repo_files.iter().map(|f| f.rel_path.as_str()).collect();
+        for ch in changes {
+            if matches!(ch.status, FileStatus::Deleted) {
+                continue;
+            }
+            let Some(lang) = registry.for_path(Path::new(&ch.rel_path)) else {
+                continue;
+            };
+            if opts.staged
+                && let Some(gr) = git_root
+                && let Some(content) = git::file_at_ref(gr, "", &ch.git_path)
+            {
+                if repo_path_set.contains(ch.rel_path.as_str()) {
+                    staged_overrides.insert(ch.rel_path.clone(), content);
+                } else if !lang.is_test_file(&ch.rel_path) {
+                    extra_staged_targets.push((ch.rel_path.clone(), lang, content));
+                }
+            }
+            if !lang.is_test_file(&ch.rel_path) {
+                target_rel_paths.insert(ch.rel_path.clone());
+            }
+        }
+    }
+
+    if target_rel_paths.is_empty() && extra_staged_targets.is_empty() {
+        return;
+    }
+
+    // Parallel repo-wide identifier scan + target symbol extraction.
+    let worker_count = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(repo_files.len().max(1));
+    let chunk_size = repo_files.len().div_ceil(worker_count).max(1);
+
+    let mut ident_counts: HashMap<String, usize> = HashMap::new();
+    let mut scanned_symbols: Vec<(String, String, Vec<DeclaredSymbol>)> = Vec::new();
+
+    thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(worker_count);
+        for chunk in repo_files.chunks(chunk_size) {
+            let targets = &target_rel_paths;
+            let overrides = &staged_overrides;
+            handles.push(scope.spawn(move || {
+                let mut local_counts: HashMap<String, usize> = HashMap::new();
+                let mut local_syms: Vec<(String, String, Vec<DeclaredSymbol>)> = Vec::new();
+
+                for rf in chunk {
+                    let content = if let Some(s) = overrides.get(&rf.rel_path) {
+                        s.as_str().to_string()
+                    } else {
+                        match fs::read_to_string(&rf.abs_path) {
+                            Ok(s) => s,
+                            Err(_) => continue,
+                        }
+                    };
+
+                    let stripped =
+                        parse::strip_for_references(&content, rf.lang.comment_style);
+                    parse::count_identifiers(&stripped, &mut local_counts);
+
+                    if targets.contains(&rf.rel_path) && !is_generated_source(&rf.rel_path, &content) {
+                        let syms = parse::extract_symbols(&content, rf.lang, &rf.rel_path);
+                        if !syms.is_empty() {
+                            local_syms.push((rf.rel_path.clone(), rf.lang.id.clone(), syms));
+                        }
+                    }
+                }
+
+                (local_counts, local_syms)
+            }));
+        }
+
+        for handle in handles {
+            if let Ok((local_counts, local_syms)) = handle.join() {
+                for (ident, count) in local_counts {
+                    *ident_counts.entry(ident).or_insert(0) += count;
+                }
+                scanned_symbols.extend(local_syms);
+            }
+        }
+    });
+
+    for (rel_path, lang, content) in extra_staged_targets {
+        let stripped = parse::strip_for_references(&content, lang.comment_style);
+        parse::count_identifiers(&stripped, &mut ident_counts);
+        let syms = parse::extract_symbols(&content, lang, &rel_path);
+        if !syms.is_empty() {
+            scanned_symbols.push((rel_path, lang.id.clone(), syms));
+        }
+    }
+
+    // Count identifier references in doc/template files (.mdx, .vue, .svelte, .astro)
+    // so Storybook MDX docs and component templates don't trigger dead-code false positives.
+    for doc_path in list_reference_only_files(&opts.root, config::default_ignore_dirs(), &cfg.ignore) {
+        if let Ok(content) = fs::read_to_string(&doc_path) {
+            parse::count_identifiers(&content, &mut ident_counts);
+        }
+    }
+
+    let mut decl_counts: HashMap<String, usize> = HashMap::new();
+    for (_, _, syms) in &scanned_symbols {
+        for sym in syms {
+            *decl_counts.entry(sym.name.clone()).or_insert(0) += 1;
+        }
+    }
+
+    for (rel_path, lang_id, syms) in scanned_symbols {
+        for sym in syms {
+            if sym.is_entrypoint || sym.is_test || sym.is_ignored {
+                continue;
+            }
+            let total_occurrences = ident_counts.get(&sym.name).copied().unwrap_or(0);
+            let decl_count = decl_counts.get(&sym.name).copied().unwrap_or(1);
+            if total_occurrences <= decl_count {
+                findings.push(Finding {
+                    code: "HAWK006".to_string(),
+                    check: "dead-code".to_string(),
+                    severity: Severity::Error,
+                    language: Some(lang_id.clone()),
+                    file: rel_path.clone(),
+                    line: Some(sym.line),
+                    symbol: Some(sym.name.clone()),
+                    message: format!(
+                        "Symbol '{}' at {}:{} appears to be dead code (0 references found).",
+                        sym.name, rel_path, sym.line
+                    ),
+                    fix: format!(
+                        "Symbol '{}' has 0 references anywhere in the repo. Wire it up in production code, delete it if unused, or if invoked dynamically by a framework, add its annotation/name to `.hawk.toml` or mark it with `hawk:ignore`.",
+                        sym.name
+                    ),
+                });
+            }
+        }
+    }
+}
+
+fn check_no_secrets(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
+    let ScanCtx {
+        opts,
+        git_root,
+        in_git_repo,
+        changes,
+        repo_files,
+        registry,
+        ..
+    } = *ctx;
+    if opts.all || !in_git_repo {
+        for rf in repo_files {
+            if let Ok(content) = fs::read_to_string(&rf.abs_path) {
+                findings.extend(secrets::scan_secrets(
+                    &rf.rel_path,
+                    &content,
+                    Some(rf.lang.id.as_str()),
+                ));
+            }
+        }
+        return;
+    }
+
+    for ch in changes {
+        if matches!(ch.status, FileStatus::Deleted) {
+            continue;
+        }
+        let Some(content) =
+            read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
+        else {
+            continue;
+        };
+        let lang_id = registry.for_path(Path::new(&ch.rel_path)).map(|l| l.id.as_str());
+        findings.extend(secrets::scan_secrets(&ch.rel_path, &content, lang_id));
+    }
+}
+
+fn run_plugins(
+    opts: &CheckOptions,
+    cfg: &Config,
+    languages_detected: &BTreeSet<String>,
+    checks_run: &mut Vec<String>,
+    findings: &mut Vec<Finding>,
+) {
+    for plugin in &cfg.plugins {
+        if !plugin.languages.is_empty()
+            && !plugin
+                .languages
+                .iter()
+                .any(|l| languages_detected.iter().any(|d| d.eq_ignore_ascii_case(l)))
+        {
+            continue;
+        }
+
+        let check_name = format!("plugin:{}", plugin.name);
+        checks_run.push(check_name.clone());
+
+        match Command::new(&plugin.command)
+            .args(&plugin.args)
+            .current_dir(&opts.root)
+            .output()
+        {
+            Ok(out) if !out.status.success() => {
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let snippet = match (stderr.is_empty(), stdout.is_empty()) {
+                    (false, true) => truncate_snippet(&stderr, 400),
+                    (true, false) => truncate_snippet(&stdout, 400),
+                    (false, false) => truncate_snippet(&format!("{stderr}\n{stdout}"), 400),
+                    (true, true) => "(no output)".to_string(),
+                };
+                let exit_desc = out
+                    .status
+                    .code()
+                    .map(|c| c.to_string())
+                    .unwrap_or_else(|| "signal".to_string());
+                let cmd_display = if plugin.args.is_empty() {
+                    plugin.command.clone()
+                } else {
+                    format!("{} {}", plugin.command, plugin.args.join(" "))
+                };
+
+                findings.push(Finding {
+                    code: "HAWK_PLUGIN".to_string(),
+                    check: check_name,
+                    severity: Severity::Error,
+                    language: plugin.languages.first().cloned(),
+                    file: ".".to_string(),
+                    line: None,
+                    symbol: None,
+                    message: format!(
+                        "Plugin '{}' exited with code {exit_desc}: {snippet}",
+                        plugin.name
+                    ),
+                    fix: format!(
+                        "Run `{cmd_display}` locally, resolve the reported issues, and re-run `hawk check`."
+                    ),
+                });
+            }
+            Ok(_) => {}
+            Err(e) => {
+                findings.push(Finding {
+                    code: "HAWK_PLUGIN".to_string(),
+                    check: check_name,
+                    severity: Severity::Error,
+                    language: plugin.languages.first().cloned(),
+                    file: ".hawk.toml".to_string(),
+                    line: None,
+                    symbol: None,
+                    message: format!(
+                        "Failed to execute plugin '{}' (`{}`): {e}",
+                        plugin.name, plugin.command
+                    ),
+                    fix: format!(
+                        "Ensure `{}` is installed and on PATH, or update the [[plugins]] entry in `.hawk.toml`.",
+                        plugin.command
+                    ),
+                });
+            }
+        }
+    }
+}
+
+fn check_enabled(name: &str, cfg_enabled: bool, opts: &CheckOptions) -> bool {
+    let norm = |s: &str| s.trim().to_ascii_lowercase().replace('_', "-");
+    if opts.skip.iter().any(|s| norm(s) == name) {
+        return false;
+    }
+    if let Some(ref only) = opts.only {
+        return only.iter().any(|s| norm(s) == name);
+    }
+    cfg_enabled
+}
+
+fn is_generated_source(rel_path: &str, content: &str) -> bool {
+    let lower = rel_path.to_ascii_lowercase();
+    if lower.ends_with(".pb.go")
+        || lower.ends_with("_gen.go")
+        || lower.ends_with(".gen.go")
+        || lower.ends_with("_string.go")
+        || lower.ends_with(".generated.ts")
+        || lower.ends_with(".gen.ts")
+        || lower.ends_with("_pb2.py")
+        || lower.ends_with(".g.cs")
+        || lower.ends_with(".designer.cs")
+    {
+        return true;
+    }
+    content.lines().take(10).any(|line| {
+        let l = line.to_ascii_lowercase();
+        (l.contains("code generated") || l.contains("auto-generated") || l.contains("autogenerated"))
+            && (l.contains("do not edit") || l.contains("generated by"))
+    })
+}
+
+fn list_reference_only_files(
+    root: &Path,
+    default_ignores: &[&str],
+    user_ignores: &[String],
+) -> Vec<PathBuf> {
+    const REF_EXTS: &[&str] = &["mdx", "vue", "svelte", "astro", "tftpl", "tfvars"];
+    let matches_ext = |p: &Path| {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| REF_EXTS.iter().any(|&r| ext.eq_ignore_ascii_case(r)))
+    };
+
+    if let Some(git_files) = git::list_non_ignored_files(root) {
+        return git_files
+            .into_iter()
+            .filter(|rel| !is_ignored(rel, default_ignores, user_ignores))
+            .filter(|rel| matches_ext(Path::new(rel)))
+            .map(|rel| root.join(rel))
+            .filter(|abs| abs.is_file())
+            .collect();
+    }
+
+    let mut out = Vec::new();
+    let walker = WalkDir::new(root).into_iter().filter_entry(|entry| {
+        if entry.depth() == 0 {
+            return true;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            return false;
+        };
+        !is_ignored(&normalize_rel(rel), default_ignores, user_ignores)
+    });
+    for entry in walker.flatten() {
+        if entry.file_type().is_file() && matches_ext(entry.path()) {
+            out.push(entry.into_path());
+        }
+    }
+    out
+}
+
+fn walk_repo_files<'a>(
+    root: &Path,
+    default_ignores: &[&str],
+    user_ignores: &[String],
+    registry: &'a LanguageRegistry,
+) -> Vec<RepoFile<'a>> {
+    let mut files = Vec::new();
+
+    // Fast path inside git repos: respect .gitignore, nested .gitignores, and exclude worktrees/build artifacts.
+    if let Some(git_files) = git::list_non_ignored_files(root) {
+        let mut seen = HashSet::with_capacity(git_files.len());
+        for rel_path in git_files {
+            if !seen.insert(rel_path.clone()) {
+                continue;
+            }
+            if is_ignored(&rel_path, default_ignores, user_ignores) {
+                continue;
+            }
+            let Some(lang) = registry.for_path(Path::new(&rel_path)) else {
+                continue;
+            };
+            let abs_path = root.join(&rel_path);
+            if !abs_path.is_file() {
+                continue;
+            }
+            let is_test = lang.is_test_file(&rel_path);
+            files.push(RepoFile {
+                rel_path,
+                abs_path,
+                lang,
+                is_test,
+            });
+        }
+        return files;
+    }
+
+    let walker = WalkDir::new(root).into_iter().filter_entry(|entry| {
+        if entry.depth() == 0 {
+            return true;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            return false;
+        };
+        let rel_str = normalize_rel(rel);
+        !is_ignored(&rel_str, default_ignores, user_ignores)
+    });
+
+    for entry in walker.flatten() {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let rel_path = normalize_rel(rel);
+        if let Some(lang) = registry.for_path(Path::new(&rel_path)) {
+            let is_test = lang.is_test_file(&rel_path);
+            files.push(RepoFile {
+                rel_path,
+                abs_path: entry.into_path(),
+                lang,
+                is_test,
+            });
+        }
+    }
+
+    files
+}
+
+fn scope_changes(
+    root: &Path,
+    git_root: &Path,
+    raw: Vec<FileChange>,
+    default_ignores: &[&str],
+    user_ignores: &[String],
+) -> Vec<ScopedChange> {
+    let sub_prefix = root
+        .canonicalize()
+        .ok()
+        .zip(git_root.canonicalize().ok())
+        .and_then(|(r, g)| r.strip_prefix(&g).ok().map(normalize_rel))
+        .filter(|p| !p.is_empty());
+
+    let mut out = Vec::new();
+    for ch in raw {
+        let git_path = ch.path.replace('\\', "/");
+        let rel_path = match &sub_prefix {
+            Some(prefix) => {
+                let with_slash = format!("{prefix}/");
+                match git_path.strip_prefix(&with_slash) {
+                    Some(rest) => rest.to_string(),
+                    None => continue,
+                }
+            }
+            None => git_path.clone(),
+        };
+
+        if is_ignored(&rel_path, default_ignores, user_ignores) {
+            continue;
+        }
+
+        let old_git_path = match &ch.status {
+            FileStatus::Renamed { old_path } => Some(old_path.replace('\\', "/")),
+            _ => None,
+        };
+
+        out.push(ScopedChange {
+            rel_path,
+            git_path,
+            old_git_path,
+            status: ch.status,
+        });
+    }
+    out
+}
+
+fn read_current_file(
+    root: &Path,
+    git_root: Option<&Path>,
+    staged: bool,
+    rel_path: &str,
+    git_path: &str,
+) -> Option<String> {
+    if staged
+        && let Some(gr) = git_root
+        && let Some(s) = git::file_at_ref(gr, "", git_path)
+    {
+        return Some(s);
+    }
+    fs::read_to_string(root.join(rel_path)).ok()
+}
+
+fn normalize_rel(p: &Path) -> String {
+    p.to_string_lossy()
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .to_string()
+}
+
+fn is_ignored(rel_path: &str, default_ignores: &[&str], user_ignores: &[String]) -> bool {
+    let rel = rel_path.trim_start_matches("./");
+    if rel
+        .split('/')
+        .any(|seg| default_ignores.contains(&seg))
+    {
+        return true;
+    }
+
+    for raw in user_ignores {
+        let pat = raw.trim().replace('\\', "/");
+        let pat = pat.trim_start_matches("./");
+        if pat.is_empty() {
+            continue;
+        }
+        if crate::policy::path_matches_glob(pat, rel) {
+            return true;
+        }
+        let clean = pat.trim_end_matches('/');
+        if !clean.contains('/')
+            && rel
+                .split('/')
+                .any(|seg| crate::policy::path_matches_glob(clean, seg))
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn truncate_snippet(s: &str, max_chars: usize) -> String {
+    let mut out: String = s.chars().take(max_chars).collect();
+    if s.chars().count() > max_chars {
+        out.push_str("...");
+    }
+    out
+}
+
+fn assertion_examples(lang_id: &str) -> &'static str {
+    match lang_id {
+        "typescript" | "javascript" => "`expect(result).toEqual(expected)` or `assert.strictEqual(actual, expected)`",
+        "python" => "`assert result == expected`, `self.assertEqual(actual, expected)`, or `pytest.raises(ValueError)`",
+        "java" => "`assertEquals(expected, actual)`, `assertThat(result).isEqualTo(expected)`, or `assertThrows(...)`",
+        "kotlin" => "`assertEquals(expected, actual)`, `result shouldBe expected`, or `assertThrows<...>`",
+        "csharp" => "`Assert.Equal(expected, actual)` or `result.Should().Be(expected)`",
+        "go" => "`if got != want { t.Errorf(...) }` or `require.Equal(t, want, got)`",
+        "rust" => "`assert_eq!(actual, expected)`, `assert!(cond)`, or `#[should_panic]`",
+        "php" => "`$this->assertSame($expected, $actual)` or `expect($result)->toBe($expected)`",
+        "cpp" => "`EXPECT_EQ(actual, expected)`, `ASSERT_TRUE(cond)`, or `REQUIRE(actual == expected)`",
+        _ => "assertions comparing actual return values or state against expected values",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ExternalPlugin;
+
+    #[test]
+    fn ignore_matches_dirs_prefixes_and_globs() {
+        let defaults = config::default_ignore_dirs();
+        let user = vec![
+            "generated/".to_string(),
+            "*.gen.go".to_string(),
+            "docs/internal".to_string(),
+        ];
+        assert!(is_ignored("node_modules/pkg/index.js", defaults, &user));
+        assert!(is_ignored("generated/client.ts", defaults, &user));
+        assert!(is_ignored("src/generated/client.ts", defaults, &user));
+        assert!(is_ignored("pkg/api.gen.go", defaults, &user));
+        assert!(is_ignored("docs/internal/spec.py", defaults, &user));
+        assert!(!is_ignored("src/service.ts", defaults, &user));
+    }
+
+    fn git_cmd(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git command failed");
+        assert!(
+            status.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&status.stderr)
+        );
+    }
+
+    #[test]
+    fn end_to_end_guardrails_and_plugins() {
+        let tmp = std::env::temp_dir().join(format!("hawk_e2e_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("src")).unwrap();
+        fs::create_dir_all(tmp.join("tests")).unwrap();
+
+        git_cmd(&tmp, &["init", "-q"]);
+        git_cmd(&tmp, &["config", "user.email", "test@example.com"]);
+        git_cmd(&tmp, &["config", "user.name", "Test"]);
+
+        // Initial commit with baseline Python + Rust files
+        fs::write(
+            tmp.join("src/calc.py"),
+            "def add(a, b):\n    return a + b\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.join("tests/test_calc.py"),
+            "from src.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n\ndef test_keep():\n    assert add(2, 2) == 4\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.join("tests/test_old.py"),
+            "def test_obsolete():\n    assert 1 == 1\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.join("src/inline.rs"),
+            "pub fn live() -> i32 { 1 }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn it_works() {\n        assert_eq!(live(), 1);\n    }\n}\n",
+        )
+        .unwrap();
+
+        git_cmd(&tmp, &["add", "."]);
+        git_cmd(&tmp, &["commit", "-q", "-m", "init"]);
+
+        // Introduce violations:
+        // 1) Modify src/inline.rs without updating inline tests -> HAWK001, plus dead helper -> HAWK006
+        fs::write(
+            tmp.join("src/inline.rs"),
+            "pub fn live() -> i32 { 1 }\nfn unused_helper() -> i32 { 99 }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn it_works() {\n        assert_eq!(live(), 1);\n    }\n}\n",
+        )
+        .unwrap();
+        // 2) Delete tests/test_old.py -> HAWK002 (1 test)
+        fs::remove_file(tmp.join("tests/test_old.py")).unwrap();
+        // 3) Modify tests/test_calc.py: remove test_keep (HAWK002), skip test_add (HAWK003),
+        //    add test_empty (HAWK004) and test_tautology (HAWK005)
+        fs::write(
+            tmp.join("tests/test_calc.py"),
+            "import pytest\nfrom src.calc import add\n\n@pytest.mark.skip\ndef test_add():\n    assert add(1, 2) == 3\n\ndef test_empty():\n    add(1, 2)\n\ndef test_tautology():\n    assert True\n",
+        )
+        .unwrap();
+
+        let mut cfg = Config::default();
+        cfg.plugins.push(ExternalPlugin {
+            name: "fail-py".into(),
+            command: "sh".into(),
+            args: vec!["-c".into(), "echo 'boom from plugin' >&2; exit 1".into()],
+            languages: vec!["python".into()],
+        });
+        cfg.plugins.push(ExternalPlugin {
+            name: "skip-go".into(),
+            command: "sh".into(),
+            args: vec!["-c".into(), "exit 1".into()],
+            languages: vec!["go".into()],
+        });
+
+        let registry = LanguageRegistry::build(&cfg).unwrap();
+        let opts = CheckOptions {
+            root: tmp.clone(),
+            base_ref: "HEAD".into(),
+            staged: false,
+            all: false,
+            only: None,
+            skip: vec![],
+        };
+
+        let report = run_checks(&opts, &cfg, &registry).unwrap();
+        let codes: Vec<&str> = report.findings.iter().map(|f| f.code.as_str()).collect();
+
+        assert!(!report.passed);
+        assert!(codes.contains(&"HAWK001"), "missing HAWK001: {codes:?}");
+        assert!(codes.contains(&"HAWK002"), "missing HAWK002: {codes:?}");
+        assert!(codes.contains(&"HAWK003"), "missing HAWK003: {codes:?}");
+        assert!(codes.contains(&"HAWK004"), "missing HAWK004: {codes:?}");
+        assert!(codes.contains(&"HAWK005"), "missing HAWK005: {codes:?}");
+        assert!(codes.contains(&"HAWK006"), "missing HAWK006: {codes:?}");
+        assert!(codes.contains(&"HAWK_PLUGIN"), "missing HAWK_PLUGIN: {codes:?}");
+        assert!(report.checks_run.contains(&"plugin:fail-py".to_string()));
+        assert!(!report.checks_run.contains(&"plugin:skip-go".to_string()));
+
+        // Verify --only filtering works cleanly
+        let only_opts = CheckOptions {
+            only: Some(vec!["dead-code".into()]),
+            ..opts
+        };
+        let only_report = run_checks(&only_opts, &Config::default(), &registry).unwrap();
+        assert_eq!(only_report.checks_run, vec!["dead-code"]);
+        assert_eq!(only_report.findings.len(), 1);
+        assert_eq!(only_report.findings[0].code, "HAWK006");
+        assert_eq!(
+            only_report.findings[0].symbol.as_deref(),
+            Some("unused_helper")
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

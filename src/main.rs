@@ -1,0 +1,632 @@
+use clap::{Parser, Subcommand, ValueEnum};
+use hawk::checks::{CheckOptions, run_checks};
+use hawk::config::{self, Config};
+use hawk::hooks::{self, HookTarget};
+use hawk::lang::LanguageRegistry;
+use hawk::report::{CheckReport, Severity};
+use hawk::{dashboard, issues, load_config_and_registry, mcp, policy, run_with_policy, sarif};
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+#[derive(Parser)]
+#[command(
+    name = "hawk",
+    version,
+    about = "Fast multi-language guardrail CLI for AI coding agents"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Run guardrail checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets)
+    Check {
+        /// Repository or directory path to scan
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Git ref to diff against (default: HEAD)
+        #[arg(long, default_value = "HEAD")]
+        base: String,
+
+        /// Inspect staged git changes only (ideal for pre-commit hooks)
+        #[arg(long)]
+        staged: bool,
+
+        /// Scan all files in the repository for assertions, dead code, and secrets
+        #[arg(long)]
+        all: bool,
+
+        /// Run only specific checks (comma-separated: require-tests,no-removed-tests,require-assertions,dead-code,no-secrets)
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+
+        /// Skip specific checks (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        skip: Vec<String>,
+
+        /// Output format: human (default), json, or sarif
+        #[arg(long, value_enum, default_value_t = OutputFormat::Human)]
+        format: OutputFormat,
+
+        /// Write a self-contained offline HTML web dashboard to this path
+        #[arg(long)]
+        dashboard: Option<PathBuf>,
+
+        /// Upload canonical CheckReport JSON to a hosted Hawk Cloud control plane (POST <url>/v1/reports; uses HAWK_API_KEY)
+        #[arg(long)]
+        upload: Option<String>,
+
+        /// Path to a baseline file to ratchet legacy findings (defaults to policy.baseline_file or .hawk-baseline.json if present)
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+
+        /// Ignore any existing baseline file and report all findings
+        #[arg(long)]
+        no_baseline: bool,
+
+        /// Path to config file (default: <path>/.hawk.toml)
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+
+    /// Snapshot current findings into a legacy baseline file for ratcheting (.hawk-baseline.json)
+    Baseline {
+        /// Repository or directory path to scan
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Output path for the baseline JSON file
+        #[arg(long, default_value = ".hawk-baseline.json")]
+        output: PathBuf,
+
+        /// Path to config file
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+
+    /// Install automated AI coding agent and git hooks (Antigravity, Claude Code, Cursor, Grokbot/Grok CLI, Git)
+    Hooks {
+        #[command(subcommand)]
+        action: HooksAction,
+    },
+
+    /// List supported languages, built-in frameworks, and custom plugins
+    Languages {
+        /// Path to config file to include custom languages/frameworks
+        #[arg(long, default_value = ".hawk.toml")]
+        config: PathBuf,
+    },
+
+    /// Create a starter .hawk.toml configuration file
+    Init {
+        /// Target file path
+        #[arg(default_value = ".hawk.toml")]
+        path: PathBuf,
+
+        /// Overwrite existing file
+        #[arg(long)]
+        force: bool,
+    },
+
+    /// Generate deduplicated, agent-ready GitHub or Linear issues from guardrail findings
+    Issues {
+        /// Repository or directory path to scan
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Scan all files (default: true for background cleanup issue generation)
+        #[arg(long, default_value_t = true)]
+        all: bool,
+
+        /// Maximum number of grouped issues to generate (0 = unlimited)
+        #[arg(long, default_value_t = 10)]
+        max: usize,
+
+        /// Issue tracker provider: github (default) or linear
+        #[arg(long, value_enum, default_value_t = IssueProvider::Github)]
+        provider: IssueProvider,
+
+        /// Actually create issues via `gh` (GitHub) or Linear GraphQL API (`LINEAR_API_KEY`); omit for dry-run preview
+        #[arg(long)]
+        create: bool,
+
+        /// Target GitHub repo (`owner/name`, optional when inside a GitHub repo)
+        #[arg(long)]
+        repo: Option<String>,
+
+        /// Target Linear team ID (required for `--provider linear --create`)
+        #[arg(long)]
+        team: Option<String>,
+
+        /// Extra labels to apply when creating GitHub issues (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        label: Vec<String>,
+
+        /// Dry-run output format: markdown (default) or json
+        #[arg(long, value_enum, default_value_t = IssueFormat::Markdown)]
+        format: IssueFormat,
+
+        /// Path to config file
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+
+    /// Run Hawk as an MCP (Model Context Protocol) stdio server for AI coding agents
+    Mcp,
+
+    /// Internal adapter invoked by Antigravity `.agents/hooks.json` Stop hook
+    #[command(name = "hook-antigravity-stop", hide = true)]
+    HookAntigravityStop {
+        /// Optional path to scan (defaults to cwd)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum HooksAction {
+    /// Install guardrail hooks for one or all supported agents/tools
+    Install {
+        /// Target repo root
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Which agent/tool hook to install
+        #[arg(long, value_enum, default_value_t = CliHookTarget::All)]
+        target: CliHookTarget,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CliHookTarget {
+    All,
+    Antigravity,
+    Claude,
+    Cursor,
+    Grok,
+    Git,
+}
+
+impl From<CliHookTarget> for HookTarget {
+    fn from(t: CliHookTarget) -> Self {
+        match t {
+            CliHookTarget::All => HookTarget::All,
+            CliHookTarget::Antigravity => HookTarget::Antigravity,
+            CliHookTarget::Claude => HookTarget::Claude,
+            CliHookTarget::Cursor => HookTarget::Cursor,
+            CliHookTarget::Grok => HookTarget::Grok,
+            CliHookTarget::Git => HookTarget::Git,
+        }
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum OutputFormat {
+    Human,
+    Json,
+    Sarif,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum IssueProvider {
+    Github,
+    Linear,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum IssueFormat {
+    Markdown,
+    Json,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+
+    match cli.command {
+        Commands::Check {
+            path,
+            base,
+            staged,
+            all,
+            only,
+            skip,
+            format,
+            dashboard,
+            upload,
+            baseline,
+            no_baseline,
+            config,
+        } => {
+            let root = fs::canonicalize(&path).unwrap_or(path.clone());
+            let opts = CheckOptions {
+                root,
+                base_ref: base,
+                staged,
+                all,
+                only,
+                skip,
+            };
+
+            let outcome = match run_with_policy(&opts, config, baseline, no_baseline) {
+                Ok(o) => o,
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let report = outcome.report;
+
+            if let Some(dash_path) = dashboard.as_deref()
+                && let Err(e) = dashboard::write_dashboard(&report, dash_path)
+            {
+                eprintln!("hawk error: {e}");
+                return ExitCode::from(2);
+            }
+
+            if let Some(cloud_url) = upload.as_deref()
+                && let Err(e) = upload_report(cloud_url, &report)
+            {
+                eprintln!("hawk upload warning: {e}");
+            }
+
+            match format {
+                OutputFormat::Json => match serde_json::to_string_pretty(&report) {
+                    Ok(json) => println!("{json}"),
+                    Err(e) => {
+                        eprintln!("hawk error: failed to serialize JSON: {e}");
+                        return ExitCode::from(2);
+                    }
+                },
+                OutputFormat::Sarif => match sarif::to_sarif(&report) {
+                    Ok(s) => println!("{s}"),
+                    Err(e) => {
+                        eprintln!("hawk error: {e}");
+                        return ExitCode::from(2);
+                    }
+                },
+                OutputFormat::Human => print_human(
+                    &report,
+                    dashboard.as_deref(),
+                    outcome.suppressed_by_baseline,
+                    outcome.fixed_since_baseline,
+                    outcome.expired_waivers,
+                ),
+            }
+
+            if report.passed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+
+        Commands::Baseline {
+            path,
+            output,
+            config,
+        } => {
+            let root = fs::canonicalize(&path).unwrap_or(path.clone());
+            let (cfg, registry) = match load_config_and_registry(&root, config) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let opts = CheckOptions {
+                root: root.clone(),
+                base_ref: "HEAD".to_string(),
+                staged: false,
+                all: true,
+                only: None,
+                skip: Vec::new(),
+            };
+            let report = match run_checks(&opts, &cfg, &registry) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let out_path = if output.is_absolute() {
+                output
+            } else {
+                root.join(output)
+            };
+            match policy::save_baseline(&out_path, &report) {
+                Ok(count) => {
+                    println!(
+                        "Saved {count} baseline entr{} to {} (future `hawk check` runs will block only new violations).",
+                        if count == 1 { "y" } else { "ies" },
+                        out_path.display()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    ExitCode::from(2)
+                }
+            }
+        }
+
+        Commands::Hooks { action } => match action {
+            HooksAction::Install { path, target } => {
+                let root = fs::canonicalize(&path).unwrap_or(path);
+                match hooks::install_hooks(&root, target.into()) {
+                    Ok(written) => {
+                        println!("Installed {} hook/rule file(s):", written.len());
+                        for p in written {
+                            println!("  - {}", p.display());
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("hawk error: {e}");
+                        ExitCode::from(2)
+                    }
+                }
+            }
+        },
+
+        Commands::Languages { config } => {
+            let cfg = match Config::load(&config) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let registry = match LanguageRegistry::build(&cfg) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            println!(
+                "{:<16} {:<26} FRAMEWORKS / TEST RUNNERS",
+                "LANGUAGE", "EXTENSIONS"
+            );
+            println!("{}", "-".repeat(90));
+            for spec in registry.all() {
+                let exts = spec
+                    .extensions
+                    .iter()
+                    .map(|e| format!(".{e}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let fws = if spec.frameworks.is_empty() {
+                    "-".to_string()
+                } else {
+                    spec.frameworks.join(", ")
+                };
+                println!("{:<16} {:<26} {}", spec.display_name, exts, fws);
+            }
+            ExitCode::SUCCESS
+        }
+
+        Commands::Init { path, force } => {
+            if path.exists() && !force {
+                eprintln!(
+                    "hawk error: {} already exists (pass --force to overwrite)",
+                    path.display()
+                );
+                return ExitCode::from(2);
+            }
+            if let Err(e) = fs::write(&path, config::starter_toml()) {
+                eprintln!("hawk error: failed to write {}: {e}", path.display());
+                return ExitCode::from(2);
+            }
+            println!("Created {}", path.display());
+            ExitCode::SUCCESS
+        }
+
+        Commands::Issues {
+            path,
+            all,
+            max,
+            provider,
+            create,
+            repo,
+            team,
+            label,
+            format,
+            config,
+        } => {
+            let root = fs::canonicalize(&path).unwrap_or(path.clone());
+            let opts = CheckOptions {
+                root,
+                base_ref: "HEAD".to_string(),
+                staged: false,
+                all,
+                only: None,
+                skip: Vec::new(),
+            };
+            let outcome = match run_with_policy(&opts, config, None, false) {
+                Ok(o) => o,
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let drafts = issues::build_issue_drafts(&outcome.report, max);
+
+            if create {
+                let res = match provider {
+                    IssueProvider::Github => {
+                        issues::create_github_issues(&drafts, repo.as_deref(), &label)
+                    }
+                    IssueProvider::Linear => match team.as_deref() {
+                        Some(t) => issues::create_linear_issues(&drafts, t),
+                        None => Err("`--team <TEAM_ID>` is required with `--provider linear --create`".to_string()),
+                    },
+                };
+                match res {
+                    Ok(summary) => {
+                        println!(
+                            "Created {} issue(s), skipped {} existing duplicate(s).",
+                            summary.created.len(),
+                            summary.skipped_duplicates.len()
+                        );
+                        for url in &summary.created {
+                            println!("  + {url}");
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("hawk error: {e}");
+                        ExitCode::from(2)
+                    }
+                }
+            } else {
+                match format {
+                    IssueFormat::Markdown => print!("{}", issues::render_markdown(&drafts)),
+                    IssueFormat::Json => match serde_json::to_string_pretty(&drafts) {
+                        Ok(j) => println!("{j}"),
+                        Err(e) => {
+                            eprintln!("hawk error: failed to serialize issue drafts: {e}");
+                            return ExitCode::from(2);
+                        }
+                    },
+                }
+                ExitCode::SUCCESS
+            }
+        }
+
+        Commands::Mcp => match mcp::run_stdio_server() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("hawk error: {e}");
+                ExitCode::from(2)
+            }
+        },
+
+        Commands::HookAntigravityStop { path } => {
+            let mut stdin_buf = String::new();
+            let _ = io::stdin().read_to_string(&mut stdin_buf);
+
+            // Honor `cwd` passed in Antigravity Stop hook payload when present
+            let target_dir = serde_json::from_str::<serde_json::Value>(&stdin_buf)
+                .ok()
+                .and_then(|v| v.get("cwd").and_then(|c| c.as_str()).map(PathBuf::from))
+                .unwrap_or(path);
+            let root = fs::canonicalize(&target_dir).unwrap_or(target_dir);
+
+            let opts = CheckOptions {
+                root,
+                base_ref: "HEAD".to_string(),
+                staged: false,
+                all: false,
+                only: None,
+                skip: Vec::new(),
+            };
+            let Ok(outcome) = run_with_policy(&opts, None, None, false) else {
+                println!("{{}}");
+                return ExitCode::SUCCESS;
+            };
+            println!("{}", hooks::format_antigravity_stop_response(&stdin_buf, &outcome.report));
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+fn upload_report(base_url: &str, report: &CheckReport) -> Result<(), String> {
+    let endpoint = format!("{}/v1/reports", base_url.trim_end_matches('/'));
+    let payload = serde_json::to_string(report)
+        .map_err(|e| format!("failed to serialize CheckReport for upload: {e}"))?;
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args([
+        "-sS",
+        "--fail-with-body",
+        "-X",
+        "POST",
+        &endpoint,
+        "-H",
+        "Content-Type: application/json",
+    ]);
+    if let Ok(key) = std::env::var("HAWK_API_KEY")
+        && !key.trim().is_empty()
+    {
+        cmd.args(["-H", &format!("Authorization: Bearer {}", key.trim())]);
+    }
+    cmd.args(["--data-binary", &payload]);
+    let out = cmd
+        .output()
+        .map_err(|e| format!("failed to execute curl for {endpoint}: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let body = String::from_utf8_lossy(&out.stdout);
+        return Err(format!("POST {endpoint} failed: {err} {body}"));
+    }
+    Ok(())
+}
+
+fn print_human(
+    report: &CheckReport,
+    dashboard_path: Option<&Path>,
+    suppressed_by_baseline: usize,
+    fixed_since_baseline: usize,
+    expired_waivers: usize,
+) {
+    let status = if report.passed { "PASS" } else { "FAIL" };
+    let langs = if report.languages_detected.is_empty() {
+        "none".to_string()
+    } else {
+        report.languages_detected.join(", ")
+    };
+
+    let token_note = if report.tokens_saved_estimate >= 1_000 {
+        format!(", ~{}k tokens saved", report.tokens_saved_estimate / 1_000)
+    } else {
+        String::new()
+    };
+
+    println!(
+        "hawk [{status}] scanned {} files ({langs}) in {}ms{token_note} — {} error(s), {} warning(s)",
+        report.files_scanned,
+        report.elapsed_ms,
+        report.summary.errors,
+        report.summary.warnings
+    );
+
+    if suppressed_by_baseline > 0 || fixed_since_baseline > 0 || expired_waivers > 0 {
+        println!(
+            "Policy/Baseline: {suppressed_by_baseline} baselined suppressed, {fixed_since_baseline} legacy issue(s) fixed since baseline, {expired_waivers} expired waiver(s)"
+        );
+    }
+
+    if let Some(p) = dashboard_path {
+        println!("Dashboard written to {}", p.display());
+    }
+
+    if report.findings.is_empty() {
+        return;
+    }
+
+    println!();
+    for (idx, f) in report.findings.iter().enumerate() {
+        let sev = match f.severity {
+            Severity::Error => "ERROR",
+            Severity::Warning => "WARN ",
+        };
+        let loc = match f.line {
+            Some(line) => format!("{}:{line}", f.file),
+            None => f.file.clone(),
+        };
+        let sym = f
+            .symbol
+            .as_deref()
+            .map(|s| format!(" [{s}]"))
+            .unwrap_or_default();
+
+        println!("{}. {sev} {} ({}) {loc}{sym}", idx + 1, f.code, f.check);
+        println!("   Problem: {}", f.message);
+        println!("   Fix:     {}", f.fix);
+        println!();
+    }
+}

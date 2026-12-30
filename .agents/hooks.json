@@ -1,0 +1,11 @@
+{
+  "hawk-guardrail": {
+    "Stop": [
+      {
+        "command": "hawk hook-antigravity-stop",
+        "timeout": 20,
+        "type": "command"
+      }
+    ]
+  }
+}

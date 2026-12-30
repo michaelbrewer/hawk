@@ -1,0 +1,196 @@
+use crate::policy::PolicyConfig;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Config {
+    pub ignore: Vec<String>,
+    pub checks: ChecksConfig,
+    pub policy: PolicyConfig,
+    pub frameworks: HashMap<String, FrameworkOverride>,
+    pub custom_languages: Vec<CustomLanguageConfig>,
+    pub plugins: Vec<ExternalPlugin>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ChecksConfig {
+    pub require_tests: bool,
+    pub no_removed_tests: bool,
+    pub require_assertions: bool,
+    pub dead_code: bool,
+    pub no_secrets: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct FrameworkOverride {
+    pub entrypoint_annotations: Vec<String>,
+    pub entrypoint_names: Vec<String>,
+    pub assertion_patterns: Vec<String>,
+    pub test_file_patterns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct CustomLanguageConfig {
+    pub id: String,
+    pub display_name: String,
+    pub extensions: Vec<String>,
+    #[serde(default = "default_c_style")]
+    pub comment_style: String,
+    #[serde(default = "default_braces")]
+    pub block_style: String,
+    #[serde(default)]
+    pub inline_tests: bool,
+    #[serde(default)]
+    pub frameworks: Vec<String>,
+    #[serde(default)]
+    pub test_file_patterns: Vec<String>,
+    #[serde(default)]
+    pub test_fn_patterns: Vec<String>,
+    #[serde(default)]
+    pub test_annotation_markers: Vec<String>,
+    #[serde(default)]
+    pub skip_markers: Vec<String>,
+    #[serde(default)]
+    pub assertion_patterns: Vec<String>,
+    #[serde(default)]
+    pub fn_decl_patterns: Vec<String>,
+    #[serde(default)]
+    pub entrypoint_annotations: Vec<String>,
+    #[serde(default)]
+    pub entrypoint_names: Vec<String>,
+    #[serde(default = "default_test_hint")]
+    pub suggested_test_hint: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ExternalPlugin {
+    pub name: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub languages: Vec<String>,
+}
+
+fn default_c_style() -> String {
+    "c".to_string()
+}
+
+fn default_braces() -> String {
+    "braces".to_string()
+}
+
+fn default_test_hint() -> String {
+    "Add a matching test file with assertions covering the new behavior.".to_string()
+}
+
+impl Default for ChecksConfig {
+    fn default() -> Self {
+        Self {
+            require_tests: true,
+            no_removed_tests: true,
+            require_assertions: true,
+            dead_code: true,
+            no_secrets: true,
+        }
+    }
+}
+
+impl Config {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read config {}: {e}", path.display()))?;
+        toml::from_str(&raw)
+            .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))
+    }
+}
+
+pub fn default_ignore_dirs() -> &'static [&'static str] {
+    &[
+        ".git",
+        ".claude",
+        "storybook-static",
+        "DerivedData",
+        ".build",
+        "Pods",
+        ".expo",
+        ".turbo",
+        "target",
+        "node_modules",
+        "dist",
+        "build",
+        "out",
+        ".next",
+        ".nuxt",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".mypy_cache",
+        ".pytest_cache",
+        "vendor",
+        ".gradle",
+        ".idea",
+        ".vscode",
+        "coverage",
+        "bin",
+        "obj",
+    ]
+}
+
+pub fn starter_toml() -> &'static str {
+    r#"# Hawk guardrail configuration (.hawk.toml)
+# Works out of the box with zero config; customize frameworks, ignores, or plugins below.
+
+ignore = [
+  # "generated/",
+  # "migrations/",
+]
+
+[checks]
+require_tests = true
+no_removed_tests = true
+require_assertions = true
+dead_code = true
+no_secrets = true
+
+# Policy-as-code for gradual legacy migration (off | warn | error):
+# [policy]
+# baseline_file = ".hawk-baseline.json"
+#
+# [policy.rules]
+# dead-code = "warn"
+#
+# [[policy.overrides]]
+# paths = ["legacy/**"]
+# owner = "platform-team"
+# reason = "JIRA-1234 legacy cleanup"
+# expires = "2027-06-01"
+# [policy.overrides.rules]
+# require-tests = "warn"
+# dead-code = "off"
+
+# Extend any built-in language with custom framework annotations or assertion helpers:
+# [frameworks.java]
+# entrypoint_annotations = ["@MyCustomListener", "@InternalEndpoint"]
+# entrypoint_names = ["customBootstrap"]
+# assertion_patterns = ["myCustomAssert\\s*\\("]
+
+# [frameworks.python]
+# entrypoint_annotations = ["@my_app.task"]
+
+# Plug in an external static analyzer or linter (non-zero exit reports a HAWK_PLUGIN finding):
+# [[plugins]]
+# name = "vulture"
+# command = "vulture"
+# args = ["src"]
+# languages = ["python"]
+"#
+}

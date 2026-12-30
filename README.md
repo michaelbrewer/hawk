@@ -1,0 +1,160 @@
+# Hawk
+
+![Hawk — Sub-second Guardrails for AI Coding Agents](./docs/assets/hawk-banner.jpg)
+
+**Fast, zero-config Rust guardrails that keep AI coding agents honest.**
+
+AI coding agents are great at shipping code quickly—and notorious for cutting corners when tests fail: skipping tests, deleting failing cases, writing assertion-free "smoke" tests, or leaving dead helper functions behind.
+
+**Hawk** runs locally in milliseconds with zero runtime dependencies, catches those shortcuts deterministically, and emits **actionable fix prompts** designed to be fed straight back to an AI coding agent—along with a self-contained offline HTML dashboard and a canonical JSON report schema.
+
+---
+
+## Built-in Guardrails (`HAWK001`–`HAWK007`)
+
+| Check | Rule Code | What It Catches |
+| --- | --- | --- |
+| `require-tests` | `HAWK001` | New or modified production files that lack matching test coverage (scoped per sub-project in monorepos). |
+| `no-removed-tests` | `HAWK002` | Existing test cases deleted in your git diff (`--staged` or `--base`). |
+| `no-removed-tests` | `HAWK003` | Test cases disabled or skipped (e.g. `.skip`, `@Ignore`, `#[ignore]`, `@pytest.mark.skip`). |
+| `require-assertions` | `HAWK004` | Test functions that contain no real assertion calls (propagates same-file assertion helpers). |
+| `require-assertions` | `HAWK005` | Test functions that only contain tautological/trivial assertions (e.g. `assert!(true)`, `expect(true).toBe(true)`). |
+| `dead-code` | `HAWK006` | Unreferenced functions/symbols that are not framework entrypoints, tests, or MDX/template refs. |
+| `no-secrets` | `HAWK007` | Hardcoded API keys, tokens, private keys, and DB connection strings (redacted in output). |
+| `plugin:<name>` | `HAWK_PLUGIN` | Findings reported by opt-in external analyzers (e.g. Trivy, Semgrep, Roslyn) configured in `.hawk.toml`. |
+
+---
+
+## Supported Languages & Frameworks
+
+Hawk ships with built-in support for **15 languages & IaC/DB stacks**, **monorepo project isolation**, and full `.hawk.toml` extensibility:
+
+| Language | Built-in Framework & Test Awareness |
+| --- | --- |
+| **TypeScript** | React, Next.js, NestJS, Express, Jest, Vitest, Playwright |
+| **JavaScript** | React, Next.js, Express, Jest, Vitest, Mocha, Node test |
+| **Python** | pytest, unittest, FastAPI, Flask, Django, Celery, Pydantic |
+| **Java** | Spring Boot, Quarkus, Micronaut, JUnit 4/5, Mockito, AssertJ |
+| **Kotlin** | Spring Boot, Ktor, JUnit 5, Kotest, MockK, AssertK |
+| **C#** | ASP.NET Core, xUnit, NUnit, MSTest, FluentAssertions |
+| **Go** | `testing`, testify, `net/http`, Gin, Echo, Fiber |
+| **Rust** | `cargo test`, Tokio, Axum, Actix-web, Rocket, Tauri, Serde |
+| **PHP** | Laravel, Symfony, PHPUnit, Pest |
+| **C / C++** | GoogleTest, Catch2, doctest, CMake/CTest |
+| **SQL (Postgres)** | PostgreSQL, pgTAP, dbt, Flyway, Liquibase, Supabase |
+| **Terraform (HCL)** | Terraform, OpenTofu, `terraform test`, Terratest |
+| **Swift** | SwiftUI, AppKit, UIKit, XCTest, Swift Testing, Vapor |
+| **Ruby** | Ruby on Rails, RSpec, Minitest, Sidekiq, Rake |
+| **Bash / Shell** | Bash, BATS (`bats-core`), `shunit2`, ShellCheck (opt-in plugin) |
+
+### Monorepo Support
+
+- Run `hawk check` at the repo root: `require-tests` automatically scopes coverage per sub-project (detecting `Cargo.toml`, `package.json`, `pom.xml`, `build.gradle*`, `pyproject.toml`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, or `.hawk.toml`) so tests in `services/billing` never excuse untested changes in `services/auth`.
+- Run `hawk check services/billing` to scope scans and `.hawk.toml` lookup directly to a single sub-project.
+
+### Customizing with `.hawk.toml`
+
+Run `hawk init` to generate a starter `.hawk.toml`. You can:
+- Extend any built-in language with custom framework annotations, entrypoint names, or assertion patterns (`[frameworks.<lang>]`).
+- Register additional languages (`[[custom_languages]]`).
+- Plug in external linters or static analyzers (`[[plugins]]`), whose failures surface alongside native rules as `HAWK_PLUGIN` findings.
+
+---
+
+## Quick Start
+
+### Install
+
+```bash
+cargo install --path .
+```
+
+### Run Guardrails
+
+```bash
+# PR workflow: diff-scoped check against main (fast default for PRs)
+hawk check --base origin/main
+
+# Check working tree changes against HEAD
+hawk check
+
+# Check only staged changes (ideal for pre-commit hooks)
+hawk check --staged
+
+# Snapshot legacy debt once so future PRs only block NEW violations (ratcheting)
+hawk baseline
+
+# Scan the entire repository and generate a self-contained offline HTML dashboard
+hawk check --all --dashboard hawk-report.html
+
+# Emit canonical JSON or SARIF 2.1.0 (for GitHub Code Scanning / GitLab Security)
+hawk check --format json
+hawk check --base origin/main --format sarif > hawk.sarif
+
+# One-command hook setup (Antigravity, Claude Code, Cursor, Grokbot/Grok CLI, Git)
+hawk hooks install --target all
+
+# Run Hawk as a native MCP stdio server (exposes hawk_check, hawk_languages, hawk_baseline)
+hawk mcp
+
+# Background agent mode: generate deduplicated, agent-ready GitHub or Linear issues
+hawk issues --max 5                                     # dry-run Markdown preview
+hawk issues --format json                               # structured work queue for agents
+hawk issues --provider github --create                  # create via `gh` CLI (deduplicated)
+hawk issues --provider linear --team <TEAM_ID> --create # create via Linear GraphQL API (LINEAR_API_KEY)
+
+# List all built-in + configured languages and frameworks
+hawk languages
+
+# Create a starter .hawk.toml in the current repository
+hawk init
+```
+
+Open `hawk-report.html` directly in any browser (`file://`) to inspect KPIs, filter findings by check/severity/language, copy single or batched **Agent Fix Prompts**, or download the canonical JSON report.
+
+---
+
+## AI Agent, PR & Git Hook Integration
+
+Run `hawk hooks install --target all` (or pick `antigravity`, `claude`, `cursor`, `grok`, `git`) to install hooks automatically:
+
+- **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`
+- **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk check`)
+- **Cursor:** `.cursor/hooks.json` + `.cursor/rules/hawk.mdc`
+- **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` + `Stop`) + `.grok/hawk-agent.md`
+- **Git:** `.git/hooks/pre-commit` (`hawk check --staged`)
+
+### Pull Request CI Gate (GitHub Actions)
+
+```yaml
+- name: Run Hawk PR Guardrails
+  run: hawk check --base origin/${{ github.base_ref }} --format sarif > hawk.sarif
+```
+
+### Legacy Migration & Policy-as-Code
+
+1. Run `hawk baseline` once to commit `.hawk-baseline.json` (snapshots existing legacy findings).
+2. On every PR, `hawk check --base origin/main` blocks **only new violations** and tracks how many legacy findings were fixed.
+3. Configure per-rule `off` / `warn` / `error`, path-scoped overrides (`[[policy.overrides]]`), and expiring waivers (`expires = "YYYY-MM-DD"`) in `.hawk.toml`.
+
+---
+
+## Open-Core Architecture
+
+Hawk is designed around a single canonical, versioned **`CheckReport` JSON schema** (`schema_version`):
+
+- **Open-Source Core (MIT — this repository):**
+  - Fast local Rust CLI (`hawk check`, `hawk init`, `hawk languages`)
+  - Built-in multi-language guardrails (`HAWK001`–`HAWK006`) + `.hawk.toml` framework & plugin extensibility
+  - Zero-dependency static HTML dashboard (`--dashboard hawk-report.html`) with one-click agent fix prompts and JSON export
+- **Future Hosted Cloud (Commercial):**
+  - Ingests the exact same `CheckReport` JSON payload via `POST /v1/reports`
+  - PR quality gates, repository/team trendlines, org-wide custom rule registries, and historical AI agent compliance analytics
+
+No telemetry is ever sent by the open-source CLI; local scans stay 100% on your machine.
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

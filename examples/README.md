@@ -1,0 +1,20 @@
+# Hawk Example Suite
+
+Curated multi-language, multi-framework example projects used to benchmark `hawk` and verify framework entrypoint coverage without false positives.
+
+## Running the Examples
+
+From the repository root (using `hawk` on `PATH` or `cargo run --`):
+
+| Example | Stack | Command | Intentional Findings | Framework Entrypoints (Must NOT Flag) |
+| --- | --- | --- | --- | --- |
+| [`java-spring-boot`](./java-spring-boot) | Java, Spring Boot, JUnit 5, AssertJ | `hawk check --all examples/java-spring-boot` | `HAWK006` dead helper `legacyCalculateFee`; `HAWK004` assertion-free test `smokeCallsEndpointWithoutVerifyingResult` | `@RestController`, `@GetMapping` (`getOrder`), `@Service` (`OrderService.findOrder`) |
+| [`kotlin-spring-boot`](./kotlin-spring-boot) | Kotlin, Spring Boot, JUnit 5, Kotest | `hawk check --all examples/kotlin-spring-boot` | `HAWK006` dead function `deprecatedExport` | `@Service`, `@Scheduled` (`syncActiveUsers`), Kotest `shouldBe` assertions |
+| [`python-fastapi`](./python-fastapi) | Python, FastAPI, Pydantic v2, pytest | `hawk check --all examples/python-fastapi` | `HAWK006` dead function `old_score_calc`; `HAWK005` tautological test `test_placeholder_always_passes` | `@app.get` (`health_check`), `@app.post` (`record_score`), `@field_validator` (`validate_points`) |
+| [`ts-nextjs`](./ts-nextjs) | TypeScript, Next.js App Router, Vitest | `hawk check --all examples/ts-nextjs` | `HAWK006` dead helper `unusedFormatter` | Next.js route handlers `GET` and `POST`, Vitest `expect(...).toBe(...)` / `toEqual(...)` |
+| [`postgres-terraform`](./postgres-terraform) | PostgreSQL, pgTAP, Terraform, `terraform test` | `hawk check --all examples/postgres-terraform` | `HAWK006` dead SQL function `legacy_cleanup`; `HAWK006` unused Terraform variable `stale_cidr` | Postgres `RETURNS TRIGGER` function `set_updated_at`, live SQL function `calculate_invoice_total`, pgTAP `is(...)`, Terraform `variable "vpc_cidr"` + `run` / `assert { condition = ... }` |
+| [`php-laravel`](./php-laravel) | PHP, Laravel, PHPUnit | `hawk check --all examples/php-laravel` | `HAWK006` dead helper `legacyDiscount`; `HAWK004` assertion-free test `testOrderEndpointSmoke` | Laravel controller lifecycle methods `index` and `store`, live helper `formatAmount`, PHPUnit `$this->assertSame(...)` |
+| [`ruby-rails`](./ruby-rails) | Ruby, Rails, RSpec | `hawk check --all examples/ruby-rails` | `HAWK006` dead helper `legacy_fee_calc`; `HAWK004` assertion-free test `lists orders without verifying` | Rails controller lifecycle methods `index` and `create`, live helper `serialize_order`, RSpec `expect(...).to eq(...)` |
+| [`bash-bats`](./bash-bats) | Bash, BATS (with opt-in `shellcheck` plugin config) | `hawk check --all examples/bash-bats` | `HAWK006` dead helper `legacy_cleanup`; `HAWK004` assertion-free test `smoke run without assertion` | `main` entrypoint calling `check_env`, BATS `@test` with `assert_equal` |
+
+> Note: Run with `--only require-assertions,dead-code` if the surrounding git repo has uncommitted changes and you want to isolate static checks from git-diff checks (`HAWK001`–`HAWK003`).
