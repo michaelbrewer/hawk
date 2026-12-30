@@ -1,6 +1,6 @@
 [package]
 name = "hawk"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "Multi-language guardrail CLI for AI coding agents: enforces tests, prevents test removal, validates assertions, and detects dead code."
 license = "MIT"

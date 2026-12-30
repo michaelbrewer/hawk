@@ -2,7 +2,7 @@
   "name": "hawk-lsp",
   "displayName": "Hawk Guardrails",
   "description": "Inline Hawk guardrail diagnostics and fix hints via LSP.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "hawk",
   "license": "MIT",
   "repository": "https://github.com/michaelbrewer/hawk",

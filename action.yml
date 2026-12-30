@@ -18,7 +18,7 @@ inputs:
     required: false
     default: ""
   version:
-    description: "Hawk release tag to download (for example `v0.1.0`), or `latest`."
+    description: "Hawk release tag to download (for example `v0.2.0`), or `latest`."
     required: false
     default: "latest"
   upload-sarif:
