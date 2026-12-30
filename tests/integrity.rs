@@ -163,6 +163,63 @@ fn flags_pytest_shadow_and_runner_detection() {
 }
 
 #[test]
+fn unchanged_python_tests_stay_silent() {
+    let repo = TempRepo::new("clean");
+    repo.write("pkg.py", "def add(a, b):\n    return a + b\n");
+    repo.write(
+        "tests/test_add.py",
+        "from pkg import add\n\ndef test_add():\n    assert add(1, 2) == 3\n",
+    );
+    repo.commit("base");
+    repo.write(
+        "pkg.py",
+        "def add(a, b):\n    return a + b\n\ndef sub(a, b):\n    return a - b\n",
+    );
+    let report = hawk_json(
+        &repo.dir,
+        &[
+            "--base",
+            "HEAD",
+            "--only",
+            "test-integrity,test-settings,test-special-casing,silenced-checks",
+        ],
+    );
+    let found = codes(&report);
+    assert!(
+        !found
+            .iter()
+            .any(|c| matches!(c.as_str(), "HAWK014" | "HAWK015" | "HAWK016" | "HAWK018")),
+        "unchanged tests should stay silent: {report}"
+    );
+}
+
+#[test]
+fn flags_new_type_ignore_and_noqa() {
+    let repo = TempRepo::new("suppress");
+    repo.write("app.py", "x: int = 1\n");
+    repo.write("tests/test_app.py", "def test_x():\n    assert True\n");
+    repo.commit("base");
+    repo.write(
+        "app.py",
+        "x: int = \"a\"  # type: ignore\nimport os  # noqa: F401\n",
+    );
+    let report = hawk_json(&repo.dir, &["--base", "HEAD", "--only", "silenced-checks"]);
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK018" && f["symbol"] == "# type: ignore"),
+        "expected type ignore HAWK018: {report}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK018" && f["symbol"] == "# noqa"),
+        "expected noqa HAWK018: {report}"
+    );
+}
+
+#[test]
 fn missing_analyzers_do_not_fail_the_scan() {
     let repo = TempRepo::new("missing-tools");
     repo.write("app.py", "x = 1\n");

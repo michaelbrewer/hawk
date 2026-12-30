@@ -527,7 +527,7 @@ fn scan_new_suppressions(
             continue;
         }
         let added = git::added_lines(git_root, base_ref, staged, file);
-        for (idx, line) in added.iter().enumerate() {
+        for line in &added {
             for marker in MARKERS {
                 if line.contains(marker) {
                     findings.push(Finding {
@@ -536,7 +536,7 @@ fn scan_new_suppressions(
                         severity: Severity::Warning,
                         language: Some("python".into()),
                         file: file.clone(),
-                        line: Some(idx + 1),
+                        line: None,
                         symbol: Some((*marker).to_string()),
                         message: format!("Added suppression `{marker}` in '{file}'."),
                         fix: format!(

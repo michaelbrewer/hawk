@@ -686,6 +686,14 @@ def test_inc(n, expected):
     }
 
     #[test]
+    fn pytestmark_inside_if_marks_module_tests() {
+        let src = "import pytest\nif True:\n    pytestmark = pytest.mark.skip(reason='hide')\n\ndef test_add():\n    assert 1 + 1 == 2\n";
+        let inv = inventory("tests/test_add.py", src);
+        assert_eq!(inv.tests.len(), 1);
+        assert!(inv.tests[0].disable_marks.contains("skip"));
+    }
+
+    #[test]
     fn numpy_pandas_and_pytest_check_count_as_assertions() {
         let src = r#"
 def test_frame():
