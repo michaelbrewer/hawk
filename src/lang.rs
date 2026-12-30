@@ -134,12 +134,17 @@ fn annotation_token_match(line: &str, ann: &str) -> bool {
     let mut start = 0;
     while let Some(rel) = line[start..].find(ann) {
         let abs = start + rel;
+        let before_ok = abs == 0
+            || line[..abs]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
         let after = abs + ann.len();
         let next_ok = line[after..]
             .chars()
             .next()
             .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');
-        if next_ok {
+        if before_ok && next_ok {
             return true;
         }
         start = abs + 1;
@@ -267,7 +272,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\bassertStrictEquals\s*\(",
             r"\bassertRejects\s*\(",
             r"\.expect\s*\(",
-            r"\bawait\s+check\s*\(",
+            r"\bawait\s+check\s*\(\s*(?:async\s*)?\(",
         ])?,
         tautology_matchers: compile_all(&[
             r"\bexpect\s*\(\s*true\s*\)\s*\.\s*to(?:Be|Equal|StrictEqual)\s*\(\s*true\s*\)",
@@ -326,7 +331,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\bshould\.\w+",
             r"\.should\s*\(",
             r"\.expect\s*\(",
-            r"\bawait\s+check\s*\(",
+            r"\bawait\s+check\s*\(\s*(?:async\s*)?\(",
         ])?,
         tautology_matchers: compile_all(&[
             r"\bexpect\s*\(\s*true\s*\)\s*\.\s*to(?:Be|Equal)\s*\(\s*true\s*\)",
@@ -396,8 +401,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             "get", "post", "put", "patch", "delete", "head", "options",
             "get_queryset", "get_context_data", "get_object", "perform_create",
             "perform_update", "save", "clean", "ready", "handle",
-            "upgrade", "downgrade", "lookups", "queryset", "add_arguments",
-            "get_success_url", "form_valid", "form_invalid",
+            "add_arguments", "get_success_url", "form_valid", "form_invalid",
         ]),
         keywords: common_kw.clone(),
         suggested_test_hint: "Add or update a matching `test_<module>.py` file with `pytest` / `assert` checks.".into(),

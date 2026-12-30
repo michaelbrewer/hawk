@@ -301,9 +301,10 @@ fn detect_project_root(root: &Path, rel_path: &str) -> String {
         if dir.as_os_str().is_empty() {
             break;
         }
-        // Fixture/test trees often ship their own package.json/Cargo.toml. Those
-        // markers must not isolate tests from the production package they cover.
-        if is_test_or_fixture_dir(dir) {
+        // Fixture trees often ship their own package.json. Those markers must not
+        // isolate tests from the production package they cover. Do not skip real
+        // packages merely named `test`, `tests`, or `spec`.
+        if is_fixture_marker_dir(dir) {
             cur = dir.parent();
             continue;
         }
@@ -316,20 +317,11 @@ fn detect_project_root(root: &Path, rel_path: &str) -> String {
     String::new()
 }
 
-fn is_test_or_fixture_dir(dir: &Path) -> bool {
-    dir.iter().any(|seg| {
+fn is_fixture_marker_dir(dir: &Path) -> bool {
+    dir.file_name().and_then(|s| s.to_str()).is_some_and(|name| {
         matches!(
-            seg.to_str(),
-            Some(
-                "test"
-                    | "tests"
-                    | "__tests__"
-                    | "testdata"
-                    | "fixture"
-                    | "fixtures"
-                    | "spec"
-                    | "__mocks__"
-            )
+            name,
+            "__tests__" | "testdata" | "fixture" | "fixtures" | "__mocks__"
         )
     })
 }
@@ -670,7 +662,7 @@ fn populate_repo_cache(repo_files: &[RepoFile<'_>], cache: &mut ScanCache) -> bo
                         }
 
                         let stripped =
-                            parse::strip_for_references(&content, rf.lang.comment_style);
+                            parse::strip_for_references_lang(&content, rf.lang);
                         let mut ident_counts = HashMap::new();
                         parse::count_identifiers(&stripped, &mut ident_counts);
 
@@ -900,7 +892,7 @@ fn check_dead_code(
 
     for rf in repo_files {
         if let Some(staged_content) = staged_overrides.get(&rf.rel_path) {
-            let stripped = parse::strip_for_references(staged_content, rf.lang.comment_style);
+            let stripped = parse::strip_for_references_lang(staged_content, rf.lang);
             parse::count_identifiers(&stripped, &mut ident_counts);
             if target_rel_paths.contains(&rf.rel_path)
                 && !is_generated_source(&rf.rel_path, staged_content)
@@ -930,7 +922,7 @@ fn check_dead_code(
         let Ok(content) = fs::read_to_string(&rf.abs_path) else {
             continue;
         };
-        let stripped = parse::strip_for_references(&content, rf.lang.comment_style);
+        let stripped = parse::strip_for_references_lang(&content, rf.lang);
         parse::count_identifiers(&stripped, &mut ident_counts);
         if target_rel_paths.contains(&rf.rel_path) && !is_generated_source(&rf.rel_path, &content) {
             let syms = parse::extract_symbols(&content, rf.lang, &rf.rel_path);
@@ -941,7 +933,7 @@ fn check_dead_code(
     }
 
     for (rel_path, lang, content) in extra_staged_targets {
-        let stripped = parse::strip_for_references(&content, lang.comment_style);
+        let stripped = parse::strip_for_references_lang(&content, lang);
         parse::count_identifiers(&stripped, &mut ident_counts);
         let syms = parse::extract_symbols(&content, lang, &rel_path);
         if !syms.is_empty() {

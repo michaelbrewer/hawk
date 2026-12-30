@@ -1009,6 +1009,93 @@ fn empty_tests_are_still_hawk004_after_assertion_tuning() {
     );
 }
 
+#[test]
+fn review_regressions_keep_true_positives_for_hawk001_hawk004_hawk006() {
+    let hawk001 = TempRepo::new("hawk001_spec_pkg");
+    hawk001.write("package.json", "{\"name\":\"root\"}\n");
+    hawk001.write("src/app.ts", "export function app() { return 1 }\n");
+    hawk001.write(
+        "src/app.spec.ts",
+        "test('app', () => { expect(1).toBe(1) });\n",
+    );
+    hawk001.write("pkg/spec/package.json", "{\"name\":\"specpkg\"}\n");
+    hawk001.write("pkg/spec/index.ts", "export function helper() { return 1 }\n");
+    hawk001.write(
+        "pkg/spec/helper.spec.ts",
+        "test('helper', () => { expect(1).toBe(1) });\n",
+    );
+    hawk001.commit("init spec package");
+    hawk001.write("src/app.ts", "export function app() { return 2 }\n");
+    hawk001.write(
+        "pkg/spec/helper.spec.ts",
+        "test('helper', () => { expect(2).toBe(2) });\n",
+    );
+    let (code, report) = run_hawk(&hawk001.dir, &["--only", "require-tests"]);
+    assert_eq!(code, 1, "a real package named spec must not satisfy root HAWK001: {report}");
+    assert!(finding_codes(&report).contains(&"HAWK001".to_string()));
+
+    let hawk004 = TempRepo::new("hawk004_oneliner_and_helper");
+    hawk004.write(
+        "tests/test_app.py",
+        "def test_empty(): x = 1\ndef test_ok():\n    assert 2 + 2 == 4\n\ndef test_calls_other():\n    test_ok()\n",
+    );
+    hawk004.commit("init python tps");
+    let (code, report) = run_hawk(
+        &hawk004.dir,
+        &["--all", "--no-cache", "--only", "require-assertions"],
+    );
+    assert_eq!(code, 1);
+    let symbols: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "HAWK004")
+        .map(|f| f["symbol"].as_str().unwrap().to_string())
+        .collect();
+    assert!(symbols.contains(&"test_empty".to_string()), "{report}");
+    assert!(symbols.contains(&"test_calls_other".to_string()), "{report}");
+
+    let hawk006 = TempRepo::new("hawk006_scoped_entrypoints");
+    hawk006.write(
+        "app/schema.py",
+        "def upgrade():\n    return 1\n\ndef unused_real():\n    return 2\n",
+    );
+    hawk006.commit("init unused upgrade");
+    let (code, report) = run_hawk(
+        &hawk006.dir,
+        &["--all", "--no-cache", "--only", "dead-code"],
+    );
+    assert_eq!(code, 1);
+    let symbols: Vec<_> = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["symbol"].as_str().unwrap().to_string())
+        .collect();
+    assert!(symbols.contains(&"upgrade".to_string()), "{report}");
+    assert!(symbols.contains(&"unused_real".to_string()), "{report}");
+}
+
+#[test]
+fn framework_assertion_idioms_supertest_cypress_and_next_check() {
+    let repo = TempRepo::new("js_framework_asserts");
+    repo.write(
+        "test/app.test.js",
+        concat!(
+            "const request = require('supertest');\n",
+            "test('supertest', (done) => { request(app).get('/').expect(404, done); });\n",
+            "test('cypress', () => { cy.url().should('include', '/about'); });\n",
+            "test('next check', async () => { await check(async () => page.text(), /ok/); });\n",
+        ),
+    );
+    repo.commit("init js idioms");
+    let (code, report) = run_hawk(
+        &repo.dir,
+        &["--all", "--no-cache", "--only", "require-assertions"],
+    );
+    assert_eq!(code, 0, "framework assertion idioms should pass: {report}");
+}
+
 
 
 

@@ -24,22 +24,32 @@ pub struct DeclaredSymbol {
 
 /// Strips comments while preserving string literals and exact line numbers.
 pub fn strip_comments(src: &str, style: CommentStyle) -> String {
-    strip_inner(src, style, false)
+    strip_inner(src, style, false, false)
 }
 
 /// Strips comments AND string literal contents while preserving exact line numbers.
 /// Preserves identifiers inside quoted strings on annotation/attribute lines (e.g.
 /// `#[serde(default = "fn_name")]`, `@MethodSource("fn_name")`) when counting references.
 pub fn strip_comments_and_strings(src: &str, style: CommentStyle) -> String {
-    strip_inner(src, style, true)
+    strip_inner(src, style, true, false)
 }
 
 /// Like `strip_comments_and_strings`, but keeps quoted tokens on annotation/attribute lines
 /// and HCL/Terraform `variable "..."` declarations so framework string-hooked functions
 /// (Serde defaults, JUnit `@MethodSource`, Spring `@Qualifier`) are counted as referenced.
 pub fn strip_for_references(src: &str, style: CommentStyle) -> String {
-    let no_comments = strip_inner(src, style, false);
-    let stripped = strip_inner(src, style, true);
+    strip_for_references_ex(src, style, false)
+}
+
+/// Same as [`strip_for_references`], but preserves Python f-string interpolations
+/// when `python_fstrings` is true. Other Hash-comment languages treat `f"..."` as a call.
+pub fn strip_for_references_lang(src: &str, lang: &LanguageSpec) -> String {
+    strip_for_references_ex(src, lang.comment_style, lang.id == "python")
+}
+
+fn strip_for_references_ex(src: &str, style: CommentStyle, python_fstrings: bool) -> String {
+    let no_comments = strip_inner(src, style, false, python_fstrings);
+    let stripped = strip_inner(src, style, true, python_fstrings);
     let mut out = String::with_capacity(stripped.len());
     for (nc, st) in no_comments.lines().zip(stripped.lines()) {
         let t = nc.trim_start();
@@ -53,7 +63,7 @@ pub fn strip_for_references(src: &str, style: CommentStyle) -> String {
     out
 }
 
-fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool) -> String {
+fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstrings: bool) -> String {
     let bytes = src.as_bytes();
     let len = bytes.len();
     let mut out = Vec::with_capacity(len);
@@ -126,7 +136,7 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool) -> String {
             && bytes[i + 2] == b
         {
             let q = b;
-            let fstring = python_fstring_at(bytes, i);
+            let fstring = python_fstrings && python_fstring_at(bytes, i);
             for _ in 0..3 {
                 out.push(if blank_strings { b' ' } else { q });
             }
@@ -246,7 +256,7 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool) -> String {
             }
 
             let q = b;
-            let python_fstring = style == CommentStyle::Hash && python_fstring_at(bytes, i);
+            let python_fstring = python_fstrings && python_fstring_at(bytes, i);
             out.push(q);
             i += 1;
             if python_fstring {
@@ -684,7 +694,7 @@ pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
 /// Extracts declared functions/methods for dead-code analysis.
 pub fn extract_symbols(src: &str, lang: &LanguageSpec, rel_path: &str) -> Vec<DeclaredSymbol> {
     let raw_lines: Vec<&str> = src.lines().collect();
-    let stripped = strip_for_references(src, lang.comment_style);
+    let stripped = strip_for_references_lang(src, lang);
     let st_lines: Vec<&str> = stripped.lines().collect();
 
     let mut symbols = Vec::new();
@@ -796,7 +806,8 @@ pub fn extract_symbols(src: &str, lang: &LanguageSpec, rel_path: &str) -> Vec<De
                     // Go exported functions in non-main packages may be library APIs,
                     // still check private funcs; for app files (package main), check all non-main.
                     let is_python_framework_hook = lang.id == "python"
-                        && (name.starts_with("clean_")
+                        && (python_clean_method(line, &name)
+                            || python_admin_hook(rel_path, &name)
                             || ((name == "upgrade" || name == "downgrade")
                                 && (rel_path.contains("alembic/")
                                     || rel_path.contains("migrations/"))));
@@ -908,7 +919,7 @@ fn find_asserting_helpers(st_lines: &[&str], lang: &LanguageSpec) -> Vec<String>
         let Some(name) = helper_name else {
             continue;
         };
-        if lang.keywords.contains(&name) {
+        if lang.keywords.contains(&name) || is_extracted_test_helper_name(&name, lang) {
             continue;
         }
         let body = extract_body(st_lines, idx, lang);
@@ -985,7 +996,8 @@ fn extract_body(lines: &[&str], start_idx: usize, lang: &LanguageSpec) -> String
             out.push('\n');
             // Python signatures may wrap across lines (`def test_x(` ... `) -> None:`).
             // Keep consuming until the signature colon so the real body is visible.
-            let mut in_signature = lang.id == "python" && !lines[start_idx].trim_end().ends_with(':');
+            let mut in_signature =
+                lang.id == "python" && !python_signature_complete(lines[start_idx]);
             for &line in &lines[(start_idx + 1)..] {
                 if line.trim().is_empty() {
                     out.push('\n');
@@ -994,7 +1006,7 @@ fn extract_body(lines: &[&str], start_idx: usize, lang: &LanguageSpec) -> String
                 if in_signature {
                     out.push_str(line);
                     out.push('\n');
-                    if line.trim_end().ends_with(':') {
+                    if python_signature_complete(line) {
                         in_signature = false;
                     }
                     continue;
@@ -1104,6 +1116,45 @@ fn paren_delta(line: &str) -> i32 {
         }
     }
     depth
+}
+
+fn python_signature_complete(line: &str) -> bool {
+    let mut depth = 0i32;
+    for b in line.bytes() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b':' if depth <= 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_extracted_test_helper_name(name: &str, lang: &LanguageSpec) -> bool {
+    match lang.id.as_str() {
+        "python" => name.starts_with("test_"),
+        "go" => {
+            name.starts_with("Test")
+                || name.starts_with("Benchmark")
+                || name.starts_with("Fuzz")
+                || name.starts_with("Example")
+        }
+        // Java/C# helpers are often named test* and are not themselves test cases
+        // unless annotated; keep those eligible as asserting helpers.
+        "java" | "csharp" | "kotlin" => false,
+        _ => name.starts_with("test") || name.starts_with("Test"),
+    }
+}
+
+fn python_clean_method(line: &str, name: &str) -> bool {
+    name.starts_with("clean_")
+        && (line.contains("(self") || line.contains("( self"))
+}
+
+fn python_admin_hook(rel_path: &str, name: &str) -> bool {
+    matches!(name, "lookups" | "queryset")
+        && (rel_path.ends_with("admin.py") || rel_path.contains("/admin/"))
 }
 
 fn python_fstring_at(bytes: &[u8], quote_idx: usize) -> bool {
@@ -1263,10 +1314,34 @@ const csvRow = (cells) => cells.map(csvCell).join(',');
     #[test]
     fn python_fstring_interpolations_count_as_references() {
         let src = "version = _get_werkzeug_version()\nagent = f\"Werkzeug/{_get_werkzeug_version()}\"\n";
-        let stripped = strip_for_references(src, CommentStyle::Hash);
+        let cfg = crate::config::Config::default();
+        let registry = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let lang = registry.for_path(std::path::Path::new("app.py")).unwrap();
+        let stripped = strip_for_references_lang(src, lang);
         let mut counts = HashMap::new();
         count_identifiers(&stripped, &mut counts);
         assert_eq!(counts.get("_get_werkzeug_version").copied(), Some(2));
+    }
+
+    #[test]
+    fn ruby_f_prefix_string_does_not_count_as_python_fstring() {
+        let src = "def unused_widget\n  1\nend\nmsg = f\"hello {unused_widget}\"\n";
+        let stripped = strip_for_references(src, CommentStyle::Hash);
+        let mut counts = HashMap::new();
+        count_identifiers(&stripped, &mut counts);
+        assert_eq!(counts.get("unused_widget").copied(), Some(1));
+    }
+
+    #[test]
+    fn python_oneliner_test_body_does_not_absorb_next_test() {
+        let cfg = crate::config::Config::default();
+        let registry = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let lang = registry.for_path(std::path::Path::new("tests/test_app.py")).unwrap();
+        let src = "def test_empty(): x = 1\ndef test_ok():\n    assert 2 + 2 == 4\n";
+        let tests = extract_tests(src, lang);
+        assert_eq!(tests.len(), 2, "{tests:?}");
+        assert!(!tests[0].has_assertion, "one-liner empty test must stay assertion-free: {tests:?}");
+        assert!(tests[1].has_assertion);
     }
 
     #[test]
