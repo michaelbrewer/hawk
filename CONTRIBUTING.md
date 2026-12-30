@@ -56,7 +56,7 @@ Examples:
 
 ## Adding a Structured Plugin Preset
 
-External analyzers are opt-in via `[[plugins]]` in `.hawk.toml` and execute strictly **argv-only** (never via a shell) in [src/plugins.rs](src/plugins.rs):
+External analyzers are opt-in via `[[plugins]]` in `.hawk.toml` and execute strictly **argv-only** (never via a shell) in [src/plugins.rs](src/plugins.rs). Diff scans also run installed `ruff` and `ty` (and configured pyright/mypy/bandit/vulture) through `src/analyzers.rs`, reporting only findings that are new versus the base and skipping any tool that is not on `PATH`:
 
 1. Add a `PluginPreset` entry to `BUILTIN_PRESETS` (name, command, default args, languages, `PluginFormat`, description).
 2. Reuse `PluginFormat::Sarif` whenever the tool supports SARIF output; otherwise add a JSON parser returning `Finding` values using the canonical schema (`src/report.rs`).
