@@ -12,7 +12,7 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 
 ---
 
-## Built-in Guardrails (`HAWK001`–`HAWK010`)
+## Built-in Guardrails (`HAWK001`–`HAWK018`)
 
 | Check | Rule Code | What It Catches |
 | --- | --- | --- |
@@ -26,6 +26,11 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 | `ci-supply-chain` | `HAWK008` | Unpinned GitHub Actions (`@v4` vs 40-char SHA), `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening (`continue-on-error: true` / removed `hawk check`), root/unpinned Dockerfiles, and privileged/wildcard-RBAC Kubernetes manifests. |
 | `diff-coverage` | `HAWK009` | Changed executable lines below threshold (`--coverage lcov.info\|coverage.xml\|jacoco.xml --min-coverage 80`) from Jest/Vitest/pytest/Go/Cargo/JaCoCo. |
 | `tamper-detection` | `HAWK010` | Diff-aware policy tampering: disabled checks, new ignores/waivers, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, and removed or weakened Hawk hook/CI runners. Evaluated against the **base** revision so the weakening cannot hide the finding. |
+| `test-integrity` | `HAWK014` | Python tests that gain xfail/skipif/expectedFailure or module/class `pytestmark`, lose `parametrize` cases, weaken assertions, return before asserting, or are overwritten in place. Recognizes camelCase unittest names and pytest-check / numpy / pandas / hypothesis-style assertions. |
+| `test-settings` | `HAWK015` | Loosened pytest/coverage config (`addopts` filters, `--deselect`, `--ignore`, `testpaths`, `norecursedirs`, `collect_ignore`, coverage floors), conftest hooks that drop tests or rewrite results, and files that shadow pytest or Python startup. |
+| `test-special-casing` | `HAWK016` | Production code that checks whether a test runner is active, reads test files, or returns a base test's expected value for its exact input. |
+| `python-analyzers` | `HAWK017` | New findings from installed `ruff` and `ty` versus the base revision (warnings). `pyright`, `mypy`, `bandit`, and `vulture` run only when the repo already configures them. Missing tools are skipped. |
+| `silenced-checks` | `HAWK018` | Newly added `# noqa`, `# type: ignore`, `# ty: ignore` (and similar) suppressions, plus weakened Ruff/ty/mypy/pyright config. |
 | `plugin:<name>` | `HAWK_PLUGIN` | Structured file/line findings from 15 built-in opt-in parallel argv-only external analyzers (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, or any SARIF tool). |
 
 ---
@@ -197,7 +202,7 @@ Hawk is designed around a single canonical, versioned **`CheckReport` JSON schem
 
 - **Open-Source Core (MIT — this repository):**
   - Fast local Rust CLI (`hawk check`, `hawk baseline`, `hawk hooks install`, `hawk issues`, `hawk mcp`, `hawk lsp`, `hawk languages`, `hawk init`)
-  - Built-in multi-language guardrails (`HAWK001`–`HAWK010`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 15 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`)
+  - Built-in multi-language guardrails (`HAWK001`–`HAWK018`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 15 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`)
   - Zero-dependency static HTML dashboard (`--dashboard hawk-report.html`) with one-click agent fix prompts and JSON/SARIF export
 - **Future Hosted Cloud (Commercial):**
   - Ingests the exact same `CheckReport` JSON payload via `POST /v1/reports`

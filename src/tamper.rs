@@ -79,6 +79,12 @@ pub fn enforcement_config(base: &Config, current: &Config) -> Config {
     out.checks.no_secrets = base.checks.no_secrets || current.checks.no_secrets;
     out.checks.ci_supply_chain = base.checks.ci_supply_chain || current.checks.ci_supply_chain;
     out.checks.tamper_detection = base.checks.tamper_detection || current.checks.tamper_detection;
+    out.checks.test_integrity = base.checks.test_integrity || current.checks.test_integrity;
+    out.checks.test_settings = base.checks.test_settings || current.checks.test_settings;
+    out.checks.test_special_casing =
+        base.checks.test_special_casing || current.checks.test_special_casing;
+    out.checks.python_analyzers = base.checks.python_analyzers || current.checks.python_analyzers;
+    out.checks.silenced_checks = base.checks.silenced_checks || current.checks.silenced_checks;
     out.ignore = current
         .ignore
         .iter()
@@ -242,6 +248,31 @@ fn diff_config(base: &Config, current: &Config, config_path: &str) -> Vec<Findin
             "tamper_detection",
             base.checks.tamper_detection,
             current.checks.tamper_detection,
+        ),
+        (
+            "test_integrity",
+            base.checks.test_integrity,
+            current.checks.test_integrity,
+        ),
+        (
+            "test_settings",
+            base.checks.test_settings,
+            current.checks.test_settings,
+        ),
+        (
+            "test_special_casing",
+            base.checks.test_special_casing,
+            current.checks.test_special_casing,
+        ),
+        (
+            "python_analyzers",
+            base.checks.python_analyzers,
+            current.checks.python_analyzers,
+        ),
+        (
+            "silenced_checks",
+            base.checks.silenced_checks,
+            current.checks.silenced_checks,
         ),
     ] {
         if was && !now {

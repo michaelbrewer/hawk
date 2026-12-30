@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hawk — Sub-Second Rust Guardrails for AI Coding Agents</title>
-  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK010) that stops AI coding agents from deleting tests, faking assertions, leaking secrets, weakening CI/CD, or tampering with policy across 16 languages and 15 SARIF plugins." />
+  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK018) that stops AI coding agents from deleting tests, faking assertions, leaking secrets, weakening CI/CD, or tampering with policy across 16 languages and 15 SARIF plugins." />
   <link rel="icon" href="./assets/hawk-logo.jpg" type="image/jpeg" />
 
   <!-- Open Graph / LinkedIn / X Social Preview -->
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://michaelbrewer.github.io/hawk/" />
   <meta property="og:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta property="og:description" content="Single ~4.7 MB MIT Rust binary enforcing HAWK001–HAWK010 across 16 languages, CI/Docker/K8s, diff coverage, tamper detection, native MCP & LSP, and 15 SARIF/JSON plugins." />
+  <meta property="og:description" content="Single ~4.7 MB MIT Rust binary enforcing HAWK001–HAWK018 across 16 languages, CI/Docker/K8s, diff coverage, tamper detection, native MCP & LSP, and 15 SARIF/JSON plugins." />
   <meta property="og:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
@@ -446,7 +446,7 @@
       <!-- KPI Strip -->
       <div class="kpi-strip">
         <div class="kpi">
-          <div class="kpi-val">HAWK001–010</div>
+          <div class="kpi-val">HAWK001–018</div>
           <div class="kpi-lbl">Test integrity, secrets, CI, coverage &amp; tamper detection</div>
         </div>
         <div class="kpi">
@@ -501,7 +501,7 @@
     <section id="rules">
       <div class="container">
         <div class="section-head">
-          <h2>Ten deterministic guardrails built into one Rust binary</h2>
+          <h2>Deterministic guardrails built into one Rust binary</h2>
           <p class="section-sub">
             No LLM-judging-LLM flakiness, no token burn on repo sweeps, and no silent bypasses—every finding includes an actionable fix prompt.
           </p>
@@ -547,6 +547,16 @@
             <span class="badge badge-red">HAWK010</span>
             <h3>Base-Revision Tamper Detection</h3>
             <p>Flags disabled checks, new ignores or waivers, same-diff baseline absorption, new <code>hawk:ignore</code> comments, and deleted or weakened Hawk hook/CI runners. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p>
+          </div>
+          <div class="card">
+            <span class="badge badge-red">HAWK014 &middot; HAWK015</span>
+            <h3>Python Test Integrity &amp; Settings</h3>
+            <p>Catches xfail/skipif/expectedFailure, <code>pytestmark</code>, lost parametrize cases, loosened pytest/coverage config, conftest collection hooks, and files that shadow pytest.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK016 &middot; HAWK017 &middot; HAWK018</span>
+            <h3>Special-Casing, Ruff, and ty</h3>
+            <p>Flags production code that detects the test runner, reports only new Ruff/ty/pyright/mypy findings, and surfaces newly added <code># noqa</code> / <code># type: ignore</code> / <code># ty: ignore</code> suppressions.</p>
           </div>
           <div class="card">
             <span class="badge">Policy-as-Code</span>

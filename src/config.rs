@@ -25,6 +25,11 @@ pub struct ChecksConfig {
     pub no_secrets: bool,
     pub ci_supply_chain: bool,
     pub tamper_detection: bool,
+    pub test_integrity: bool,
+    pub test_settings: bool,
+    pub test_special_casing: bool,
+    pub python_analyzers: bool,
+    pub silenced_checks: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -102,6 +107,11 @@ impl Default for ChecksConfig {
             no_secrets: true,
             ci_supply_chain: true,
             tamper_detection: true,
+            test_integrity: true,
+            test_settings: true,
+            test_special_casing: true,
+            python_analyzers: true,
+            silenced_checks: true,
         }
     }
 }
@@ -171,6 +181,11 @@ dead_code = true
 no_secrets = true
 ci_supply_chain = true
 tamper_detection = true
+test_integrity = true
+test_settings = true
+test_special_casing = true
+python_analyzers = true
+silenced_checks = true
 
 # Policy-as-code for gradual legacy migration (off | warn | error):
 # [policy]

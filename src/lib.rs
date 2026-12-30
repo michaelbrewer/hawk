@@ -1,3 +1,4 @@
+pub mod analyzers;
 pub mod cache;
 pub mod checks;
 pub mod ci_sec;
@@ -7,6 +8,7 @@ pub mod dashboard;
 pub mod fix;
 pub mod git;
 pub mod hooks;
+pub mod integrity;
 pub mod issues;
 pub mod lang;
 pub mod lsp;
@@ -17,6 +19,7 @@ pub mod policy;
 pub mod report;
 pub mod sarif;
 pub mod secrets;
+pub mod special;
 pub mod tamper;
 pub mod wizard;
 
