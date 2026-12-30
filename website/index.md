@@ -73,6 +73,7 @@ hide:
         <div class="hawk-card"><span class="hawk-badge">HAWK009</span><h3>Diff line coverage</h3><p>Ingests LCOV, Cobertura XML, or JaCoCo XML to verify newly added lines actually executed.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK010</span><h3>Base-revision tamper detection</h3><p>Flags disabled checks, new ignores or waivers, same-diff baseline absorption, new <code>hawk:ignore</code> comments, and deleted or weakened Hawk hook/CI runners. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK_PLUGIN</span><h3>SARIF / JSON plugins</h3><p>Runs opt-in external analyzers in parallel via argv only and normalizes findings into one report and offline HTML dashboard.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">Policy-as-Code</span><h3>Legacy ratcheting and waivers</h3><p><code>hawk baseline</code> snapshots legacy debt so PRs block only new violations. Path-scoped <code>[[policy.overrides]]</code> enforce strict <code>YYYY-MM-DD</code> expiring waivers.</p></div>
       </div>
     </div>
   </section>
@@ -98,6 +99,24 @@ hide:
         <div class="hawk-pill">Terraform / HCL <span>OpenTofu</span></div>
         <div class="hawk-pill">Bash / Shell <span>BATS</span></div>
         <div class="hawk-pill">PowerShell <span>Pester</span></div>
+      </div>
+      <p class="hawk-sub" style="margin-top: 22px;">Built-in opt-in plugin presets</p>
+      <div class="hawk-pills">
+        <div class="hawk-pill">ruff <span>Python JSON</span></div>
+        <div class="hawk-pill">oxlint <span>TS/JS JSON</span></div>
+        <div class="hawk-pill">golangci-lint <span>Go SARIF</span></div>
+        <div class="hawk-pill">pmd <span>Java SARIF</span></div>
+        <div class="hawk-pill">detekt <span>Kotlin SARIF</span></div>
+        <div class="hawk-pill">phpstan <span>PHP SARIF</span></div>
+        <div class="hawk-pill">swiftlint <span>Swift SARIF</span></div>
+        <div class="hawk-pill">tflint <span>Terraform SARIF</span></div>
+        <div class="hawk-pill">checkov <span>IaC SARIF</span></div>
+        <div class="hawk-pill">trivy <span>Vuln/IaC SARIF</span></div>
+        <div class="hawk-pill">zizmor <span>GHA SARIF</span></div>
+        <div class="hawk-pill">wiz <span>Wiz CLI SARIF</span></div>
+        <div class="hawk-pill">shellcheck <span>Bash JSON</span></div>
+        <div class="hawk-pill">hadolint <span>Docker JSON</span></div>
+        <div class="hawk-pill">sqruff <span>SQL JSON</span></div>
       </div>
     </div>
   </section>
@@ -142,6 +161,17 @@ hide:
           </ul>
         </div>
       </div>
+    </div>
+  </section>
+
+  <section class="hawk-section">
+    <div class="hawk-wrap hawk-pills">
+      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk">GitHub</a>
+      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk/blob/main/SECURITY.md">Security</a>
+      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk/blob/main/CHANGELOG.md">Changelog</a>
+      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk/blob/main/ROADMAP.md">Roadmap</a>
+      <a class="hawk-pill" href="adr/">ADRs</a>
     </div>
   </section>
 </div>

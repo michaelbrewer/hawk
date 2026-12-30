@@ -29,7 +29,7 @@
 {% endblock %}
 
 {% block htmltitle %}
-  {% if page and page.url == "." and page.meta and page.meta.title %}
+  {% if page and page.meta and page.meta.title and page.canonical_url == config.site_url %}
     <title>{{ page.meta.title }}</title>
   {% else %}
     {{ super() }}

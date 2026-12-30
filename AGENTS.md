@@ -10,6 +10,12 @@ If a change affects install steps, CLI flags, rule codes, hooks, CI templates, c
 - Install, quick start, rules, integrations, configuration: `website/*.md`
 - Architecture decisions: `docs/adr/` (published through the `website/adr` symlink)
 
-Do not treat `docs/index.html` as the live site after the Zensical migration. Keep rule codes in `website/rules.md` aligned with `src/sarif.rs`. Preview with `zensical serve` and verify with `zensical build --strict`.
+Do not treat `docs/index.html` as the live site after the Zensical migration. If a concurrent change still lands on `docs/index.html`, port it with this map:
+
+- Hero, KPI strip, demo, rule cards, languages, agents, open-core: `website/index.md`
+- Rule behavior and codes: `website/rules.md`
+- Hooks, CI, MCP, LSP: `website/integrations.md`
+
+Keep rule codes in `website/rules.md` aligned with `src/sarif.rs`. Preview with `zensical serve` and verify with `zensical build --strict`.
 
 Internal launch material in `docs/LAUNCH_KIT.md` and `docs/BRAND_KIT.md` stays unpublished.

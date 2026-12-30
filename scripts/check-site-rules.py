@@ -21,7 +21,7 @@ def main() -> int:
         print(f"no built-in HAWK rule codes found in {SARIF}", file=sys.stderr)
         return 1
 
-    missing = [code for code in codes if code not in rules]
+    missing = [code for code in codes if re.search(rf"\b{code}\b", rules) is None]
     if missing:
         print(
             "website/rules.md is missing built-in rule codes: " + ", ".join(missing),

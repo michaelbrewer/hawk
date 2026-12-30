@@ -6,11 +6,11 @@ on:
     paths:
       - "website/**"
       - "docs/adr/**"
+      - "docs/assets/**"
       - "overrides/**"
       - "zensical.toml"
       - "src/sarif.rs"
-      - "scripts/check-site-rules.py"
-      - "scripts/test_check_site_rules.py"
+      - "scripts/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
