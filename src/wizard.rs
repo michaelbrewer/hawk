@@ -413,17 +413,14 @@ fn is_executable(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
-        true
+        meta.is_file()
     }
 }
 
@@ -590,6 +587,7 @@ mod tests {
 
         let path_var = dir.path().as_os_str();
         assert!(binary_in_path_var("mock-hawk-tool", Some(path_var)));
+        assert!(!is_executable(dir.path()));
         assert!(!binary_in_path_var("missing-tool", Some(path_var)));
         assert!(!binary_in_path_var("mock-hawk-tool", None));
         assert!(!binary_in_path_var("", Some(path_var)));
