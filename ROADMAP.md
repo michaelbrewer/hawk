@@ -53,3 +53,4 @@ Hawk CLI stays MIT-licensed, local-first, and free forever. Commercial governanc
 - [ADR 0005 — Zero-Dependency Incremental Cache, Stdio LSP, and Regex CI Supply-Chain Checks](docs/adr/0005-incremental-cache-lsp-and-ci-supply-chain.md)
 - [ADR 0006 — Optional Cargo Feature Gate for Future Tree-Sitter AST Call Graphs](docs/adr/0006-optional-ast-feature-gate.md)
 - [ADR 0007 — Base-Revision Tamper Detection for Agent-Edited Policy](docs/adr/0007-base-revision-tamper-detection.md)
+- [ADR 0008 — Python Integrity Inventory Without Embedding Ruff's Parser](docs/adr/0008-python-integrity-inventory-and-external-analyzers.md)

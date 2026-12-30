@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hawk — Sub-Second Rust Guardrails for AI Coding Agents</title>
-  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK013) that stops AI coding agents from deleting tests, leaking secrets, exposing backends, or running destructive commands across 16 languages and 15 SARIF plugins." />
+  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK018) that stops AI coding agents from deleting tests, leaking secrets, exposing backends, or running destructive commands across 16 languages and 15 SARIF plugins." />
   <link rel="icon" href="./assets/hawk-logo.jpg" type="image/jpeg" />
 
   <!-- Open Graph / LinkedIn / X Social Preview -->
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://michaelbrewer.github.io/hawk/" />
   <meta property="og:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta property="og:description" content="Single MIT Rust binary enforcing HAWK001–HAWK013 across 16 languages, builder secret/backend protections, destructive-command hooks, CI/Docker/K8s, native MCP & LSP, and 15 SARIF/JSON plugins." />
+  <meta property="og:description" content="Single MIT Rust binary enforcing HAWK001–HAWK018 across 16 languages, builder secret/backend protections, destructive-command hooks, CI/Docker/K8s, native MCP & LSP, and 15 SARIF/JSON plugins." />
   <meta property="og:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
@@ -446,7 +446,7 @@
       <!-- KPI Strip -->
       <div class="kpi-strip">
         <div class="kpi">
-          <div class="kpi-val">HAWK001–013</div>
+          <div class="kpi-val">HAWK001–018</div>
           <div class="kpi-lbl">Tests, secrets, backend exposure, CI &amp; coverage</div>
         </div>
         <div class="kpi">
@@ -564,6 +564,16 @@
             <p>Errors on likely typosquats using an offline popular-package list. Ordinary new dependencies stay quiet. No registry lookup and no telemetry.</p>
           </div>
           <div class="card">
+            <span class="badge badge-red">HAWK014 &middot; HAWK015</span>
+            <h3>Python Test Integrity &amp; Settings</h3>
+            <p>Catches xfail/skipif/expectedFailure, <code>pytestmark</code>, lost parametrize cases, loosened pytest/coverage config, conftest collection hooks, and files that shadow pytest.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK016 &middot; HAWK017 &middot; HAWK018</span>
+            <h3>Special-Casing, Ruff, and ty</h3>
+            <p>Flags production code that detects the test runner, reports only new Ruff/ty/pyright/mypy findings, and surfaces newly added <code># noqa</code> / <code># type: ignore</code> / <code># ty: ignore</code> suppressions.</p>
+          </div>
+          <div class="card">
             <span class="badge">Policy-as-Code</span>
             <h3>Legacy Ratcheting &amp; Waivers</h3>
             <p><code>hawk baseline</code> snapshots legacy debt so PRs block only new violations. Path-scoped <code>[[policy.overrides]]</code> enforce strict <code>YYYY-MM-DD</code> expiring waivers.</p>
@@ -673,7 +683,7 @@
             <span class="badge badge-green">MIT License &middot; Free Forever</span>
             <h3>Hawk CLI (This Repository)</h3>
             <ul>
-              <li>Full <code>HAWK001</code>–<code>HAWK013</code> engine across 16 languages</li>
+              <li>Full <code>HAWK001</code>–<code>HAWK018</code> engine across 16 languages</li>
               <li>Incremental <code>.hawk/cache.json</code> &amp; 15 SARIF/JSON presets</li>
               <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
               <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>

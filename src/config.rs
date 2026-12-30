@@ -28,6 +28,11 @@ pub struct ChecksConfig {
     pub backend_exposure: bool,
     pub agent_config: bool,
     pub dependency_review: bool,
+    pub test_integrity: bool,
+    pub test_settings: bool,
+    pub test_special_casing: bool,
+    pub python_analyzers: bool,
+    pub silenced_checks: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -108,6 +113,11 @@ impl Default for ChecksConfig {
             backend_exposure: true,
             agent_config: true,
             dependency_review: true,
+            test_integrity: true,
+            test_settings: true,
+            test_special_casing: true,
+            python_analyzers: true,
+            silenced_checks: true,
         }
     }
 }
@@ -180,6 +190,11 @@ tamper_detection = true
 backend_exposure = true
 agent_config = true
 dependency_review = true
+test_integrity = true
+test_settings = true
+test_special_casing = true
+python_analyzers = true
+silenced_checks = true
 
 # Policy-as-code for gradual legacy migration (off | warn | error):
 # [policy]

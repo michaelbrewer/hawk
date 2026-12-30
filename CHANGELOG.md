@@ -13,6 +13,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`HAWK013` (`dependency-review`):** diff-aware **errors** for offline typosquat names. Ordinary newly added packages are not flagged. No registry lookup.
 - **Destructive-command pre-tool guard:** `hawk hook-pretool` asks on Claude, Cursor, and Copilot, and denies on Grok, Codex, and Gemini, for `git reset --hard`, `git clean`, force push, recursive deletes outside the project, and forced schema/database resets. Hosts whose docs only guarantee `deny` do not return `ask`, because an unrecognized decision can fail open. Documented as a pattern-matching guardrail, not a sandbox.
 - **`HAWK010`:** flag removal of `hawk hook-pretool` from watched hook files.
+- **`HAWK014` (`test-integrity`):** Python inventory diff for xfail/skipif/expectedFailure, module and class `pytestmark`, lost `parametrize` cases and per-case marks, camelCase unittest names, extra assertion styles (pytest-check, numpy/pandas testing), weakened exception assertions, early returns before assertions, and tests overwritten in place. The inventory model is language-agnostic so Java, C#, Go, and TypeScript can reuse it later.
+- **`HAWK015` (`test-settings`):** flags loosened pytest/coverage config (`addopts` filters, `--deselect`, `--ignore`, `testpaths`, `norecursedirs`, `collect_ignore`, coverage floors), conftest hooks that drop tests or rewrite results, and files that shadow pytest or interpreter startup (`pytest.py`, `sitecustomize.py`, `.pth`).
+- **`HAWK016` (`test-special-casing`):** flags added production code that checks whether a test runner is active, reads test files, or returns a base test's expected value for its exact input.
+- **`HAWK017` (`python-analyzers`):** runs installed `ruff` and `ty` (and `pyright`/`mypy`/`bandit`/`vulture` when the repo already configures them) and reports only findings that are new versus the base, as warnings. Missing tools are skipped.
+- **`HAWK018` (`silenced-checks`):** flags newly added `# noqa` / `# type: ignore` / `# ty: ignore` (and similar) suppressions and weakened Ruff/ty/mypy/pyright config.
+- ADR 0008 records why Hawk does not embed Ruff's parser crates by default.
 
 ### Fixed
 - **HAWK002:** recognize renamed or retitled tests by body similarity instead of reporting them as deletions. Real deletions, including unmatched test-file removals, still fail.
@@ -25,6 +31,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Grok hooks:** write live rules to `.grok/rules/hawk.md` (the Terminal UI discovery path). Document that Terminal UI `Stop` is passive; enforce via `PreToolUse` deny of `git commit`/`git push` against the working tree, set `failClosed` on that hook, and install a Cursor-style `stop` hook for Agents Window / Grok Build desktop.
 - **Review follow-ups:** keep HAWK001 from treating a bare filename stem or a `do not modify` comment as coverage/generated; count Cypress `.contains(` only in Cypress sources; ignore helper names that a test rebinds locally; quiet library exports only on package entry files; scope `node:assert` hints to the current package.
 - **Destructive-command guard:** treat Unix absolute paths such as `/tmp/outside` as outside the project on Windows, where `Path::is_absolute` is false for those paths.
+
+### Deferred
+- Running pytest / comparing JUnit results stays out of scope.
 
 ## [0.2.0] - 2026-12-30
 

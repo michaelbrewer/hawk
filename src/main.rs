@@ -26,7 +26,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Run guardrail checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review)
+    /// Run guardrail checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks)
     Check {
         /// Repository or directory path to scan
         #[arg(default_value = ".")]
@@ -44,7 +44,7 @@ enum Commands {
         #[arg(long)]
         all: bool,
 
-        /// Run only specific checks (comma-separated: require-tests,no-removed-tests,require-assertions,dead-code,no-secrets,ci-supply-chain,tamper-detection,backend-exposure,agent-config,dependency-review)
+        /// Run only specific checks (comma-separated: require-tests,no-removed-tests,require-assertions,dead-code,no-secrets,ci-supply-chain,tamper-detection,backend-exposure,agent-config,dependency-review,test-integrity,test-settings,test-special-casing,python-analyzers,silenced-checks)
         #[arg(long, value_delimiter = ',')]
         only: Option<Vec<String>>,
 
