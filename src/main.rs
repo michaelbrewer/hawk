@@ -216,8 +216,8 @@ enum Commands {
     #[command(name = "hook-stop", hide = true)]
     HookStop {
         /// Agent protocol to speak on stdout (`claude`, `cursor`, `grok`, `codex`, `gemini`, `copilot`, `antigravity`)
-        #[arg(long)]
-        agent: String,
+        #[arg(long, value_enum)]
+        agent: hooks::StopAgent,
 
         /// Optional path to scan (defaults to cwd or hook payload cwd)
         #[arg(default_value = ".")]
@@ -228,8 +228,8 @@ enum Commands {
     #[command(name = "hook-pretool", hide = true)]
     HookPretool {
         /// Agent protocol to speak on stdout (currently `grok`)
-        #[arg(long)]
-        agent: String,
+        #[arg(long, value_enum)]
+        agent: hooks::StopAgent,
 
         /// Optional path to scan (defaults to cwd or hook payload cwd)
         #[arg(default_value = ".")]
@@ -681,18 +681,11 @@ fn main() -> ExitCode {
             run_stop_hook(hooks::StopAgent::Antigravity, path)
         }
 
-        Commands::HookStop { agent, path } => match hooks::StopAgent::parse(&agent) {
-            Ok(parsed) => run_stop_hook(parsed, path),
-            Err(e) => {
-                eprintln!("hawk error: {e}");
-                println!("{{}}");
-                ExitCode::SUCCESS
-            }
-        },
+        Commands::HookStop { agent, path } => run_stop_hook(agent, path),
 
         Commands::HookPretool { agent, path } => {
-            if agent != "grok" {
-                eprintln!("hawk error: unknown hook-pretool agent `{agent}` (expected grok)");
+            if agent != hooks::StopAgent::Grok {
+                eprintln!("hawk error: hook-pretool currently supports only --agent grok");
                 println!("{{}}");
                 return ExitCode::SUCCESS;
             }
@@ -716,7 +709,7 @@ fn run_stop_hook(agent: hooks::StopAgent, path: PathBuf) -> ExitCode {
     let mut stdin_buf = String::new();
     let _ = io::stdin().read_to_string(&mut stdin_buf);
     let Some(report) = run_hook_check(&stdin_buf, path, false) else {
-        println!("{}", hooks::stop_fail_open_response(agent));
+        println!("{}", hooks::stop_fail_open_response());
         return ExitCode::SUCCESS;
     };
     println!(

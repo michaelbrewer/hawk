@@ -801,57 +801,39 @@ fn hook_stop_adapters_emit_continue_payloads_on_findings() {
     assert!(repo.dir.join(".gemini/settings.json").exists());
     assert!(repo.dir.join(".github/hooks/hawk.json").exists());
 
-    let claude = Command::new(env!("CARGO_BIN_EXE_hawk"))
-        .args(["hook-stop", "--agent", "claude"])
-        .arg(&repo.dir)
-        .current_dir(&repo.dir)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn claude hook");
-    {
-        use std::io::Write;
-        let mut child = claude;
-        child
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(br#"{"stop_hook_active":false}"#)
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            stdout.contains("\"decision\":\"block\"") || stdout.contains("\"decision\": \"block\""),
-            "claude hook stdout: {stdout}"
-        );
-        assert!(stdout.contains("Fix:"), "claude hook missing fix prompt: {stdout}");
-    }
+    let claude = run_hook_stop(&repo, "claude", r#"{"stop_hook_active":false}"#);
+    assert!(
+        claude.contains("\"decision\":\"block\"") || claude.contains("\"decision\": \"block\""),
+        "claude hook stdout: {claude}"
+    );
+    assert!(claude.contains("Fix:"), "claude hook missing fix prompt: {claude}");
 
-    let mut cursor = Command::new(env!("CARGO_BIN_EXE_hawk"))
-        .args(["hook-stop", "--agent", "cursor"])
+    let cursor = run_hook_stop(&repo, "cursor", r#"{"status":"completed","loop_count":0}"#);
+    assert!(
+        cursor.contains("followup_message"),
+        "cursor hook stdout: {cursor}"
+    );
+}
+
+fn run_hook_stop(repo: &TempRepo, agent: &str, stdin_json: &str) -> String {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .args(["hook-stop", "--agent", agent])
         .arg(&repo.dir)
         .current_dir(&repo.dir)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .spawn()
-        .expect("spawn cursor hook");
-    {
-        use std::io::Write;
-        cursor
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(br#"{"status":"completed","loop_count":0}"#)
-            .unwrap();
-        let out = cursor.wait_with_output().unwrap();
-        assert!(out.status.success());
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            stdout.contains("followup_message"),
-            "cursor hook stdout: {stdout}"
-        );
-    }
+        .expect("spawn hook-stop");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(stdin_json.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
 

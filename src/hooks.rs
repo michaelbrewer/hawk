@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const HAWK_STOP_MARKERS: &[&str] = &[
+const HAWK_HOOK_COMMAND_MARKERS: &[&str] = &[
     "hawk check",
     "hawk hook-stop",
     "hawk hook-antigravity-stop",
@@ -17,7 +17,8 @@ const GROK_STOP_CMD: &str = "hawk hook-stop --agent grok";
 const GROK_PRETOOL_CMD: &str = "hawk hook-pretool --agent grok";
 const CODEX_STOP_CMD: &str = "hawk hook-stop --agent codex";
 const GEMINI_STOP_CMD: &str = "hawk hook-stop --agent gemini";
-const COPILOT_STOP_CMD: &str = "hawk hook-stop --agent copilot";
+const COPILOT_STOP_CMD: &str = "sh -c 'if command -v hawk >/dev/null 2>&1; then hawk hook-stop --agent copilot; elif [ -x \"$HOME/.local/bin/hawk\" ]; then \"$HOME/.local/bin/hawk\" hook-stop --agent copilot; else echo \"{}\"; fi'";
+const COPILOT_SESSION_START_CMD: &str = "sh -c 'if command -v hawk >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/hawk\" ]; then exit 0; fi; TARGET=x86_64-unknown-linux-gnu; ARCHIVE=hawk-${TARGET}.tar.gz; BASE_URL=https://github.com/michaelbrewer/hawk/releases/latest/download; DL_DIR=$(mktemp -d); curl -fsSL \"$BASE_URL/$ARCHIVE\" -o \"$DL_DIR/$ARCHIVE\" && curl -fsSL \"$BASE_URL/SHA256SUMS.txt\" -o \"$DL_DIR/SHA256SUMS.txt\" && EXPECTED=$(awk -v f=\"$ARCHIVE\" \"\\$2 == f || \\$2 == \\\"*\\\" f { print \\$1; exit }\" \"$DL_DIR/SHA256SUMS.txt\") && ACTUAL=$(sha256sum \"$DL_DIR/$ARCHIVE\" | awk \"{print \\$1}\") && [ -n \"$EXPECTED\" ] && [ \"$EXPECTED\" = \"$ACTUAL\" ] && tar -xzf \"$DL_DIR/$ARCHIVE\" -C \"$DL_DIR\" && mkdir -p \"$HOME/.local/bin\" && install -m 755 \"$DL_DIR/hawk\" \"$HOME/.local/bin/hawk\"; rm -rf \"$DL_DIR\"'";
 const ANTIGRAVITY_STOP_CMD: &str = "hawk hook-antigravity-stop";
 
 /// Cursor stop hooks default to five automatic follow-ups per script.
@@ -36,7 +37,7 @@ pub enum HookTarget {
     Copilot,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum StopAgent {
     Antigravity,
     Claude,
@@ -45,23 +46,6 @@ pub enum StopAgent {
     Codex,
     Gemini,
     Copilot,
-}
-
-impl StopAgent {
-    pub fn parse(name: &str) -> Result<Self, String> {
-        match name {
-            "antigravity" => Ok(Self::Antigravity),
-            "claude" => Ok(Self::Claude),
-            "cursor" => Ok(Self::Cursor),
-            "grok" => Ok(Self::Grok),
-            "codex" => Ok(Self::Codex),
-            "gemini" => Ok(Self::Gemini),
-            "copilot" => Ok(Self::Copilot),
-            other => Err(format!(
-                "unknown hook agent `{other}` (expected antigravity, claude, cursor, grok, codex, gemini, or copilot)"
-            )),
-        }
-    }
 }
 
 /// Install or idempotently update AI agent and Git guardrail hooks under `root`.
@@ -99,6 +83,8 @@ struct StopHookInput {
     execution_num: u64,
     #[serde(default, alias = "loopCount")]
     loop_count: u64,
+    #[serde(default, alias = "stopHookActive")]
+    stop_hook_active: bool,
     #[serde(default)]
     status: Option<String>,
 }
@@ -160,7 +146,7 @@ pub fn format_stop_response(agent: StopAgent, stdin_json: &str, report: &CheckRe
 }
 
 /// Allow payload used when the adapter cannot run `hawk check`.
-pub fn stop_fail_open_response(_agent: StopAgent) -> &'static str {
+pub fn stop_fail_open_response() -> &'static str {
     "{}"
 }
 
@@ -228,14 +214,13 @@ fn should_allow_stop(agent: StopAgent, stdin_json: &str) -> bool {
             let aborted = matches!(input.status.as_deref(), Some("aborted") | Some("error"));
             aborted || input.loop_count >= CURSOR_LOOP_LIMIT
         }
-        // Claude, Grok, Codex, Gemini, and Copilot expose a boolean continuation
-        // flag and a platform cap (typically 8). Keep returning fix prompts while
-        // findings remain; the host cap is the runaway guard.
+        // Honor the host continuation flag so a still-failing retry cannot loop
+        // forever. Claude, Grok, and Copilot also document an 8-continuation cap.
         StopAgent::Claude
         | StopAgent::Grok
         | StopAgent::Codex
         | StopAgent::Gemini
-        | StopAgent::Copilot => false,
+        | StopAgent::Copilot => input.stop_hook_active,
     }
 }
 
@@ -319,13 +304,7 @@ fn install_antigravity(root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn install_claude(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let settings_path = root.join(".claude/settings.json");
-    let mut root_obj = read_json_object(&settings_path)?;
-    let hooks = ensure_object_field(&mut root_obj, "hooks", &settings_path)?;
-    let stop = ensure_array_field(hooks, "Stop", &settings_path)?;
-    upsert_nested_command_hook(stop, CLAUDE_STOP_CMD, Some(30));
-    let written = write_json_object(&settings_path, &root_obj)?;
-    Ok(vec![written])
+    install_nested_stop_hook(root, ".claude/settings.json", "Stop", CLAUDE_STOP_CMD, 30)
 }
 
 fn install_cursor(root: &Path) -> Result<Vec<PathBuf>, String> {
@@ -359,11 +338,13 @@ fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
 
     let hooks = ensure_object_field(&mut root_obj, "hooks", &hooks_path)?;
     let pre_tool_use = ensure_array_field(hooks, "PreToolUse", &hooks_path)?;
-    upsert_matcher_group(
+    upsert_named_matcher_group(
         pre_tool_use,
         "Bash|run_terminal_command",
         GROK_PRETOOL_CMD,
         20,
+        None,
+        false,
     );
 
     let stop = ensure_array_field(hooks, "Stop", &hooks_path)?;
@@ -377,12 +358,22 @@ fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn install_codex(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let hooks_path = root.join(".codex/hooks.json");
-    let mut root_obj = read_json_object(&hooks_path)?;
-    let hooks = ensure_object_field(&mut root_obj, "hooks", &hooks_path)?;
-    let stop = ensure_array_field(hooks, "Stop", &hooks_path)?;
-    upsert_nested_command_hook(stop, CODEX_STOP_CMD, Some(30));
-    let written = write_json_object(&hooks_path, &root_obj)?;
+    install_nested_stop_hook(root, ".codex/hooks.json", "Stop", CODEX_STOP_CMD, 30)
+}
+
+fn install_nested_stop_hook(
+    root: &Path,
+    rel_path: &str,
+    event: &str,
+    command: &str,
+    timeout_secs: u64,
+) -> Result<Vec<PathBuf>, String> {
+    let path = root.join(rel_path);
+    let mut root_obj = read_json_object(&path)?;
+    let hooks = ensure_object_field(&mut root_obj, "hooks", &path)?;
+    let stop = ensure_array_field(hooks, event, &path)?;
+    upsert_nested_command_hook(stop, command, Some(timeout_secs));
+    let written = write_json_object(&path, &root_obj)?;
     Ok(vec![written])
 }
 
@@ -391,7 +382,14 @@ fn install_gemini(root: &Path) -> Result<Vec<PathBuf>, String> {
     let mut root_obj = read_json_object(&settings_path)?;
     let hooks = ensure_object_field(&mut root_obj, "hooks", &settings_path)?;
     let after_agent = ensure_array_field(hooks, "AfterAgent", &settings_path)?;
-    upsert_matcher_group_ms(after_agent, "*", GEMINI_STOP_CMD, 30_000, "hawk-guardrail");
+    upsert_named_matcher_group(
+        after_agent,
+        "*",
+        GEMINI_STOP_CMD,
+        30_000,
+        Some("hawk-guardrail"),
+        true,
+    );
     let written = write_json_object(&settings_path, &root_obj)?;
     Ok(vec![written])
 }
@@ -403,6 +401,16 @@ fn install_copilot(root: &Path) -> Result<Vec<PathBuf>, String> {
         .entry("version".to_string())
         .or_insert_with(|| json!(1));
     let hooks = ensure_object_field(&mut root_obj, "hooks", &hooks_path)?;
+    let start = ensure_array_field(hooks, "sessionStart", &hooks_path)?;
+    upsert_flat_command_hook(
+        start,
+        json!({
+            "type": "command",
+            "bash": COPILOT_SESSION_START_CMD,
+            "command": COPILOT_SESSION_START_CMD,
+            "timeoutSec": 60
+        }),
+    );
     let stop = ensure_array_field(hooks, "agentStop", &hooks_path)?;
     upsert_flat_command_hook(
         stop,
@@ -515,7 +523,7 @@ fn normalize_grok_event_groups(hooks: &mut Map<String, Value>) {
 }
 
 fn upsert_nested_command_hook(groups: &mut Vec<Value>, command: &str, timeout_secs: Option<u64>) {
-    if let Some(existing) = groups.iter_mut().find(|entry| group_contains_hawk(entry)) {
+    if let Some(existing) = groups.iter_mut().find(|entry| value_contains_hawk(entry)) {
         rewrite_hawk_commands(existing, command, timeout_secs, None);
         return;
     }
@@ -537,39 +545,26 @@ fn upsert_flat_command_hook(entries: &mut Vec<Value>, replacement: Value) {
     entries.push(replacement);
 }
 
-fn upsert_matcher_group(groups: &mut Vec<Value>, matcher: &str, command: &str, timeout_secs: u64) {
-    if let Some(existing) = groups.iter_mut().find(|entry| group_contains_hawk(entry)) {
-        if let Some(obj) = existing.as_object_mut() {
-            obj.insert("matcher".to_string(), json!(matcher));
-        }
-        rewrite_hawk_commands(existing, command, Some(timeout_secs), None);
-        return;
-    }
-    groups.push(json!({
-        "matcher": matcher,
-        "hooks": [
-            {
-                "type": "command",
-                "command": command,
-                "timeout": timeout_secs
-            }
-        ]
-    }));
-}
-
-fn upsert_matcher_group_ms(
+fn upsert_named_matcher_group(
     groups: &mut Vec<Value>,
     matcher: &str,
     command: &str,
-    timeout_ms: u64,
-    name: &str,
+    timeout: u64,
+    name: Option<&str>,
+    timeout_is_ms: bool,
 ) {
-    if let Some(existing) = groups.iter_mut().find(|entry| group_contains_hawk(entry)) {
+    if let Some(existing) = groups.iter_mut().find(|entry| value_contains_hawk(entry)) {
         if let Some(obj) = existing.as_object_mut() {
             obj.insert("matcher".to_string(), json!(matcher));
         }
-        rewrite_hawk_commands(existing, command, None, Some(timeout_ms));
-        if let Some(hooks) = existing.get_mut("hooks").and_then(Value::as_array_mut) {
+        if timeout_is_ms {
+            rewrite_hawk_commands(existing, command, None, Some(timeout));
+        } else {
+            rewrite_hawk_commands(existing, command, Some(timeout), None);
+        }
+        if let Some(name) = name
+            && let Some(hooks) = existing.get_mut("hooks").and_then(Value::as_array_mut)
+        {
             for hook in hooks {
                 if value_contains_hawk(hook)
                     && let Some(obj) = hook.as_object_mut()
@@ -581,16 +576,17 @@ fn upsert_matcher_group_ms(
         }
         return;
     }
+    let mut hook = json!({
+        "type": "command",
+        "command": command,
+        "timeout": timeout
+    });
+    if let Some(name) = name {
+        hook["name"] = json!(name);
+    }
     groups.push(json!({
         "matcher": matcher,
-        "hooks": [
-            {
-                "name": name,
-                "type": "command",
-                "command": command,
-                "timeout": timeout_ms
-            }
-        ]
+        "hooks": [hook]
     }));
 }
 
@@ -634,10 +630,6 @@ fn rewrite_hawk_commands(
     }
 }
 
-fn group_contains_hawk(entry: &Value) -> bool {
-    value_contains_hawk(entry)
-}
-
 fn value_contains_hawk(entry: &Value) -> bool {
     if entry
         .get("command")
@@ -657,9 +649,15 @@ fn value_contains_hawk(entry: &Value) -> bool {
 }
 
 fn is_hawk_command(command: &str) -> bool {
-    HAWK_STOP_MARKERS
-        .iter()
-        .any(|marker| command.contains(marker))
+    let cmd = command.trim();
+    HAWK_HOOK_COMMAND_MARKERS.iter().any(|marker| {
+        cmd == *marker
+            || cmd.starts_with(&format!("{marker} "))
+            || cmd.contains("hawk hook-stop --agent")
+            || cmd.contains("hawk hook-pretool --agent")
+            || cmd.contains("hawk hook-antigravity-stop")
+            || cmd.contains("michaelbrewer/hawk/releases")
+    })
 }
 
 fn merge_marked_markdown(path: &Path, block: &str, marker: &str) -> Result<PathBuf, String> {
@@ -1061,6 +1059,10 @@ mod tests {
             copilot["hooks"]["agentStop"][0]["command"],
             COPILOT_STOP_CMD
         );
+        assert_eq!(
+            copilot["hooks"]["sessionStart"][0]["command"],
+            COPILOT_SESSION_START_CMD
+        );
         let instructions =
             fs::read_to_string(dir.path().join(".github/copilot-instructions.md")).unwrap();
         assert!(instructions.contains("<!-- hawk-guardrail -->"));
@@ -1346,7 +1348,7 @@ mod tests {
 
         let grok: Value = serde_json::from_str(&format_stop_response(
             StopAgent::Grok,
-            r#"{"stopHookActive":true}"#,
+            r#"{"stopHookActive":false}"#,
             &failing,
         ))
         .unwrap();
@@ -1415,6 +1417,27 @@ mod tests {
             )
             .contains("followup_message")
         );
+        assert_eq!(
+            format_stop_response(StopAgent::Codex, r#"{"stop_hook_active":true}"#, &failing),
+            "{}"
+        );
+        assert_eq!(
+            format_stop_response(StopAgent::Gemini, r#"{"stop_hook_active":true}"#, &failing),
+            "{}"
+        );
+        assert_eq!(
+            format_stop_response(StopAgent::Grok, r#"{"stopHookActive":true}"#, &failing),
+            "{}"
+        );
+    }
+
+    #[test]
+    fn hawk_command_match_ignores_unrelated_user_commands() {
+        assert!(is_hawk_command("hawk check"));
+        assert!(is_hawk_command("hawk hook-stop --agent claude"));
+        assert!(is_hawk_command(COPILOT_STOP_CMD));
+        assert!(!is_hawk_command("npm test && hawk check"));
+        assert!(!is_hawk_command("echo hawk check later"));
     }
 
     #[test]

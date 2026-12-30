@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Grok hook schema and PreToolUse matcher:** `.grok/hooks/hawk.json` now uses Grok's official `{ "hooks": { ... } }` format. The previous `git_commit` matcher never matched Grok tool names; `PreToolUse` now matches `Bash|run_terminal_command` and denies `git commit` when staged guardrails fail.
 - **Antigravity loop guard:** Stop adapter also treats `executionNum > 0` as an in-progress continuation, covering hosts that leave `continuationActive` false after a forced continue.
 - **Hook upgrades:** Reinstalling replaces legacy `hawk check` Stop commands in place and preserves unrelated user hooks.
+- **Stop-hook loop guards:** Claude, Grok, Codex, Gemini, and Copilot adapters now honor `stop_hook_active` / `stopHookActive` so a still-failing retry cannot loop forever.
+- **Copilot cloud agent bootstrap:** `sessionStart` installs Hawk when the sandbox does not already have it, and `agentStop` fails open if the binary is still missing.
+- **Upgrade matching:** Hawk only rewrites commands that are Hawk hook invocations, leaving user commands such as `npm test && hawk check` untouched.
 
 ### Added
 - **Codex, Gemini CLI, and GitHub Copilot coding agent hooks:** `hawk hooks install --target codex|gemini|copilot` writes `.codex/hooks.json`, Gemini CLI `AfterAgent` settings, and Copilot `.github/hooks/hawk.json` (`agentStop`) plus instruction/setup files.
