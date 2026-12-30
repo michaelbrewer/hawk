@@ -351,9 +351,27 @@ fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
         None,
         false,
     );
-
     let stop = ensure_array_field(hooks, "Stop", &hooks_path)?;
     upsert_nested_command_hook(stop, GROK_STOP_CMD, Some(30));
+    if let Some(groups) = root_obj
+        .get_mut("hooks")
+        .and_then(|h| h.get_mut("PreToolUse"))
+        .and_then(Value::as_array_mut)
+    {
+        for group in groups {
+            if value_contains_hawk(group)
+                && let Some(pre_hooks) = group.get_mut("hooks").and_then(Value::as_array_mut)
+            {
+                for hook in pre_hooks {
+                    if value_contains_hawk(hook)
+                        && let Some(obj) = hook.as_object_mut()
+                    {
+                        obj.insert("failClosed".to_string(), json!(true));
+                    }
+                }
+            }
+        }
+    }
 
     let hooks_written = write_json_object(&hooks_path, &root_obj)?;
     // Terminal UI loads every `*.md` in `.grok/rules/`. `.grok/hawk-agent.md` is not
@@ -1052,6 +1070,10 @@ mod tests {
         assert_eq!(
             grok["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
             GROK_PRETOOL_CMD
+        );
+        assert_eq!(
+            grok["hooks"]["PreToolUse"][0]["hooks"][0]["failClosed"],
+            true
         );
         assert_eq!(
             grok["hooks"]["Stop"][0]["hooks"][0]["command"],

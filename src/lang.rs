@@ -273,7 +273,6 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\bassertRejects\s*\(",
             r"\.expect\s*\(",
             r"\bawait\s+check\s*\(\s*(?:async\s*)?\(",
-            r"\.contains\s*\(",
             r"\bt\.(?:is|true|false|truthy|falsy|like|deepEqual|throws|throwsAsync|notThrows|notThrowsAsync|regex|not|fail|pass|assert)\b",
         ])?,
         tautology_matchers: compile_all(&[
@@ -335,7 +334,6 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\.should\s*\(",
             r"\.expect\s*\(",
             r"\bawait\s+check\s*\(\s*(?:async\s*)?\(",
-            r"\.contains\s*\(",
             r"\bt\.(?:is|true|false|truthy|falsy|like|deepEqual|throws|throwsAsync|notThrows|notThrowsAsync|regex|not|fail|pass|assert)\b",
         ])?,
         tautology_matchers: compile_all(&[

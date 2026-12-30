@@ -668,7 +668,11 @@ pub fn extract_tests_with_helpers(
             let helper_asserts = !body_asserts
                 && !ann_asserts
                 && calls_any_helper(&body_st, &asserting_helpers);
-            let mut has_assertion = ann_asserts || body_asserts || helper_asserts;
+            let cypress_asserts = !body_asserts
+                && (lang.id == "javascript" || lang.id == "typescript")
+                && cypress_source(src)
+                && body_st.contains(".contains(");
+            let mut has_assertion = ann_asserts || body_asserts || helper_asserts || cypress_asserts;
             // Go Example tests assert via `// Output:` comments, or are compile-only
             // godoc samples. Neither form uses `t.Errorf`.
             if lang.id == "go" && name.starts_with("Example") {
@@ -910,7 +914,7 @@ fn apply_js_ts_entrypoints(
         return;
     }
     let next_file = is_next_special_file(rel_path);
-    let library = is_library_package(root, rel_path);
+    let library_entry = is_library_entry_file(root, rel_path);
     for sym in symbols.iter_mut() {
         if sym.is_entrypoint {
             continue;
@@ -918,7 +922,7 @@ fn apply_js_ts_entrypoints(
         if !file_exports_name(src, &sym.name) {
             continue;
         }
-        if next_file || library || is_react_component_or_hook(rel_path, &sym.name) {
+        if next_file || library_entry || is_react_component_or_hook(rel_path, &sym.name) {
             sym.is_entrypoint = true;
         }
     }
@@ -951,8 +955,6 @@ fn is_next_special_file(rel_path: &str) -> bool {
             | "instrumentation.ts"
     ) || lower.contains("/pages/")
         || lower.starts_with("pages/")
-        || lower.contains("/app/")
-        || lower.starts_with("app/")
 }
 
 fn is_react_component_or_hook(rel_path: &str, name: &str) -> bool {
@@ -982,6 +984,48 @@ fn file_exports_name(src: &str, name: &str) -> bool {
                 || t.contains(&format!("{name} }}"))
                 || t.contains(&format!("{name},")))
     }) || src.contains(&format!("export default {name}"))
+}
+
+fn is_library_entry_file(root: &std::path::Path, rel_path: &str) -> bool {
+    let file = rel_path.rsplit('/').next().unwrap_or(rel_path).to_ascii_lowercase();
+    let entry_name = matches!(
+        file.as_str(),
+        "index.ts" | "index.tsx" | "index.js" | "index.mjs" | "index.cjs"
+    );
+    if !entry_name && !package_main_matches(root, rel_path) {
+        return false;
+    }
+    is_library_package(root, rel_path)
+}
+
+fn package_main_matches(root: &std::path::Path, rel_path: &str) -> bool {
+    let mut cur = std::path::Path::new(rel_path).parent();
+    let mut pkg_dir = root.to_path_buf();
+    while let Some(dir) = cur {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        if root.join(dir).join("package.json").is_file() {
+            pkg_dir = root.join(dir);
+            break;
+        }
+        cur = dir.parent();
+    }
+    let Ok(raw) = std::fs::read_to_string(pkg_dir.join("package.json")) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    for key in ["main", "module", "types", "typings"] {
+        if let Some(main) = val.get(key).and_then(|v| v.as_str()) {
+            let main = main.trim_start_matches("./");
+            if rel_path.ends_with(main) || rel_path.ends_with(&format!("{main}.ts")) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn is_library_package(root: &std::path::Path, rel_path: &str) -> bool {
@@ -1143,8 +1187,30 @@ fn find_asserting_helpers(st_lines: &[&str], lang: &LanguageSpec) -> Vec<String>
     helpers
 }
 
+fn cypress_source(src: &str) -> bool {
+    let lower = src.to_ascii_lowercase();
+    lower.contains("cypress") || lower.contains("cy.")
+}
+
 fn calls_any_helper(body: &str, helpers: &[String]) -> bool {
-    helpers.iter().any(|h| identifier_referenced(body, h))
+    helpers.iter().any(|h| {
+        // A local rebinding (`const expectEqual = 1`) is not a helper call.
+        if declares_local(body, h) {
+            return false;
+        }
+        identifier_referenced(body, h)
+    })
+}
+
+fn declares_local(body: &str, name: &str) -> bool {
+    ["const ", "let ", "var ", "function "].iter().any(|kw| {
+        let needle = format!("{kw}{name}");
+        body.match_indices(&needle).any(|(pos, _)| {
+            let after = pos + needle.len();
+            after >= body.len()
+                || !body.as_bytes()[after].is_ascii_alphanumeric() && body.as_bytes()[after] != b'_'
+        })
+    })
 }
 
 fn identifier_referenced(body: &str, name: &str) -> bool {

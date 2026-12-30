@@ -14,7 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **HAWK001:** count cross-language coverage when a changed test mentions the production file; allow sibling workspace packages to cover each other when tests reference the package or file; ignore generated manifests such as Capacitor `Package.swift`; skip k6 load scripts.
 - **HAWK006:** stop flagging documented public library exports, exported React components/hooks, and Next.js app/pages exports; extract Bash `function name` declarations so same-file calls stay referenced and unused helpers are still caught.
 - TypeScript/JavaScript fix hints mention `node:assert` when the repository already uses it. `*.test.sql` pgTAP files outside `tests/` now count as tests.
-- **Grok hooks:** write live rules to `.grok/rules/hawk.md` (the Terminal UI discovery path). Document that Terminal UI `Stop` is passive; enforce via `PreToolUse` deny of `git commit`/`git push` against the working tree, and install a Cursor-style `stop` hook for Agents Window / Grok Build desktop.
+- **Grok hooks:** write live rules to `.grok/rules/hawk.md` (the Terminal UI discovery path). Document that Terminal UI `Stop` is passive; enforce via `PreToolUse` deny of `git commit`/`git push` against the working tree, set `failClosed` on that hook, and install a Cursor-style `stop` hook for Agents Window / Grok Build desktop.
+- **Review follow-ups:** keep HAWK001 from treating a bare filename stem or a `do not modify` comment as coverage/generated; count Cypress `.contains(` only in Cypress sources; ignore helper names that a test rebinds locally; quiet library exports only on package entry files; scope `node:assert` hints to the current package.
 
 ## [0.2.0] - 2026-12-30
 

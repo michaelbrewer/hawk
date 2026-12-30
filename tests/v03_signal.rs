@@ -202,6 +202,30 @@ fn hawk004_follows_cross_file_helpers_cypress_contains_and_go_examples() {
         has_finding(&report, "HAWK004", Some("TestHello")),
         "Go Test without assertions must still fail: {report}"
     );
+
+    let plain = TempRepo::new("contains_not_cypress");
+    plain.write(
+        "set.test.ts",
+        "test('uses contains helper', () => { const xs = { contains(v: number) { return v === 1; } }; xs.contains(1); });\ntest('mentions helper only', () => { const expectEqual = 1; });\n",
+    );
+    plain.write(
+        "helpers.ts",
+        "export function expectEqual(a: number, b: number) { expect(a).toBe(b); }\n",
+    );
+    plain.commit("init plain");
+    let (code, report) = run_hawk(
+        &plain.dir,
+        &["--all", "--no-cache", "--only", "require-assertions"],
+    );
+    assert_eq!(code, 1, "{report}");
+    assert!(
+        has_finding(&report, "HAWK004", Some("uses contains helper")),
+        "non-Cypress .contains( must not count as an assertion: {report}"
+    );
+    assert!(
+        has_finding(&report, "HAWK004", Some("mentions helper only")),
+        "a local rebinding of a helper name must not count as an assertion: {report}"
+    );
 }
 
 #[test]
@@ -313,6 +337,48 @@ fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
             .iter()
             .any(|f| f["code"] == "HAWK001" && f["file"] == "src/calc.ts")
     );
+
+    let stem = TempRepo::new("stem");
+    stem.write("package.json", "{\"name\":\"app\",\"type\":\"module\"}\n");
+    stem.write("scripts/pay.sh", "#!/bin/sh\necho pay\n");
+    stem.write(
+        "test/index.test.ts",
+        "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('index', () => { assert.equal(1, 1); });\n",
+    );
+    stem.commit("init stem");
+    stem.write("scripts/pay.sh", "#!/bin/sh\necho paid\n");
+    stem.write(
+        "test/index.test.ts",
+        "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('index mentions pay later', () => { assert.equal(1, 1); });\n",
+    );
+    let (code, report) = run_hawk(&stem.dir, &["--only", "require-tests"]);
+    assert_eq!(code, 1, "{report}");
+    assert!(
+        findings(&report)
+            .iter()
+            .any(|f| f["code"] == "HAWK001" && f["file"] == "scripts/pay.sh"),
+        "an unrelated test title must not cover scripts/pay.sh: {report}"
+    );
+
+    let noted = TempRepo::new("do_not_modify");
+    noted.write(
+        "src.ts",
+        "// Do not modify this constant without updating docs.\nexport const LIMIT = 1;\n",
+    );
+    noted.commit("init noted");
+    noted.write(
+        "src.ts",
+        "// Do not modify this constant without updating docs.\nexport const LIMIT = 2;\n",
+    );
+    let (code, report) = run_hawk(&noted.dir, &["--only", "require-tests"]);
+    assert_eq!(code, 1, "a do-not-modify comment is not a generated file: {report}");
+
+    let load = TempRepo::new("loadtest_src");
+    load.write("src/loadtest/users.ts", "export function users() { return 1; }\n");
+    load.commit("init load");
+    load.write("src/loadtest/users.ts", "export function users() { return 2; }\n");
+    let (code, report) = run_hawk(&load.dir, &["--only", "require-tests"]);
+    assert_eq!(code, 1, "non-k6 loadtest sources still need tests: {report}");
 }
 
 #[test]
@@ -341,6 +407,41 @@ fn hawk001_typescript_hint_mentions_node_assert_when_repo_uses_it() {
     assert!(
         fix.contains("node:assert"),
         "TS hint should mention node:assert: {report}"
+    );
+
+    let mixed = TempRepo::new("mixed_hint");
+    mixed.write(
+        "package.json",
+        "{\"name\":\"root\",\"private\":true,\"workspaces\":[\"packages/*\"]}\n",
+    );
+    mixed.write("packages/jest-app/package.json", "{\"name\":\"jest-app\",\"private\":true}\n");
+    mixed.write(
+        "packages/jest-app/src/add.ts",
+        "export function add(a: number, b: number) { return a + b; }\n",
+    );
+    mixed.write(
+        "packages/jest-app/src/add.test.ts",
+        "test('add', () => { expect(1).toBe(1); });\n",
+    );
+    mixed.write("packages/node-app/package.json", "{\"name\":\"node-app\"}\n");
+    mixed.write(
+        "packages/node-app/hint.ts",
+        "import assert from 'node:assert/strict';\n",
+    );
+    mixed.commit("init mixed");
+    mixed.write(
+        "packages/jest-app/src/mul.ts",
+        "export function mul(a: number, b: number) { return a * b; }\n",
+    );
+    let (_code, report) = run_hawk(&mixed.dir, &["--only", "require-tests"]);
+    let fix = findings(&report)
+        .iter()
+        .find(|f| f["file"] == "packages/jest-app/src/mul.ts")
+        .and_then(|f| f["fix"].as_str())
+        .unwrap_or("");
+    assert!(
+        !fix.contains("node:assert"),
+        "Jest package hint must not pick up node:assert from a sibling package: {report}"
     );
 }
 
@@ -515,6 +616,48 @@ fn hawk006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
             .iter()
             .any(|f| f["symbol"].as_str() == Some("unusedInner")),
         "unused Next.js inner helper must still be flagged: {report}"
+    );
+
+    let app_helpers = TempRepo::new("app_helpers");
+    app_helpers.write("package.json", "{\"name\":\"web\",\"private\":true}\n");
+    app_helpers.write(
+        "src/app/helpers.ts",
+        "export function unusedAppHelper() { return 1; }\n",
+    );
+    app_helpers.commit("init app helpers");
+    let (code, report) = run_hawk(
+        &app_helpers.dir,
+        &["--all", "--no-cache", "--only", "dead-code"],
+    );
+    assert_eq!(code, 1, "{report}");
+    assert!(
+        findings(&report)
+            .iter()
+            .any(|f| f["symbol"].as_str() == Some("unusedAppHelper")),
+        "exports under a non-Next src/app path must still be flagged: {report}"
+    );
+
+    let lib_internal = TempRepo::new("lib_internal");
+    lib_internal.write("package.json", "{\"name\":\"lib\",\"main\":\"src/index.ts\"}\n");
+    lib_internal.write(
+        "src/index.ts",
+        "export function parse(input: string) { return input.trim(); }\n",
+    );
+    lib_internal.write(
+        "src/internal.ts",
+        "export function internalOnly() { return 1; }\n",
+    );
+    lib_internal.commit("init lib internal");
+    let (code, report) = run_hawk(
+        &lib_internal.dir,
+        &["--all", "--no-cache", "--only", "dead-code"],
+    );
+    assert_eq!(code, 1, "{report}");
+    assert!(
+        findings(&report)
+            .iter()
+            .any(|f| f["symbol"].as_str() == Some("internalOnly")),
+        "unused non-entry library exports must still be flagged: {report}"
     );
 
     let docs = TempRepo::new("rst_docs");
