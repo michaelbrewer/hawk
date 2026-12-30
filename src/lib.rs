@@ -120,26 +120,6 @@ pub fn run_with_policy(
 
     if let Some(ref snap) = snapshot {
         tamper::apply_hawk010_level(&mut outcome.report.findings, &snap.config.policy);
-        // Re-attach HAWK010 findings dropped by a working-tree policy downgrade.
-        for finding in raw_report
-            .findings
-            .iter()
-            .filter(|f| f.code == tamper::RULE_CODE)
-        {
-            if !outcome.report.findings.iter().any(|f| {
-                f.file == finding.file && f.symbol == finding.symbol && f.line == finding.line
-            }) {
-                outcome.report.findings.push(finding.clone());
-            }
-        }
-        tamper::apply_hawk010_level(&mut outcome.report.findings, &snap.config.policy);
-        outcome.report.findings.sort_by(|a, b| {
-            a.file
-                .cmp(&b.file)
-                .then_with(|| a.line.unwrap_or(0).cmp(&b.line.unwrap_or(0)))
-                .then_with(|| a.code.cmp(&b.code))
-                .then_with(|| a.symbol.cmp(&b.symbol))
-        });
         outcome.report = outcome.report.finalize();
     }
 

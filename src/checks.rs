@@ -63,10 +63,12 @@ pub fn run_checks(
 ) -> Result<CheckReport, String> {
     let started = Instant::now();
 
-    let base_snapshot = tamper::load_base_snapshot(&opts.root, &opts.base_ref, opts.staged, cfg);
+    let current_cfg = cfg;
+    let base_snapshot =
+        tamper::load_base_snapshot(&opts.root, &opts.base_ref, opts.staged, current_cfg);
     let enforced_cfg = base_snapshot
         .as_ref()
-        .map(|snap| tamper::enforcement_config(&snap.config, cfg));
+        .map(|snap| tamper::enforcement_config(&snap.config, current_cfg));
     let cfg = enforced_cfg.as_ref().unwrap_or(cfg);
     let registry_owned;
     let registry = if enforced_cfg.is_some() {
@@ -227,18 +229,16 @@ pub fn run_checks(
         && let Some(ref gr) = git_root
     {
         let raw_changes = git::changed_files(gr, &opts.base_ref, opts.staged)?;
-        // Compare against the working-tree config, not the enforcement merge, so weakenings are visible.
-        let current_cfg =
-            tamper::load_current_config(&opts.root, None, opts.staged).unwrap_or_else(|_| cfg.clone());
-        let prior_findings = findings.clone();
+        // Compare against the config this scan actually loaded, including `--config`.
+        let scan_findings = findings.clone();
         findings.extend(tamper::scan_tamper(
             &opts.root,
             &opts.base_ref,
             opts.staged,
             snap,
-            &current_cfg,
+            current_cfg,
             &raw_changes,
-            &prior_findings,
+            &scan_findings,
         ));
     }
 

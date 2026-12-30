@@ -178,7 +178,9 @@ pub fn apply_policy(
         }
 
         match level {
-            RuleLevel::Off => continue,
+            // HAWK010 is governed by the base-revision level applied after policy.
+            RuleLevel::Off if finding.code != "HAWK010" => continue,
+            RuleLevel::Off => {}
             RuleLevel::Warn => finding.severity = Severity::Warning,
             RuleLevel::Error if finding.code != "HAWK010" => finding.severity = Severity::Error,
             RuleLevel::Error => {}

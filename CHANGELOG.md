@@ -8,7 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - **`HAWK010` (`tamper-detection`):** diff-aware check that flags disabled `[checks]`, new `ignore` entries, downgraded `[policy.rules]`, added or expanded waivers, baseline entries that suppress findings in the same diff, new `hawk:ignore` comments, and deleted or weakened Hawk hook/CI runners (`--skip`, `--only`, `|| true`, `fail-on-error: false`).
-- Diff scans evaluate checks, ignores, policy, and baseline against the **base revision** so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off; the GitHub Action enforces it via `hawk check --base <pr-base>`.
+- Diff scans evaluate checks, ignores, policy, frameworks, and baseline against the **base revision** so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off; the GitHub Action enforces it via `hawk check --base <pr-base>`.
+- `HAWK010` also watches Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates, and flags newly added or renamed-away Hawk runners.
 
 ### Fixed
 - `SECURITY.md` now documents that `hawk:ignore` covers `HAWK006`, `HAWK007`, and `HAWK008`, and states the local-CLI limits (`--no-verify`, skipped hooks, `--skip`).

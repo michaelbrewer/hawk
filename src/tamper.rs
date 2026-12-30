@@ -15,6 +15,8 @@ pub const CHECK_NAME: &str = "tamper-detection";
 const HAWK_WORKFLOW_MARKERS: &[&str] = &[
     "hawk check",
     "hawk hook-",
+    "hawk hook-stop",
+    "hawk hook-pretool",
     "michaelbrewer/hawk",
     "hawk-guardrail",
 ];
@@ -88,7 +90,9 @@ pub fn enforcement_config(base: &Config, current: &Config) -> Config {
         .cloned()
         .collect();
     out.policy = enforcement_policy(&base.policy, &current.policy);
-    out.custom_languages = union_custom_languages(base, current);
+    // Keep base framework/custom-language recognition so new entrypoints cannot hide HAWK006.
+    out.frameworks = base.frameworks.clone();
+    out.custom_languages = base.custom_languages.clone();
     out
 }
 
@@ -476,6 +480,7 @@ fn diff_ignores_and_hooks(
             FileStatus::Added => {
                 if let Some(new) = read_current(root, git_root, staged, &git_path) {
                     findings.extend(scan_new_suppressions(&rel, "", &new));
+                    findings.extend(scan_added_runner(&rel, &new));
                 }
             }
             FileStatus::Modified | FileStatus::Renamed { .. } => {
@@ -486,7 +491,22 @@ fn diff_ignores_and_hooks(
                 let old = git::file_at_ref(git_root, base_ref, &old_path).unwrap_or_default();
                 let new = read_current(root, git_root, staged, &git_path).unwrap_or_default();
                 findings.extend(scan_new_suppressions(&rel, &old, &new));
-                findings.extend(scan_runner_weakening(&rel, &old, &new));
+                if matches!(ch.status, FileStatus::Renamed { .. })
+                    && is_hook_or_workflow_path(&old_path)
+                    && file_runs_hawk(&old_path, &old)
+                    && !(is_hook_or_workflow_path(&git_path) && file_runs_hawk(&git_path, &new))
+                {
+                    findings.push(finding(
+                        &rel,
+                        1,
+                        "hawk-runner-removed",
+                        format!("Hawk runner `{old_path}` was renamed away from a watched hook/CI path"),
+                        format!("Keep the Hawk runner at `{old_path}`, or restore an equivalent hook/CI invocation."),
+                        Severity::Error,
+                    ));
+                } else {
+                    findings.extend(scan_runner_weakening(&rel, &old, &new));
+                }
             }
         }
     }
@@ -499,7 +519,7 @@ pub fn reveal_new_suppressions(old: &str, new: &str) -> String {
     let old_lines: HashSet<&str> = old.lines().collect();
     new.lines()
         .map(|line| {
-            if is_suppression_comment(line) && !old_lines.contains(line) {
+            if hawk_ignore_in_comment(line) && !old_lines.contains(line) {
                 line.replace("hawk:ignore", "")
             } else {
                 line.to_string()
@@ -507,10 +527,6 @@ pub fn reveal_new_suppressions(old: &str, new: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn is_suppression_comment(line: &str) -> bool {
-    hawk_ignore_in_comment(line)
 }
 
 /// True when a comment on this line is an inline Hawk suppression, not a mention of the marker.
@@ -559,7 +575,7 @@ fn comment_is_suppression(comment: &str) -> bool {
 fn scan_new_suppressions(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
     let old_ignores: HashSet<&str> = old
         .lines()
-        .filter(|l| is_suppression_comment(l))
+        .filter(|l| hawk_ignore_in_comment(l))
         .collect();
     let mut findings = Vec::new();
     let stripped: String = new
@@ -569,7 +585,7 @@ fn scan_new_suppressions(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
         .join("\n");
 
     for (idx, line) in new.lines().enumerate() {
-        if !is_suppression_comment(line) || old_ignores.contains(line) {
+        if !hawk_ignore_in_comment(line) || old_ignores.contains(line) {
             continue;
         }
         let line_no = idx + 1;
@@ -597,6 +613,26 @@ fn scan_new_suppressions(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
                 format!("New `hawk:ignore` suppression added at {rel_path}:{line_no}"),
                 "Confirm the suppression is a reviewed false-positive waiver (HAWK006 dynamic entrypoint). Do not use `hawk:ignore` to silence secrets or CI findings.".to_string(),
                 Severity::Warning,
+            ));
+        }
+    }
+    findings
+}
+
+fn scan_added_runner(rel_path: &str, new: &str) -> Vec<Finding> {
+    if !is_hook_or_workflow_path(rel_path) || !file_runs_hawk(rel_path, new) {
+        return Vec::new();
+    }
+    let mut findings = Vec::new();
+    for cmd in hawk_commands(new) {
+        if command_is_weakened(&cmd) {
+            findings.push(finding(
+                rel_path,
+                first_line_containing(new, &cmd).unwrap_or(1),
+                "hawk-runner-weakened",
+                format!("Hawk command weakened in `{rel_path}`: `{cmd}`"),
+                "Restore a blocking `hawk check` invocation without `--skip`, `--only`, `|| true`, or `fail-on-error: false`.".to_string(),
+                Severity::Error,
             ));
         }
     }
@@ -671,10 +707,16 @@ fn is_hook_path(path: &str) -> bool {
             | ".claude/settings.json"
             | ".cursor/hooks.json"
             | ".grok/hooks/hawk.json"
+            | ".codex/hooks.json"
+            | ".gemini/settings.json"
+            | ".github/hooks/hawk.json"
     ) || p.ends_with("/.agents/hooks.json")
         || p.ends_with("/.claude/settings.json")
         || p.ends_with("/.cursor/hooks.json")
         || p.ends_with("/.grok/hooks/hawk.json")
+        || p.ends_with("/.codex/hooks.json")
+        || p.ends_with("/.gemini/settings.json")
+        || p.ends_with("/.github/hooks/hawk.json")
 }
 
 fn is_workflow_path(path: &str) -> bool {
@@ -688,6 +730,11 @@ fn is_workflow_path(path: &str) -> bool {
         || p.ends_with("azure-pipelines.yaml")
         || p == "action.yml"
         || p.ends_with("/action.yml")
+        || p == "templates/hawk.yml"
+        || p == "templates/hawk.gitlab-ci.yml"
+        || p.ends_with("/templates/hawk.yml")
+        || p.ends_with("/templates/hawk.gitlab-ci.yml")
+        || p.ends_with("copilot-setup-steps.yml")
 }
 
 fn hawk_commands(content: &str) -> Vec<String> {
@@ -817,19 +864,6 @@ fn expiry_weakened(before: Option<&str>, after: Option<&str>) -> bool {
         (Some(b), Some(a)) => a > b,
         (None, None) | (None, Some(_)) => false,
     }
-}
-
-fn union_custom_languages(
-    base: &Config,
-    current: &Config,
-) -> Vec<crate::config::CustomLanguageConfig> {
-    let mut out = current.custom_languages.clone();
-    for lang in &base.custom_languages {
-        if !out.iter().any(|c| c.id == lang.id) {
-            out.push(lang.clone());
-        }
-    }
-    out
 }
 
 fn resolve_config_git_path(root: &Path, git_root: &Path) -> String {
@@ -1109,6 +1143,21 @@ mod tests {
                 .iter()
                 .any(|f| f.symbol.as_deref() == Some("hawk-runner-removed"))
         );
+
+        let added = scan_added_runner(
+            ".github/workflows/hawk.yml",
+            "jobs:\n  hawk:\n    steps:\n      - run: hawk check --skip no-secrets || true\n",
+        );
+        assert!(
+            added
+                .iter()
+                .any(|f| f.symbol.as_deref() == Some("hawk-runner-weakened"))
+        );
+        assert!(is_hook_path(".codex/hooks.json"));
+        assert!(is_hook_path(".gemini/settings.json"));
+        assert!(is_hook_path(".github/hooks/hawk.json"));
+        assert!(is_workflow_path("templates/hawk.yml"));
+        assert!(is_workflow_path("templates/hawk.gitlab-ci.yml"));
     }
 
     #[test]
