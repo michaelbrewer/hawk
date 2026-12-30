@@ -1,3 +1,5 @@
 /target
 /cloud-poc
 .hawk-baseline.json
+.DS_Store
+
