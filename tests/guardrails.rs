@@ -772,6 +772,70 @@ fn fix_pin_actions_dry_run_skips_already_pinned_workflows() {
     );
 }
 
+#[test]
+fn hook_stop_adapters_emit_continue_payloads_on_findings() {
+    let repo = TempRepo::new("hook_stop");
+    repo.write(
+        "src/lib.rs",
+        "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+    );
+    repo.commit("init lib");
+    repo.write(
+        "src/lib.rs",
+        "pub fn add(a: i32, b: i32) -> i32 { a + b }\npub fn sub(a: i32, b: i32) -> i32 { a - b }\n",
+    );
+
+    let install = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .args(["hooks", "install", "--target", "all"])
+        .arg(&repo.dir)
+        .output()
+        .expect("failed to install hooks");
+    assert!(
+        install.status.success(),
+        "hooks install failed: {}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    assert!(repo.dir.join(".claude/settings.json").exists());
+    assert!(repo.dir.join(".cursor/hooks.json").exists());
+    assert!(repo.dir.join(".codex/hooks.json").exists());
+    assert!(repo.dir.join(".gemini/settings.json").exists());
+    assert!(repo.dir.join(".github/hooks/hawk.json").exists());
+
+    let claude = run_hook_stop(&repo, "claude", r#"{"stop_hook_active":false}"#);
+    assert!(
+        claude.contains("\"decision\":\"block\"") || claude.contains("\"decision\": \"block\""),
+        "claude hook stdout: {claude}"
+    );
+    assert!(claude.contains("Fix:"), "claude hook missing fix prompt: {claude}");
+
+    let cursor = run_hook_stop(&repo, "cursor", r#"{"status":"completed","loop_count":0}"#);
+    assert!(
+        cursor.contains("followup_message"),
+        "cursor hook stdout: {cursor}"
+    );
+}
+
+fn run_hook_stop(repo: &TempRepo, agent: &str, stdin_json: &str) -> String {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .args(["hook-stop", "--agent", agent])
+        .arg(&repo.dir)
+        .current_dir(&repo.dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn hook-stop");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(stdin_json.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 
 
 

@@ -280,7 +280,11 @@ fn format_detected_summary(profile: &RepoProfile) -> String {
         out.push_str("  CI / containers: yes\n");
     }
     if !profile.detected_agents.is_empty() {
-        let _ = writeln!(out, "  Agents/tools: {}", profile.detected_agents.join(", "));
+        let _ = writeln!(
+            out,
+            "  Agents/tools: {}",
+            profile.detected_agents.join(", ")
+        );
     }
     if !profile.installed_plugins.is_empty() {
         let _ = writeln!(
@@ -298,6 +302,9 @@ fn detect_agents(root: &Path) -> Vec<String> {
         (".claude", "claude"),
         (".cursor", "cursor"),
         (".grok", "grok"),
+        (".codex", "codex"),
+        (".gemini", "gemini"),
+        (".github/hooks", "copilot"),
         (".git", "git"),
     ];
     MARKERS
@@ -534,6 +541,19 @@ mod tests {
         assert_eq!(profile.subprojects, vec!["apps/worker", "services/auth"]);
         assert!(profile.has_ci_or_containers);
         assert_eq!(profile.detected_agents, vec!["claude", "git"]);
+    }
+
+    #[test]
+    fn inspect_repo_detects_codex_gemini_and_copilot_markers() {
+        let dir = TempDir::new("agents");
+        let root = dir.path();
+        fs::create_dir_all(root.join(".codex")).unwrap();
+        fs::create_dir_all(root.join(".gemini")).unwrap();
+        fs::create_dir_all(root.join(".github/hooks")).unwrap();
+
+        let registry = LanguageRegistry::build(&Config::default()).unwrap();
+        let profile = inspect_repo(root, &registry);
+        assert_eq!(profile.detected_agents, vec!["codex", "gemini", "copilot"]);
     }
 
     #[test]
