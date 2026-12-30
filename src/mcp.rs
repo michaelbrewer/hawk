@@ -122,7 +122,7 @@ fn tools_list() -> Value {
         "tools": [
             {
                 "name": "hawk_check",
-                "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection) on a repository path, applying base-revision policy and baseline ratcheting.",
+                "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, type-escape, swallowed-errors, over-mocking, diff-size, strictness-weakening, unvalidated-parse) on a repository path, applying base-revision policy and baseline ratcheting.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

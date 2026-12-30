@@ -149,6 +149,30 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         format: PluginFormat::Sarif,
         description: "Wiz CLI IaC scanner bridging static code to cloud context (SARIF output).",
     },
+    PluginPreset {
+        name: "knip",
+        command: "knip",
+        args: &["--reporter", "sarif", "--no-progress"],
+        languages: &["typescript", "javascript"],
+        format: PluginFormat::Sarif,
+        description: "JS/TS unused files, exports, and dependencies (SARIF on stdout).",
+    },
+    PluginPreset {
+        name: "jscpd",
+        command: "jscpd",
+        args: &[
+            ".",
+            "--reporters",
+            "sarif",
+            "--output",
+            ".hawk",
+            "--silent",
+            "--no-tips",
+        ],
+        languages: &[],
+        format: PluginFormat::Sarif,
+        description: "Copy-paste duplication detector (SARIF report written under .hawk/).",
+    },
 ];
 
 pub fn parse_format(s: &str) -> PluginFormat {
@@ -289,6 +313,10 @@ fn execute_plugin(root: &Path, plugin: &ResolvedPlugin) -> Vec<Finding> {
     let check_name = format!("plugin:{}", plugin.name);
     let lang = plugin.languages.first().map(String::as_str);
 
+    if plugin.name.eq_ignore_ascii_case("jscpd") {
+        let _ = std::fs::create_dir_all(root.join(".hawk"));
+    }
+
     // Strictly argv-only execution with null stdin so plugins never hang or corrupt LSP/MCP stdio.
     let output = match Command::new(&plugin.command)
         .args(&plugin.args)
@@ -324,6 +352,15 @@ fn execute_plugin(root: &Path, plugin: &ResolvedPlugin) -> Vec<Finding> {
     let parsed = parse_plugin_output(&plugin.name, plugin.format, lang, root, &stdout);
     if !parsed.is_empty() {
         return parsed;
+    }
+
+    if plugin.name.eq_ignore_ascii_case("jscpd")
+        && let Ok(report) = std::fs::read_to_string(root.join(".hawk").join("jscpd-report.sarif"))
+    {
+        let from_file = parse_plugin_output(&plugin.name, PluginFormat::Sarif, lang, root, &report);
+        if !from_file.is_empty() {
+            return from_file;
+        }
     }
 
     if !output.status.success() {
@@ -1088,6 +1125,8 @@ mod tests {
             "trivy",
             "zizmor",
             "sqruff",
+            "knip",
+            "jscpd",
         ] {
             assert!(names.contains(&expected), "missing preset {expected}");
         }
@@ -1100,6 +1139,14 @@ mod tests {
         let trivy = resolve_preset("trivy").unwrap();
         assert_eq!(trivy.format, PluginFormat::Sarif);
         assert!(trivy.args.contains(&"sarif"));
+
+        let knip = resolve_preset("knip").unwrap();
+        assert_eq!(knip.format, PluginFormat::Sarif);
+        assert!(knip.args.contains(&"sarif"));
+
+        let jscpd = resolve_preset("jscpd").unwrap();
+        assert_eq!(jscpd.format, PluginFormat::Sarif);
+        assert!(jscpd.args.contains(&"sarif"));
 
         assert!(resolve_preset("nonexistent").is_none());
 
@@ -1192,6 +1239,49 @@ mod tests {
             findings[1].fix,
             "Pin actions/checkout to a full commit SHA."
         );
+    }
+
+    #[test]
+    fn parses_knip_and_jscpd_sarif_output() {
+        let root = Path::new("/workspace/repo");
+        let knip = r#"{
+            "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+            "version": "2.1.0",
+            "runs": [{
+                "tool": { "driver": { "name": "knip", "rules": [{ "id": "knip/exports" }] } },
+                "results": [{
+                    "ruleId": "knip/exports",
+                    "level": "error",
+                    "message": { "text": "Unused export: unusedExport" },
+                    "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/used.ts" }, "region": { "startLine": 2 } } }]
+                }]
+            }]
+        }"#;
+        let knip_findings =
+            parse_plugin_output("knip", PluginFormat::Sarif, Some("typescript"), root, knip);
+        assert_eq!(knip_findings.len(), 1);
+        assert_eq!(knip_findings[0].file, "src/used.ts");
+        assert_eq!(knip_findings[0].line, Some(2));
+        assert_eq!(knip_findings[0].code, "HAWK_PLUGIN_knip/exports");
+
+        let jscpd = r#"{
+            "version": "2.1.0",
+            "runs": [{
+                "tool": { "driver": { "name": "jscpd" } },
+                "results": [{
+                    "ruleId": "jscpd/duplicate-code",
+                    "level": "warning",
+                    "message": { "text": "Duplicated code block (44 tokens), duplicated at [src/dup_b.ts:1](0)" },
+                    "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/dup_a.ts" }, "region": { "startLine": 1 } } }]
+                }]
+            }]
+        }"#;
+        let jscpd_findings = parse_plugin_output("jscpd", PluginFormat::Sarif, None, root, jscpd);
+        assert_eq!(jscpd_findings.len(), 1);
+        assert_eq!(jscpd_findings[0].file, "src/dup_a.ts");
+        assert_eq!(jscpd_findings[0].line, Some(1));
+        assert_eq!(jscpd_findings[0].severity, Severity::Warning);
+        assert!(jscpd_findings[0].message.contains("Duplicated code block"));
     }
 
     #[test]

@@ -79,6 +79,24 @@ pub fn enforcement_config(base: &Config, current: &Config) -> Config {
     out.checks.no_secrets = base.checks.no_secrets || current.checks.no_secrets;
     out.checks.ci_supply_chain = base.checks.ci_supply_chain || current.checks.ci_supply_chain;
     out.checks.tamper_detection = base.checks.tamper_detection || current.checks.tamper_detection;
+    out.checks.type_escape = base.checks.type_escape || current.checks.type_escape;
+    out.checks.swallowed_errors = base.checks.swallowed_errors || current.checks.swallowed_errors;
+    out.checks.over_mocking = base.checks.over_mocking || current.checks.over_mocking;
+    out.checks.diff_size = base.checks.diff_size || current.checks.diff_size;
+    out.checks.strictness_weakening =
+        base.checks.strictness_weakening || current.checks.strictness_weakening;
+    out.checks.unvalidated_parse = base.checks.unvalidated_parse || current.checks.unvalidated_parse;
+    if current.checks.max_diff_lines > 0
+        && (base.checks.max_diff_lines == 0
+            || current.checks.max_diff_lines > base.checks.max_diff_lines)
+    {
+        // Raising the size cap is a weakening; keep the stricter base threshold.
+        out.checks.max_diff_lines = if base.checks.max_diff_lines == 0 {
+            current.checks.max_diff_lines
+        } else {
+            base.checks.max_diff_lines
+        };
+    }
     out.ignore = current
         .ignore
         .iter()
@@ -242,6 +260,32 @@ fn diff_config(base: &Config, current: &Config, config_path: &str) -> Vec<Findin
             "tamper_detection",
             base.checks.tamper_detection,
             current.checks.tamper_detection,
+        ),
+        (
+            "type_escape",
+            base.checks.type_escape,
+            current.checks.type_escape,
+        ),
+        (
+            "swallowed_errors",
+            base.checks.swallowed_errors,
+            current.checks.swallowed_errors,
+        ),
+        (
+            "over_mocking",
+            base.checks.over_mocking,
+            current.checks.over_mocking,
+        ),
+        ("diff_size", base.checks.diff_size, current.checks.diff_size),
+        (
+            "strictness_weakening",
+            base.checks.strictness_weakening,
+            current.checks.strictness_weakening,
+        ),
+        (
+            "unvalidated_parse",
+            base.checks.unvalidated_parse,
+            current.checks.unvalidated_parse,
         ),
     ] {
         if was && !now {

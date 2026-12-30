@@ -25,6 +25,13 @@ pub struct ChecksConfig {
     pub no_secrets: bool,
     pub ci_supply_chain: bool,
     pub tamper_detection: bool,
+    pub type_escape: bool,
+    pub swallowed_errors: bool,
+    pub over_mocking: bool,
+    pub diff_size: bool,
+    pub max_diff_lines: usize,
+    pub strictness_weakening: bool,
+    pub unvalidated_parse: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -102,6 +109,13 @@ impl Default for ChecksConfig {
             no_secrets: true,
             ci_supply_chain: true,
             tamper_detection: true,
+            type_escape: true,
+            swallowed_errors: true,
+            over_mocking: true,
+            diff_size: false,
+            max_diff_lines: 800,
+            strictness_weakening: true,
+            unvalidated_parse: true,
         }
     }
 }
@@ -171,6 +185,14 @@ dead_code = true
 no_secrets = true
 ci_supply_chain = true
 tamper_detection = true
+type_escape = true
+swallowed_errors = true
+over_mocking = true
+strictness_weakening = true
+unvalidated_parse = true
+# Opt-in oversized-diff review flag (HAWK023). Off by default.
+# diff_size = true
+# max_diff_lines = 800
 
 # Policy-as-code for gradual legacy migration (off | warn | error):
 # [policy]
@@ -197,7 +219,7 @@ tamper_detection = true
 # [frameworks.python]
 # entrypoint_annotations = ["@my_app.task"]
 
-# Plug in a structured built-in preset (ruff, oxlint, shellcheck, hadolint, trivy, zizmor, sqruff)
+# Plug in a structured built-in preset (ruff, oxlint, knip, jscpd, shellcheck, hadolint, trivy, zizmor, sqruff)
 # or any custom CLI (SARIF/JSON output is parsed into canonical file/line findings):
 # [[plugins]]
 # name = "ruff"

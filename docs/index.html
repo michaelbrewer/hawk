@@ -4,14 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hawk — Sub-Second Rust Guardrails for AI Coding Agents</title>
-  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK009) that stops AI coding agents from deleting tests, faking assertions, leaking secrets, or weakening CI/CD across 16 languages and 15 SARIF plugins." />
+  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK010, HAWK020–HAWK025) that stops AI coding agents from deleting tests, faking assertions, leaking secrets, weakening CI/CD, or shipping type-escape and swallowed-error slop across 16 languages and 17 SARIF plugins." />
   <link rel="icon" href="./assets/hawk-logo.jpg" type="image/jpeg" />
 
   <!-- Open Graph / LinkedIn / X Social Preview -->
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://michaelbrewer.github.io/hawk/" />
   <meta property="og:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta property="og:description" content="Single ~4.7 MB MIT Rust binary enforcing HAWK001–HAWK009 across 16 languages, CI/Docker/K8s, diff coverage, native MCP & LSP, and 15 SARIF/JSON plugins." />
+  <meta property="og:description" content="Single ~4.7 MB MIT Rust binary enforcing HAWK001–HAWK010 and HAWK020–HAWK025 across 16 languages, CI/Docker/K8s, diff coverage, native MCP & LSP, and 17 SARIF/JSON plugins." />
   <meta property="og:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
@@ -446,15 +446,15 @@
       <!-- KPI Strip -->
       <div class="kpi-strip">
         <div class="kpi">
-          <div class="kpi-val">HAWK001–009</div>
-          <div class="kpi-lbl">Test integrity, secrets, CI &amp; diff coverage</div>
+          <div class="kpi-val">HAWK001–010 · 020–025</div>
+          <div class="kpi-lbl">Tests, secrets, CI, tamper, and AI-slop checks</div>
         </div>
         <div class="kpi">
           <div class="kpi-val">16 Languages</div>
           <div class="kpi-lbl">Built-in frameworks + monorepo isolation</div>
         </div>
         <div class="kpi">
-          <div class="kpi-val">15 Presets</div>
+          <div class="kpi-val">17 Presets</div>
           <div class="kpi-lbl">Parallel argv-only SARIF/JSON plugins</div>
         </div>
         <div class="kpi">
@@ -501,7 +501,7 @@
     <section id="rules">
       <div class="container">
         <div class="section-head">
-          <h2>Nine deterministic guardrails built into one Rust binary</h2>
+          <h2>Deterministic guardrails built into one Rust binary</h2>
           <p class="section-sub">
             No LLM-judging-LLM flakiness, no token burn on repo sweeps, and no silent bypasses—every finding includes an actionable fix prompt.
           </p>
@@ -544,6 +544,26 @@
             <p>Ingests existing LCOV, Cobertura XML, or JaCoCo XML reports (<code>--coverage lcov.info --min-coverage 80</code>) to verify newly added lines actually executed.</p>
           </div>
           <div class="card">
+            <span class="badge badge-red">HAWK010</span>
+            <h3>Base-Revision Tamper Detection</h3>
+            <p>Flags disabled checks, new ignores/waivers, baseline edits, <code>hawk:ignore</code> suppressions, and weakened Hawk hook/CI runners. Evaluated against the base revision so a working-tree edit cannot hide the finding.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK020 · HAWK021</span>
+            <h3>Type Escapes &amp; Swallowed Errors</h3>
+            <p>Warns on newly added <code>as any</code>, <code>@ts-ignore</code>, <code>eslint-disable</code>, empty <code>catch</code> blocks, <code>except: pass</code>, and ignored Go errors unless a comment explains the swallow.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK022 · HAWK023</span>
+            <h3>Over-Mocking &amp; Diff Size</h3>
+            <p>Flags tests that mock the module under test or drown assertions in mocks. Optional <code>diff_size</code> warns when a PR exceeds <code>max_diff_lines</code>.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK024 · HAWK025</span>
+            <h3>Strictness &amp; Boundary Parsing</h3>
+            <p>Warns when a diff turns off <code>strict</code>/<code>noImplicitAny</code> or equivalent Java/C# checker flags, and when TypeScript asserts <code>JSON.parse</code>/<code>res.json()</code> to a type without schema validation.</p>
+          </div>
+          <div class="card">
             <span class="badge">Policy-as-Code</span>
             <h3>Legacy Ratcheting &amp; Waivers</h3>
             <p><code>hawk baseline</code> snapshots legacy debt so PRs block only new violations. Path-scoped <code>[[policy.overrides]]</code> enforce strict <code>YYYY-MM-DD</code> expiring waivers.</p>
@@ -557,11 +577,11 @@
       </div>
     </section>
 
-    <!-- 16 Languages & 15 Presets -->
+    <!-- 16 Languages & 17 Presets -->
     <section id="languages">
       <div class="container">
         <div class="section-head">
-          <h2>16 built-in languages + 15 native SARIF/JSON plugin presets</h2>
+          <h2>16 built-in languages + 17 native SARIF/JSON plugin presets</h2>
           <p class="section-sub">
             Hawk owns the &lt;200 ms local guardrail inner loop and plugs cleanly into deep ecosystem analyzers via SARIF 2.1.0 without bloating the binary.
           </p>
@@ -604,6 +624,8 @@
           <div class="pill">shellcheck <span>Bash JSON</span></div>
           <div class="pill">hadolint <span>Docker JSON</span></div>
           <div class="pill">sqruff <span>SQL JSON</span></div>
+          <div class="pill">knip <span>TS/JS SARIF</span></div>
+          <div class="pill">jscpd <span>Duplicates SARIF</span></div>
         </div>
       </div>
     </section>
@@ -653,8 +675,8 @@
             <span class="badge badge-green">MIT License &middot; Free Forever</span>
             <h3>Hawk CLI (This Repository)</h3>
             <ul>
-              <li>Full <code>HAWK001</code>–<code>HAWK009</code> engine across 16 languages</li>
-              <li>Incremental <code>.hawk/cache.json</code> &amp; 15 SARIF/JSON presets</li>
+              <li>Full <code>HAWK001</code>–<code>HAWK010</code> and <code>HAWK020</code>–<code>HAWK025</code> engine across 16 languages</li>
+              <li>Incremental <code>.hawk/cache.json</code> &amp; 17 SARIF/JSON presets</li>
               <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
               <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>
               <li><code>hawk init --interactive</code>, <code>action.yml</code>, hardened <code>Dockerfile</code></li>

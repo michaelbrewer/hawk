@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **AI-slop guardrails (`HAWK020`–`HAWK025`)**, defaulting to warnings and scoped to newly added diff lines unless `--all` is set:
+  - `HAWK020` (`type-escape`): `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, and language equivalents. Skips Python `# type: ignore` / `# noqa`.
+  - `HAWK021` (`swallowed-errors`): empty catch blocks, `except: pass`, and unambiguous ignored Go errors, unless a nearby comment explains the swallow.
+  - `HAWK022` (`over-mocking`): tests that mock the module under test, plus a mock-to-assertion ratio heuristic.
+  - `HAWK023` (`diff-size`): opt-in oversized-diff review flag (`diff_size = true`, `max_diff_lines = 800`).
+  - `HAWK024` (`strictness-weakening`): diffs that turn off TypeScript/JavaScript strict flags or weaken Java/C# checker settings. Skips Python tool config.
+  - `HAWK025` (`unvalidated-parse`): TypeScript `JSON.parse(...) as T` / `.json() as T` without nearby schema validation.
+- Opt-in plugin presets for **Knip** (SARIF on stdout) and **jscpd** (SARIF report under `.hawk/`). Vulture 2.16 has no JSON/SARIF output, and `faux` on npm is unrelated to dead-code scanning, so neither was added. Codes start at `HAWK020` so they do not collide with open PR #7 (`HAWK011`–`HAWK013`).
+
 ## [0.2.0] - 2026-12-30
 
 ### Added

@@ -56,7 +56,11 @@ impl BaselineEntry {
             symbol: f.symbol.clone(),
             // Bind secret, CI/container, and tamper findings per line so adding a second issue
             // in the same file is never masked; keep HAWK001–HAWK006 resilient to line shifts.
-            line: if matches!(f.code.as_str(), "HAWK007" | "HAWK008" | "HAWK010") {
+            line: if matches!(
+                f.code.as_str(),
+                "HAWK007" | "HAWK008" | "HAWK010" | "HAWK020" | "HAWK021" | "HAWK022" | "HAWK024"
+                    | "HAWK025"
+            ) {
                 f.line
             } else {
                 None
@@ -141,7 +145,10 @@ pub fn apply_policy(
             None
         };
 
-        let mut level = lookup_rule(&policy.rules, &finding).unwrap_or(RuleLevel::Error);
+        let mut level = lookup_rule(&policy.rules, &finding).unwrap_or(match finding.severity {
+            Severity::Warning => RuleLevel::Warn,
+            Severity::Error => RuleLevel::Error,
+        });
 
         for ov in &policy.overrides {
             if !ov

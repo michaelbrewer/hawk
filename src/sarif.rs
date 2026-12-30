@@ -100,9 +100,22 @@ fn rule_description(code: &str, check: &str) -> String {
         "HAWK005" => "Test functions must not rely solely on tautological assertions".to_string(),
         "HAWK006" => "Dead or unused code detected".to_string(),
         "HAWK007" => "Hardcoded secret or credential detected".to_string(),
-        "HAWK008" => "CI/CD, container, or Kubernetes supply-chain security risk detected".to_string(),
+        "HAWK008" => {
+            "CI/CD, container, or Kubernetes supply-chain security risk detected".to_string()
+        }
         "HAWK009" => "Diff line coverage below configured threshold".to_string(),
         "HAWK010" => "Hawk policy, baseline, suppression, or runner tampering detected".to_string(),
+        "HAWK020" => {
+            "Type-escape hatch added (as any, ts-ignore, eslint-disable, or equivalent)".to_string()
+        }
+        "HAWK021" => "Swallowed error: empty catch, except pass, or ignored Go error".to_string(),
+        "HAWK022" => {
+            "Over-mocked test: module under test mocked or mock-to-assertion ratio too high"
+                .to_string()
+        }
+        "HAWK023" => "Diff exceeds the configured review size threshold".to_string(),
+        "HAWK024" => "Compiler or type-checker strictness was weakened".to_string(),
+        "HAWK025" => "Boundary parse asserted to a type without schema validation".to_string(),
         _ => format!("Hawk guardrail check: {check}"),
     }
 }
@@ -258,7 +271,9 @@ mod tests {
 
         assert_eq!(results[0]["ruleId"], "HAWK007");
         assert_eq!(results[0]["level"], "error");
-        let msg0 = results[0]["message"]["text"].as_str().expect("message text");
+        let msg0 = results[0]["message"]["text"]
+            .as_str()
+            .expect("message text");
         assert!(msg0.contains("Hardcoded AWS Access Key ID"));
         assert!(msg0.contains("rotate the credential if exposed"));
         assert_eq!(
