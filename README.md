@@ -1,6 +1,6 @@
 # Hawk
 
-![Hawk — Sub-second Guardrails for AI Coding Agents](./docs/assets/hawk-banner.jpg)
+![Hawk — Sub-second Guardrails for AI Coding Agents](./docs/assets/hawk-social-preview.png)
 
 **Fast, zero-config Rust guardrails that keep AI coding agents honest.**
 

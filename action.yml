@@ -1,5 +1,5 @@
 name: "Hawk Guardrails"
-description: "Fast, zero-config Rust guardrails for AI coding agents (HAWK001-HAWK008) with optional SARIF upload."
+description: "Fast, zero-config Rust guardrails for AI coding agents (HAWK001-HAWK009) with optional SARIF upload."
 branding:
   icon: "shield"
   color: "orange"
