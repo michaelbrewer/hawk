@@ -2,11 +2,3 @@
 ignore = [
   "examples/",
 ]
-
-[[policy.overrides]]
-paths = ["src/mcp.rs"]
-owner = "security-review"
-reason = "Removed insecure hawk_baseline MCP tool; renamed test to tools_list_exposes_read_only_tools_without_baseline_bypass"
-expires = "2027-01-01"
-[policy.overrides.rules]
-no-removed-tests = "warn"
