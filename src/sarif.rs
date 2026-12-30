@@ -100,9 +100,20 @@ fn rule_description(code: &str, check: &str) -> String {
         "HAWK005" => "Test functions must not rely solely on tautological assertions".to_string(),
         "HAWK006" => "Dead or unused code detected".to_string(),
         "HAWK007" => "Hardcoded secret or credential detected".to_string(),
-        "HAWK008" => "CI/CD, container, or Kubernetes supply-chain security risk detected".to_string(),
+        "HAWK008" => {
+            "CI/CD, container, or Kubernetes supply-chain security risk detected".to_string()
+        }
         "HAWK009" => "Diff line coverage below configured threshold".to_string(),
         "HAWK010" => "Hawk policy, baseline, suppression, or runner tampering detected".to_string(),
+        "HAWK014" => {
+            "Existing tests must not be weakened, xfailed, or lose parametrize cases".to_string()
+        }
+        "HAWK015" => {
+            "Pytest, coverage, or conftest settings must not hide existing tests".to_string()
+        }
+        "HAWK016" => "Production code must not special-case tests".to_string(),
+        "HAWK017" => "New Ruff, ty, or other Python analyzer findings".to_string(),
+        "HAWK018" => "New suppressions or weakened Python tool configuration".to_string(),
         _ => format!("Hawk guardrail check: {check}"),
     }
 }
@@ -258,7 +269,9 @@ mod tests {
 
         assert_eq!(results[0]["ruleId"], "HAWK007");
         assert_eq!(results[0]["level"], "error");
-        let msg0 = results[0]["message"]["text"].as_str().expect("message text");
+        let msg0 = results[0]["message"]["text"]
+            .as_str()
+            .expect("message text");
         assert!(msg0.contains("Hardcoded AWS Access Key ID"));
         assert!(msg0.contains("rotate the credential if exposed"));
         assert_eq!(

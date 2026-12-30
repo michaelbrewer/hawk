@@ -7,7 +7,10 @@ use crate::lang::{LanguageRegistry, LanguageSpec};
 use crate::parse::{self, DeclaredSymbol, TestCase};
 use crate::plugins;
 use crate::report::{CheckReport, Finding, ReportSummary, Severity};
+use crate::analyzers;
+use crate::integrity;
 use crate::secrets;
+use crate::special;
 use crate::tamper;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -88,6 +91,11 @@ pub fn run_checks(
     let run_ci_supply_chain =
         check_enabled("ci-supply-chain", cfg.checks.ci_supply_chain, opts);
     let run_tamper = check_enabled("tamper-detection", cfg.checks.tamper_detection, opts);
+    let run_integrity = check_enabled("test-integrity", cfg.checks.test_integrity, opts);
+    let run_settings = check_enabled("test-settings", cfg.checks.test_settings, opts);
+    let run_special = check_enabled("test-special-casing", cfg.checks.test_special_casing, opts);
+    let run_analyzers = check_enabled("python-analyzers", cfg.checks.python_analyzers, opts);
+    let run_silenced = check_enabled("silenced-checks", cfg.checks.silenced_checks, opts);
 
     let mut checks_run = Vec::new();
     if run_require_tests {
@@ -110,6 +118,21 @@ pub fn run_checks(
     }
     if run_tamper {
         checks_run.push("tamper-detection".to_string());
+    }
+    if run_integrity {
+        checks_run.push("test-integrity".to_string());
+    }
+    if run_settings {
+        checks_run.push("test-settings".to_string());
+    }
+    if run_special {
+        checks_run.push("test-special-casing".to_string());
+    }
+    if run_analyzers {
+        checks_run.push("python-analyzers".to_string());
+    }
+    if run_silenced {
+        checks_run.push("silenced-checks".to_string());
     }
 
     let default_ignores = config::default_ignore_dirs();
@@ -231,7 +254,90 @@ pub fn run_checks(
         ));
     }
 
-    // 8. HAWK010: tamper-detection (diff-aware; evaluated against the base revision)
+    // 8. HAWK014–HAWK018: Python test integrity, settings, special-casing, analyzers
+    if has_base && let Some(ref gr) = git_root {
+        if run_integrity || run_settings {
+            let mut production_tokens = BTreeSet::new();
+            for rf in &repo_files {
+                if rf.lang.id == "python"
+                    && !rf.is_test
+                    && let Ok(src) = fs::read_to_string(&rf.abs_path)
+                {
+                    production_tokens.extend(integrity::python::production_tokens(&src));
+                }
+            }
+            let packed: Vec<(String, String, Option<String>, bool, bool)> = changes
+                .iter()
+                .map(|ch| {
+                    let is_python = ch.rel_path.ends_with(".py")
+                        || integrity::settings::is_settings_path(&ch.rel_path);
+                    (
+                        ch.rel_path.clone(),
+                        ch.git_path.clone(),
+                        ch.old_git_path.clone(),
+                        matches!(ch.status, FileStatus::Deleted),
+                        is_python,
+                    )
+                })
+                .collect();
+            let mut extra = integrity::scan_python_integrity(
+                &opts.root,
+                gr,
+                &opts.base_ref,
+                opts.staged,
+                &packed,
+                &production_tokens,
+            );
+            extra.retain(|f| {
+                (run_integrity && f.code == integrity::CODE_INTEGRITY)
+                    || (run_settings && f.code == integrity::CODE_SETTINGS)
+            });
+            findings.extend(extra);
+        }
+        if run_special {
+            let packed: Vec<(String, String, bool)> = changes
+                .iter()
+                .filter(|ch| !matches!(ch.status, FileStatus::Deleted))
+                .map(|ch| {
+                    let is_test = registry
+                        .for_path(Path::new(&ch.rel_path))
+                        .is_some_and(|lang| lang.is_test_file(&ch.rel_path));
+                    (ch.rel_path.clone(), ch.git_path.clone(), is_test)
+                })
+                .collect();
+            findings.extend(special::scan_special_casing(
+                &opts.root,
+                gr,
+                &opts.base_ref,
+                opts.staged,
+                &packed,
+                registry,
+            ));
+        }
+        if run_analyzers || run_silenced {
+            let changed: Vec<String> = changes.iter().map(|ch| ch.rel_path.clone()).collect();
+            let plugin_names: HashSet<String> = cfg
+                .plugins
+                .iter()
+                .map(|p| p.name.to_ascii_lowercase())
+                .collect();
+            let mut extra = analyzers::scan_python_quality(
+                &opts.root,
+                gr,
+                &opts.base_ref,
+                opts.staged,
+                &changed,
+                &plugin_names,
+            );
+            extra.retain(|f| {
+                (run_analyzers && f.code == analyzers::CODE_ANALYZERS)
+                    || (run_silenced && f.code == analyzers::CODE_SILENCED)
+            });
+            findings.extend(extra);
+        }
+    }
+
+    // 9. HAWK010: tamper-detection (diff-aware; evaluated against the base revision)
     if run_tamper
         && let Some(ref snap) = base_snapshot
         && let Some(ref gr) = git_root
@@ -250,7 +356,7 @@ pub fn run_checks(
         ));
     }
 
-    // 9. External structured plugins (parallel, argv-only; respects --only / --skip plugins)
+    // 10. External structured plugins (parallel, argv-only; respects --only / --skip plugins)
     if check_enabled("plugins", true, opts) {
         plugins::run_plugins(
             &opts.root,

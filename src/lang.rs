@@ -368,10 +368,19 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         ])?,
         test_fn_matchers: compile_all(&[
             r"^\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(",
+            r"^\s*(?:async\s+)?def\s+(test[A-Z][A-Za-z0-9_]*)\s*\(",
         ])?,
         test_annotation_markers: vec![],
         skip_markers: str_vec(&[
-            "@pytest.mark.skip", "@unittest.skip", "pytest.skip(", "self.skipTest(",
+            "@pytest.mark.skip",
+            "@pytest.mark.skipif",
+            "@pytest.mark.xfail",
+            "@unittest.skip",
+            "@unittest.skipIf",
+            "@unittest.skipUnless",
+            "@unittest.expectedFailure",
+            "pytest.skip(",
+            "self.skipTest(",
         ]),
         assertion_matchers: compile_all(&[
             r"\bassert\b",
@@ -383,6 +392,11 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\bassert_not_called\s*\(",
             r"\bassert_has_calls\s*\(",
             r"\bself\.fail\s*\(",
+            r"\bassert_array_equal\s*\(",
+            r"\bassert_allclose\s*\(",
+            r"\bassert_frame_equal\s*\(",
+            r"\bassert_series_equal\s*\(",
+            r"\bcheck\.(equal|is_|almost_equal|raises)\s*\(",
         ])?,
         tautology_matchers: compile_all(&[
             r"^\s*assert\s+True\b",
