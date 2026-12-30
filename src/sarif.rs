@@ -100,6 +100,8 @@ fn rule_description(code: &str, check: &str) -> String {
         "HAWK005" => "Test functions must not rely solely on tautological assertions".to_string(),
         "HAWK006" => "Dead or unused code detected".to_string(),
         "HAWK007" => "Hardcoded secret or credential detected".to_string(),
+        "HAWK008" => "CI/CD, container, or Kubernetes supply-chain security risk detected".to_string(),
+        "HAWK009" => "Diff line coverage below configured threshold".to_string(),
         _ => format!("Hawk guardrail check: {check}"),
     }
 }

@@ -1,6 +1,6 @@
 # Zero-Runtime-Dependency Rust Core with Opt-In External Plugins
 
-`hawk` compiles to a single native Rust binary with no mandatory external scanners, runtimes (Python/Node/JVM), or auto-downloaded tools. Deeper domain scanners (Trivy, Semgrep, Gitleaks, Roslyn/dotnet analyzers, OSV-Scanner) are integrated strictly as explicit opt-in `[[plugins]]` in `.hawk.toml`.
+`hawk` compiles to a single native Rust binary with no mandatory external scanners, runtimes (Python/Node/JVM), or auto-downloaded tools. Deeper domain scanners (Trivy, Semgrep, Gitleaks, Roslyn/dotnet analyzers, OSV-Scanner) are integrated strictly as explicit opt-in `[[plugins]]` in `.hawk.toml`, backed by 15 built-in structured SARIF/JSON plugin presets.
 
 ## Considered Options
 
@@ -8,5 +8,5 @@
 
 ## Consequences
 
-- Core guardrails (`HAWK001`–`HAWK007`) run offline in tens of milliseconds on any developer machine or CI runner.
+- Core guardrails (`HAWK001`–`HAWK008`) run offline in tens of milliseconds on any developer machine or CI runner.
 - Teams needing CVE/container/deep semantic scanning explicitly pin and audit their own local plugin binaries.

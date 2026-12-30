@@ -42,7 +42,22 @@ fn secret_rules() -> &'static [SecretRule] {
             (
                 "github-token",
                 "GitHub Token",
-                r"\b(?:ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b",
+                r"\b(?:gh[opsu]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b",
+            ),
+            (
+                "gitlab-token",
+                "GitLab Token",
+                r"\bglpat-[A-Za-z0-9_-]{20,}\b",
+            ),
+            (
+                "npm-token",
+                "npm Token",
+                r"\bnpm_[A-Za-z0-9]{30,}\b",
+            ),
+            (
+                "huggingface-token",
+                "HuggingFace Token",
+                r"\bhf_[A-Za-z0-9]{30,}\b",
             ),
             (
                 "api-secret-key",
@@ -67,7 +82,7 @@ fn secret_rules() -> &'static [SecretRule] {
             (
                 "database-url",
                 "Database connection string",
-                r"postgres(?:ql)?://[^:\s]+:[^@\s]{6,}@",
+                r#"(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?)://[^:\s/]*:[^@\s/]{6,}@[^\s/"'`(),;]+"#,
             ),
             (
                 "hardcoded-secret",
@@ -86,8 +101,8 @@ fn secret_rules() -> &'static [SecretRule] {
     })
 }
 
-fn has_placeholder(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
+fn has_placeholder(matched: &str) -> bool {
+    let lower = matched.to_ascii_lowercase();
     PLACEHOLDERS.iter().any(|p| lower.contains(p))
 }
 
@@ -111,8 +126,9 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
 
         for rule in rules {
             if let Some(m) = rule.regex.find(line) {
-                if has_placeholder(line) {
-                    break;
+                // Filter placeholders against only the matched secret, not surrounding comments/var names.
+                if has_placeholder(m.as_str()) {
+                    continue;
                 }
                 // Skip dynamic PEM templates (e.g. `` `-----BEGIN PRIVATE KEY-----\n${btoa(...)}` ``)
                 if rule.name == "private-key"
@@ -262,5 +278,117 @@ mod tests {
 
         let findings = scan_secrets("src/example.ts", &content, Some("typescript"));
         assert!(findings.is_empty(), "expected no findings, got: {findings:?}");
+    }
+
+    #[test]
+    fn comment_or_var_name_placeholder_does_not_silence_real_secret() {
+        let aws = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
+        let stripe = format!("sk_live_{}", "51AbCdEfGhIjKlMnOpQrStUvWx");
+        let db = format!(
+            "postgresql://{}:{}@db.prod.internal:5432/app",
+            "svc_prod", "Str0ngPass99!"
+        );
+        let content = [
+            format!("const test_key = \"{aws}\"; // example"),
+            format!("const mock_stripe = \"{stripe}\"; // dummy example"),
+            format!("const sample_db = \"{db}\"; // localhost example"),
+        ]
+        .join("\n");
+
+        let findings = scan_secrets("src/leaked.ts", &content, Some("typescript"));
+        assert_eq!(findings.len(), 3, "expected 3 findings, got: {findings:?}");
+        assert_eq!(findings[0].symbol.as_deref(), Some("aws-access-key"));
+        assert_eq!(findings[1].symbol.as_deref(), Some("api-secret-key"));
+        assert_eq!(findings[2].symbol.as_deref(), Some("database-url"));
+        for raw in [aws.as_str(), stripe.as_str(), "Str0ngPass99!"] {
+            for f in &findings {
+                assert!(!f.message.contains(raw), "leaked in message: {}", f.message);
+                assert!(!f.fix.contains(raw), "leaked in fix: {}", f.fix);
+            }
+        }
+    }
+
+    #[test]
+    fn detects_extended_tokens_and_database_urls_with_redaction() {
+        let gho = format!("gho_{}", "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5");
+        let ghs = format!("ghs_{}", "bC4eF6gH8iJ0kL2mN4oP6qR8sT0uV2wX4yZ6");
+        let ghu = format!("ghu_{}", "cD5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5zA7");
+        let glpat = format!("glpat-{}", "AbCdEfGhIjKlMnOpQrSt");
+        let npm = format!("npm_{}", "AbCdEfGhIjKlMnOpQrStUvWxYz123456");
+        let hf = format!("hf_{}", "AbCdEfGhIjKlMnOpQrStUvWxYz123456");
+        let mysql = format!("mysql://{}:{}@db.prod.internal:3306/app", "svc", "MySqlPass99!");
+        let mongo = format!(
+            "mongodb+srv://{}:{}@cluster0.prod.mongodb.net/app",
+            "svc", "MongoPass99!"
+        );
+        let mongo_std = format!("mongodb://{}:{}@mongo.prod.internal:27017/app", "svc", "MongoStd99!");
+        let redis = format!("redis://:{}@cache.prod.internal:6379/0", "RedisPass99!");
+        let rediss = format!("rediss://{}:{}@cache.prod.internal:6380/0", "svc", "RedissPass99!");
+        let amqp = format!("amqp://{}:{}@mq.prod.internal:5672/vhost", "svc", "AmqpPass99!");
+        let amqps = format!("amqps://{}:{}@mq.prod.internal:5671/vhost", "svc", "AmqpsPass99!");
+
+        let content = [
+            format!("const GHO = \"{gho}\";"),
+            format!("const GHS = \"{ghs}\";"),
+            format!("const GHU = \"{ghu}\";"),
+            format!("const GL = \"{glpat}\";"),
+            format!("const NPM = \"{npm}\";"),
+            format!("const HF = \"{hf}\";"),
+            format!("const MYSQL = \"{mysql}\";"),
+            format!("const MONGO = \"{mongo}\";"),
+            format!("const MONGO_STD = \"{mongo_std}\";"),
+            format!("const REDIS = \"{redis}\";"),
+            format!("const REDISS = \"{rediss}\";"),
+            format!("const AMQP = \"{amqp}\";"),
+            format!("const AMQPS = \"{amqps}\";"),
+            // Localhost/placeholder variants for new schemes must stay ignored.
+            r#"const MONGO_LOCAL = "mongodb://admin:LocalPass99!@localhost:27017/app";"#.to_string(),
+            r#"const REDIS_LOCAL = "redis://:LocalPass99!@127.0.0.1:6379/0";"#.to_string(),
+            r#"const MYSQL_PLACEHOLDER = "mysql://admin:changeme123@db.prod.internal:3306/app";"#.to_string(),
+        ]
+        .join("\n");
+
+        let findings = scan_secrets("src/services.ts", &content, Some("typescript"));
+        let expected_rules = [
+            "github-token",
+            "github-token",
+            "github-token",
+            "gitlab-token",
+            "npm-token",
+            "huggingface-token",
+            "database-url",
+            "database-url",
+            "database-url",
+            "database-url",
+            "database-url",
+            "database-url",
+            "database-url",
+        ];
+        assert_eq!(findings.len(), expected_rules.len(), "findings: {findings:?}");
+        for (i, finding) in findings.iter().enumerate() {
+            assert_eq!(finding.symbol.as_deref(), Some(expected_rules[i]));
+            assert_eq!(finding.line, Some(i + 1));
+        }
+
+        for raw in [
+            gho.as_str(),
+            ghs.as_str(),
+            ghu.as_str(),
+            glpat.as_str(),
+            npm.as_str(),
+            hf.as_str(),
+            "MySqlPass99!",
+            "MongoPass99!",
+            "MongoStd99!",
+            "RedisPass99!",
+            "RedissPass99!",
+            "AmqpPass99!",
+            "AmqpsPass99!",
+        ] {
+            for f in &findings {
+                assert!(!f.message.contains(raw), "leaked in message: {}", f.message);
+                assert!(!f.fix.contains(raw), "leaked in fix: {}", f.fix);
+            }
+        }
     }
 }

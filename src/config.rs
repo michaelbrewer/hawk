@@ -23,6 +23,7 @@ pub struct ChecksConfig {
     pub require_assertions: bool,
     pub dead_code: bool,
     pub no_secrets: bool,
+    pub ci_supply_chain: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -70,6 +71,7 @@ pub struct CustomLanguageConfig {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ExternalPlugin {
     pub name: String,
+    #[serde(default)]
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
@@ -97,6 +99,7 @@ impl Default for ChecksConfig {
             require_assertions: true,
             dead_code: true,
             no_secrets: true,
+            ci_supply_chain: true,
         }
     }
 }
@@ -116,6 +119,7 @@ impl Config {
 pub fn default_ignore_dirs() -> &'static [&'static str] {
     &[
         ".git",
+        ".hawk",
         ".claude",
         "storybook-static",
         "DerivedData",
@@ -160,6 +164,7 @@ no_removed_tests = true
 require_assertions = true
 dead_code = true
 no_secrets = true
+ci_supply_chain = true
 
 # Policy-as-code for gradual legacy migration (off | warn | error):
 # [policy]
@@ -186,7 +191,11 @@ no_secrets = true
 # [frameworks.python]
 # entrypoint_annotations = ["@my_app.task"]
 
-# Plug in an external static analyzer or linter (non-zero exit reports a HAWK_PLUGIN finding):
+# Plug in a structured built-in preset (ruff, oxlint, shellcheck, hadolint, trivy, zizmor, sqruff)
+# or any custom CLI (SARIF/JSON output is parsed into canonical file/line findings):
+# [[plugins]]
+# name = "ruff"
+#
 # [[plugins]]
 # name = "vulture"
 # command = "vulture"

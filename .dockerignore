@@ -1,0 +1,6 @@
+target/
+.git/
+.hawk/
+cloud-poc/
+*.html
+.DS_Store

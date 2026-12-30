@@ -1,0 +1,38 @@
+# Security Policy
+
+## Reporting a Vulnerability
+
+**Do not open a public GitHub issue for security vulnerabilities.**
+
+Report vulnerabilities privately via GitHub's **Security → Advisories → Report a vulnerability** form on this repository. Include:
+- Affected `hawk --version` (or commit SHA)
+- Minimal reproduction steps or fixture (with **no** real credentials)
+- Security impact (e.g., command injection, secret leak, path traversal, supply-chain issue)
+- Suggested remediation, if you have one
+
+Expect an initial acknowledgement within a few business days. Please allow time for a fix and release before public disclosure.
+
+## Supported Versions
+
+Only the latest release on `main` (currently `0.1.x`) receives security fixes.
+
+## Threat Model & Security Guarantees
+
+Hawk is designed to run safely inside developer machines, CI runners, and autonomous AI coding agent loops:
+
+- **Read-only local scanning by default:** `hawk check` never modifies repository source files. Its only local writes during a scan are the optional incremental cache (`.hawk/cache.json` + `.hawk/.gitignore`, disabled with `--no-cache`) and `--dashboard <path>` when requested. Mutating commands (`hawk init`, `hawk baseline`, `hawk hooks install`) only run when explicitly invoked.
+- **Zero source telemetry:** Normal scans make zero outbound network requests and send no telemetry. Outbound calls happen **only** on explicit opt-in:
+  - `hawk check --upload <url>` sends the canonical `CheckReport` JSON payload (never raw source code) via `POST <url>/v1/reports` using `HAWK_API_KEY`.
+  - `hawk issues --create` creates issues via `gh` (GitHub) or Linear's GraphQL API (`https://api.linear.app/graphql`) using `LINEAR_API_KEY`.
+- **Never executes repository code by default:** Core checks (`HAWK001`–`HAWK008`) perform static lexical and regex analysis plus read-only `git` commands for diff/file discovery. Hawk never runs repo build scripts, test runners, or application code unless you explicitly opt into `[[plugins]]` in `.hawk.toml`.
+- **Argv-only plugin execution (no shell):** Configured plugins run via `std::process::Command::new(&plugin.command).args(&plugin.args)` in [src/plugins.rs](src/plugins.rs)—never through `sh -c`, `cmd /C`, or `shell=True`. Output is capped at 200 findings per plugin (`MAX_FINDINGS_PER_PLUGIN`).
+- **Redacted secret output (`HAWK007`):** Matched credentials in [src/secrets.rs](src/secrets.rs) are masked before entering any finding (values shorter than 8 characters become `****`; longer values retain only a 4-character prefix plus `****`), keeping raw secrets out of terminal, JSON, SARIF, HTML dashboard, MCP, and LSP output.
+- **Supply-chain-hardened CI/CD:** All GitHub Actions in [.github/workflows/ci.yml](.github/workflows/ci.yml) and [.github/workflows/release.yml](.github/workflows/release.yml) are pinned to full 40-character commit SHAs, default to `permissions: contents: read` with minimal job-level write scopes, build with `--locked`, and publish `SHA256SUMS.txt` alongside release archives.
+
+## Known Limits & Trust Boundaries
+
+- **`.hawk.toml` `[[plugins]]` is a trust boundary:** Because plugins invoke external executables, audit `[[plugins]]` entries when scanning untrusted repositories (or omit/override config with `--config`).
+- **Regex/lexical scope:** `HAWK007` and `HAWK008` are fast static detectors, not replacements for full AST, entropy, or CVE scanners. Pair them with opt-in plugins such as `trivy`, `zizmor`, or `hadolint` when deep analysis is required.
+- **Non-cryptographic cache hash:** `.hawk/cache.json` uses 64-bit FNV-1a purely for local speedup—never for integrity attestation.
+- **Inline suppressions:** Lines containing `hawk:ignore` suppress `HAWK007`/`HAWK008` matches on that line; review diffs for newly added suppressions on sensitive files.
+- **Binary verification:** Download release artifacts only from GitHub Releases and verify them against `SHA256SUMS.txt`.

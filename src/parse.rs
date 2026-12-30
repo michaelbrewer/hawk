@@ -844,6 +844,9 @@ fn calls_any_helper(body: &str, helpers: &[String]) -> bool {
 }
 
 fn is_annotation_line(trimmed: &str) -> bool {
+    if trimmed.starts_with("@test ") || trimmed.starts_with("@test\t") {
+        return false;
+    }
     trimmed.starts_with('@')
         || trimmed.starts_with("#[")
         || (trimmed.starts_with('[') && trimmed.ends_with(']'))

@@ -1,0 +1,201 @@
+name: "Hawk Guardrails"
+description: "Fast, zero-config Rust guardrails for AI coding agents (HAWK001-HAWK008) with optional SARIF upload."
+branding:
+  icon: "shield"
+  color: "orange"
+
+inputs:
+  path:
+    description: "Repository or directory path to scan."
+    required: false
+    default: "."
+  base:
+    description: "Git ref to diff against (defaults to origin/<base_ref> on PRs, otherwise HEAD~1)."
+    required: false
+    default: ""
+  args:
+    description: "Optional extra flags passed to `hawk check`."
+    required: false
+    default: ""
+  version:
+    description: "Hawk release tag to download (for example `v0.1.0`), or `latest`."
+    required: false
+    default: "latest"
+  upload-sarif:
+    description: "Emit SARIF 2.1.0 and upload it to GitHub Code Scanning."
+    required: false
+    default: "true"
+  fail-on-error:
+    description: "Fail the workflow step when `hawk check` reports blocking findings."
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install or build Hawk CLI
+      id: install-hawk
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_VERSION: ${{ inputs.version }}
+        ACTION_REPO: ${{ github.action_repository }}
+        RUNNER_OS_NAME: ${{ runner.os }}
+        RUNNER_ARCH_NAME: ${{ runner.arch }}
+        TEMP_DIR: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+
+        is_hawk_cargo() {
+          [ -f "$1/Cargo.toml" ] && grep -Eq '^name[[:space:]]*=[[:space:]]*"hawk"' "$1/Cargo.toml"
+        }
+
+        BIN_DIR="${TEMP_DIR}/hawk-bin"
+        mkdir -p "$BIN_DIR"
+
+        if is_hawk_cargo "$INPUT_PATH" || is_hawk_cargo "."; then
+          SRC_DIR="."
+          if is_hawk_cargo "$INPUT_PATH"; then
+            SRC_DIR="$INPUT_PATH"
+          fi
+          ABS_SRC="$(cd "$SRC_DIR" && pwd)"
+          echo "Building Hawk from local source in ${ABS_SRC}"
+          cargo build --release --locked --manifest-path "${ABS_SRC}/Cargo.toml"
+          if [ "$RUNNER_OS_NAME" = "Windows" ]; then
+            echo "HAWK_BIN=${ABS_SRC}/target/release/hawk.exe" >> "$GITHUB_ENV"
+          else
+            echo "HAWK_BIN=${ABS_SRC}/target/release/hawk" >> "$GITHUB_ENV"
+          fi
+          exit 0
+        fi
+
+        if [ -z "$ACTION_REPO" ]; then
+          echo "::error::Cannot determine release repository when running locally outside the Hawk repo."
+          exit 1
+        fi
+
+        case "${RUNNER_OS_NAME}:${RUNNER_ARCH_NAME}" in
+          Linux:X64)
+            TARGET="x86_64-unknown-linux-gnu"
+            EXT="tar.gz"
+            ;;
+          Linux:ARM64)
+            TARGET="aarch64-unknown-linux-gnu"
+            EXT="tar.gz"
+            ;;
+          macOS:X64)
+            TARGET="x86_64-apple-darwin"
+            EXT="tar.gz"
+            ;;
+          macOS:ARM64)
+            TARGET="aarch64-apple-darwin"
+            EXT="tar.gz"
+            ;;
+          Windows:X64)
+            TARGET="x86_64-pc-windows-msvc"
+            EXT="zip"
+            ;;
+          *)
+            echo "::error::Unsupported runner platform: ${RUNNER_OS_NAME}/${RUNNER_ARCH_NAME}"
+            exit 1
+            ;;
+        esac
+
+        ARCHIVE="hawk-${TARGET}.${EXT}"
+        if [ "$INPUT_VERSION" = "latest" ]; then
+          BASE_URL="https://github.com/${ACTION_REPO}/releases/latest/download"
+        else
+          BASE_URL="https://github.com/${ACTION_REPO}/releases/download/${INPUT_VERSION}"
+        fi
+
+        DL_DIR="$(mktemp -d)"
+        trap 'rm -rf "$DL_DIR"' EXIT
+
+        curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}"
+        curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${DL_DIR}/SHA256SUMS.txt"
+
+        EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")"
+        if [ -z "$EXPECTED" ]; then
+          echo "::error::Missing checksum entry for ${ARCHIVE} in SHA256SUMS.txt"
+          exit 1
+        fi
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL="$(sha256sum "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')"
+        else
+          ACTUAL="$(shasum -a 256 "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')"
+        fi
+
+        if [ "$EXPECTED" != "$ACTUAL" ]; then
+          echo "::error::SHA-256 checksum mismatch for ${ARCHIVE}"
+          exit 1
+        fi
+
+        if [ "$EXT" = "tar.gz" ]; then
+          tar -xzf "${DL_DIR}/${ARCHIVE}" -C "$BIN_DIR"
+          chmod 755 "${BIN_DIR}/hawk"
+          echo "HAWK_BIN=${BIN_DIR}/hawk" >> "$GITHUB_ENV"
+        else
+          unzip -q "${DL_DIR}/${ARCHIVE}" -d "$BIN_DIR"
+          echo "HAWK_BIN=${BIN_DIR}/hawk.exe" >> "$GITHUB_ENV"
+        fi
+
+    - name: Run Hawk guardrails
+      id: run-hawk
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
+        GITHUB_BASE_REF_NAME: ${{ github.base_ref }}
+        TEMP_DIR: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+
+        if [ -n "$INPUT_BASE" ]; then
+          BASE_REF="$INPUT_BASE"
+        elif [ -n "$GITHUB_BASE_REF_NAME" ] && git rev-parse --verify --quiet "origin/${GITHUB_BASE_REF_NAME}" >/dev/null; then
+          BASE_REF="origin/${GITHUB_BASE_REF_NAME}"
+        else
+          BASE_REF="HEAD~1"
+        fi
+
+        CMD=("$HAWK_BIN" check "$INPUT_PATH" --base "$BASE_REF")
+        if [ "$INPUT_UPLOAD_SARIF" = "true" ]; then
+          SARIF_FILE="${TEMP_DIR}/hawk.sarif"
+          CMD+=(--format sarif)
+        fi
+
+        if [ -n "$INPUT_ARGS" ]; then
+          read -r -a EXTRA_ARGS <<< "$INPUT_ARGS"
+          CMD+=("${EXTRA_ARGS[@]}")
+        fi
+
+        set +e
+        if [ "$INPUT_UPLOAD_SARIF" = "true" ]; then
+          "${CMD[@]}" > "$SARIF_FILE"
+          EXIT_CODE=$?
+          if [ -s "$SARIF_FILE" ]; then
+            echo "sarif-exists=true" >> "$GITHUB_OUTPUT"
+            echo "sarif-file=${SARIF_FILE}" >> "$GITHUB_OUTPUT"
+          else
+            echo "sarif-exists=false" >> "$GITHUB_OUTPUT"
+          fi
+        else
+          "${CMD[@]}"
+          EXIT_CODE=$?
+          echo "sarif-exists=false" >> "$GITHUB_OUTPUT"
+        fi
+        set -e
+
+        if [ "$EXIT_CODE" -ne 0 ] && [ "$INPUT_FAIL_ON_ERROR" = "true" ]; then
+          exit "$EXIT_CODE"
+        fi
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: always() && inputs.upload-sarif == 'true' && steps.run-hawk.outputs.sarif-exists == 'true'
+      uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+      with:
+        sarif_file: ${{ steps.run-hawk.outputs.sarif-file }}

@@ -199,15 +199,15 @@ fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
 
     let pre_tool_use = ensure_array_field(&mut root_obj, "PreToolUse", &hooks_path)?;
     let has_pre = pre_tool_use.iter().any(|entry| {
-        entry.get("matcher").and_then(Value::as_str) == Some("bash")
+        entry.get("matcher").and_then(Value::as_str) == Some("git_commit")
             && entry.get("command").and_then(Value::as_str) == Some("hawk check --staged")
     });
     if !has_pre {
         pre_tool_use.push(json!({
-            "matcher": "bash",
+            "matcher": "git_commit",
             "type": "command",
             "command": "hawk check --staged",
-            "description": "Run hawk guardrails on staged changes before git commits"
+            "description": "Run hawk guardrails on staged changes before git commits (scoped so unrelated shell commands are skipped)"
         }));
     }
 
@@ -412,7 +412,7 @@ config = ".grok/hooks/hawk.json"
 files = [".grok/hawk-agent.md"]
 ```
 
-The installed hook runs `hawk check --staged` on `PreToolUse` (`matcher = "bash"`) before commits and `hawk check` on `Stop`.
+The installed hook runs `hawk check --staged` on `PreToolUse` (`matcher = "git_commit"`) before commits (avoiding overhead on every shell command) and `hawk check` on `Stop`.
 
 ## Grokbot PR / CI Integration
 
@@ -546,11 +546,12 @@ mod tests {
             &fs::read_to_string(dir.path().join(".grok/hooks/hawk.json")).unwrap(),
         )
         .expect("valid .grok/hooks/hawk.json");
-        assert_eq!(grok["PreToolUse"][0]["matcher"], "bash");
+        assert_eq!(grok["PreToolUse"][0]["matcher"], "git_commit");
         assert_eq!(grok["PreToolUse"][0]["command"], "hawk check --staged");
         assert_eq!(grok["Stop"][0]["command"], "hawk check");
         let grok_doc = fs::read_to_string(dir.path().join(".grok/hawk-agent.md")).unwrap();
         assert!(grok_doc.contains(".grok/config.toml"));
+        assert!(grok_doc.contains("git_commit"));
         assert!(grok_doc.contains("--format json"));
         assert!(grok_doc.contains("--format sarif"));
 

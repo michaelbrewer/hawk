@@ -1,0 +1,38 @@
+{
+  "name": "hawk-lsp",
+  "displayName": "Hawk Guardrails",
+  "description": "Inline Hawk guardrail diagnostics and fix hints via LSP.",
+  "version": "0.1.0",
+  "publisher": "hawk",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Linters"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Hawk LSP reads local repository configuration and runs checks on workspace files."
+    }
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "configuration": {
+      "title": "Hawk",
+      "properties": {
+        "hawk.binaryPath": {
+          "type": "string",
+          "default": "hawk",
+          "description": "Path to the hawk CLI binary."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  }
+}

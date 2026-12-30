@@ -151,7 +151,7 @@ pub fn apply_policy(
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                && today_ymd > expires
+                && (!is_valid_ymd(expires) || today_ymd > expires)
             {
                 if is_downgrade(level, override_level) {
                     expired_waivers += 1;
@@ -184,10 +184,15 @@ pub fn apply_policy(
         kept.push(finding);
     }
 
-    let fixed_since_baseline = baseline_set
-        .iter()
-        .filter(|e| !seen_in_current.contains(*e))
-        .count();
+    // Only report baselined items as fixed on full-repo scans; diff scans omit unchanged files.
+    let fixed_since_baseline = if report.base_ref.is_none() {
+        baseline_set
+            .iter()
+            .filter(|e| !seen_in_current.contains(*e))
+            .count()
+    } else {
+        0
+    };
 
     report.findings = kept;
     let report = report.finalize();
@@ -207,6 +212,26 @@ pub fn current_date_ymd() -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     days_to_ymd((secs / 86_400) as i64)
+}
+
+fn is_valid_ymd(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    if !b[0..4].iter().all(u8::is_ascii_digit)
+        || !b[5..7].iter().all(u8::is_ascii_digit)
+        || !b[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return false;
+    }
+    let Ok(month) = s[5..7].parse::<u32>() else {
+        return false;
+    };
+    let Ok(day) = s[8..10].parse::<u32>() else {
+        return false;
+    };
+    (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
 /// Match a normalized file path against a glob pattern supporting `*`, `**`, `?`, and directory prefixes.
@@ -448,15 +473,15 @@ mod tests {
     fn rule_levels_and_path_overrides_apply_off_warn_error() {
         let report = sample_report(vec![
             sample_finding("HAWK001", "require-tests", "src/core.rs", None),
-            sample_finding("HAWK004", "dead-code", "legacy/old.rs", Some("unused_fn")),
-            sample_finding("HAWK003", "require-assertions", "legacy/old_test.rs", Some("t1")),
-            sample_finding("HAWK004", "dead-code", "src/live.rs", Some("dead_live")),
+            sample_finding("HAWK006", "dead-code", "legacy/old.rs", Some("unused_fn")),
+            sample_finding("HAWK004", "require-assertions", "legacy/old_test.rs", Some("t1")),
+            sample_finding("HAWK006", "dead-code", "src/live.rs", Some("dead_live")),
         ]);
 
         let policy = PolicyConfig {
             rules: BTreeMap::from([
                 ("dead-code".to_string(), RuleLevel::Warn),
-                ("HAWK003".to_string(), RuleLevel::Error),
+                ("HAWK004".to_string(), RuleLevel::Error),
             ]),
             overrides: vec![
                 PolicyOverride {
@@ -471,7 +496,7 @@ mod tests {
                 },
                 PolicyOverride {
                     paths: vec!["src/live.rs".to_string()],
-                    rules: BTreeMap::from([("HAWK004".to_string(), RuleLevel::Error)]),
+                    rules: BTreeMap::from([("HAWK006".to_string(), RuleLevel::Error)]),
                     ..Default::default()
                 },
             ],
@@ -502,7 +527,7 @@ mod tests {
     #[test]
     fn expired_waivers_revert_to_error_and_annotate_message() {
         let report = sample_report(vec![
-            sample_finding("HAWK004", "dead-code", "legacy/old.rs", Some("stale_fn")),
+            sample_finding("HAWK006", "dead-code", "legacy/old.rs", Some("stale_fn")),
             sample_finding("HAWK001", "require-tests", "legacy/api.rs", None),
         ]);
 
@@ -545,15 +570,49 @@ mod tests {
     }
 
     #[test]
+    fn malformed_expiry_dates_are_treated_as_expired() {
+        for bad_expires in ["never", "2026-5-1", "2026/05/01"] {
+            let report = sample_report(vec![sample_finding(
+                "HAWK006",
+                "dead-code",
+                "legacy/old.rs",
+                Some("stale_fn"),
+            )]);
+            let policy = PolicyConfig {
+                overrides: vec![PolicyOverride {
+                    paths: vec!["legacy/**".to_string()],
+                    rules: BTreeMap::from([("dead-code".to_string(), RuleLevel::Off)]),
+                    expires: Some(bad_expires.to_string()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+
+            let outcome = apply_policy(report, &policy, None, "2026-01-01");
+            assert_eq!(outcome.expired_waivers, 1, "expires={bad_expires}");
+            assert_eq!(outcome.report.findings.len(), 1, "expires={bad_expires}");
+            assert_eq!(outcome.report.findings[0].severity, Severity::Error);
+            assert!(!outcome.report.passed);
+            assert!(
+                outcome.report.findings[0]
+                    .message
+                    .contains(&format!("Waiver expired on {bad_expires}")),
+                "unexpected message for {bad_expires}: {}",
+                outcome.report.findings[0].message
+            );
+        }
+    }
+
+    #[test]
     fn baseline_save_load_and_ratchet_suppression() {
         let path = temp_baseline_path("ratchet");
         assert!(load_baseline(&path).unwrap().is_none());
 
         // Save baseline with a duplicate finding to verify sorting + deduplication.
         let initial = sample_report(vec![
-            sample_finding("HAWK004", "dead-code", "src/b.rs", Some("old_b")),
-            sample_finding("HAWK004", "dead-code", "src/a.rs", Some("old_a")),
-            sample_finding("HAWK004", "dead-code", "src/a.rs", Some("old_a")),
+            sample_finding("HAWK006", "dead-code", "src/b.rs", Some("old_b")),
+            sample_finding("HAWK006", "dead-code", "src/a.rs", Some("old_a")),
+            sample_finding("HAWK006", "dead-code", "src/a.rs", Some("old_a")),
         ]);
         let saved_count = save_baseline(&path, &initial).unwrap();
         assert_eq!(saved_count, 2);
@@ -564,11 +623,12 @@ mod tests {
         assert_eq!(loaded.entries[0].file, "src/a.rs");
         assert_eq!(loaded.entries[1].file, "src/b.rs");
 
-        // Next run: src/a.rs was fixed, src/b.rs still exists, and a brand-new issue appeared in src/c.rs.
-        let next = sample_report(vec![
-            sample_finding("HAWK004", "dead-code", "src/b.rs", Some("old_b")),
-            sample_finding("HAWK004", "dead-code", "src/c.rs", Some("new_c")),
+        // Full-repo scan (base_ref: None): src/a.rs was fixed, src/b.rs still exists, src/c.rs is new.
+        let mut next = sample_report(vec![
+            sample_finding("HAWK006", "dead-code", "src/b.rs", Some("old_b")),
+            sample_finding("HAWK006", "dead-code", "src/c.rs", Some("new_c")),
         ]);
+        next.base_ref = None;
         let outcome = apply_policy(next, &PolicyConfig::default(), Some(&loaded), "2026-06-01");
         assert_eq!(outcome.suppressed_by_baseline, 1);
         assert_eq!(outcome.fixed_since_baseline, 1);
@@ -577,13 +637,32 @@ mod tests {
         assert_eq!(outcome.report.summary.errors, 1);
         assert!(!outcome.report.passed);
 
-        // If only baselined findings remain, report passes after finalize().
-        let only_legacy = sample_report(vec![sample_finding(
-            "HAWK004",
+        // Diff-scoped scan (base_ref: Some): absent baselined entries are not reported as fixed.
+        let diff_only = sample_report(vec![sample_finding(
+            "HAWK006",
             "dead-code",
             "src/b.rs",
             Some("old_b"),
         )]);
+        let diff_outcome = apply_policy(
+            diff_only,
+            &PolicyConfig::default(),
+            Some(&loaded),
+            "2026-06-01",
+        );
+        assert_eq!(diff_outcome.suppressed_by_baseline, 1);
+        assert_eq!(diff_outcome.fixed_since_baseline, 0);
+        assert!(diff_outcome.report.findings.is_empty());
+        assert!(diff_outcome.report.passed);
+
+        // If only baselined findings remain on a full scan, report passes after finalize().
+        let mut only_legacy = sample_report(vec![sample_finding(
+            "HAWK006",
+            "dead-code",
+            "src/b.rs",
+            Some("old_b"),
+        )]);
+        only_legacy.base_ref = None;
         let clean = apply_policy(
             only_legacy,
             &PolicyConfig::default(),

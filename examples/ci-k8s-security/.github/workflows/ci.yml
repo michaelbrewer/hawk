@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (pinned SHA)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node (intentional catch: unpinned action)
+        uses: actions/setup-node@v4
+
+      - name: Safe untrusted input via env
+        env:
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+        run: echo "Issue: $ISSUE_TITLE"
+
+      - name: Unsafe expression injection (intentional catch)
+        run: echo "PR: ${{ github.event.pull_request.title }}"
+
+      - name: Run Hawk guardrails
+        run: hawk check

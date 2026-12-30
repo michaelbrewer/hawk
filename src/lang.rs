@@ -191,7 +191,10 @@ fn common_tautologies() -> Result<Vec<Regex>, String> {
     compile_all(&[
         r"\bassert\s+True\b",
         r"\bassert!\s*\(\s*true\s*\)",
-        r"\bassert_eq!\s*\(\s*(\d+|true|false)\s*,\s*\1\s*\)",
+        r"\bassert_eq!\s*\(\s*true\s*,\s*true\s*\)",
+        r"\bassert_eq!\s*\(\s*false\s*,\s*false\s*\)",
+        r"\bassert_eq!\s*\(\s*1\s*,\s*1\s*\)",
+        r"\bassert_eq!\s*\(\s*0\s*,\s*0\s*\)",
         r"\bassertTrue\s*\(\s*true\s*\)",
         r"\bassertFalse\s*\(\s*false\s*\)",
         r"\bassertEquals\s*\(\s*1\s*,\s*1\s*\)",
@@ -900,8 +903,12 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         assertion_matchers: compile_all(&[
             r"\bassert\w*\b",
             r"\brefute\w*\b",
-            r"\[\s*\$?status\b",
-            r"\[\[\s*\$?status\b",
+            r#"\[\s*["']?\$?(?:status|output|lines)\b"#,
+            r#"\[\[\s*["']?\$?(?:status|output|lines)\b"#,
+            r"\[\s+[^\]]*\s(?:-[a-z]{1,2}|==|!=|=)\s",
+            r"\[\[\s+[^\]]*\s(?:-[a-z]{1,2}|==|!=|=~|=)\s",
+            r"\[\s+-[a-z]\s+",
+            r"\btest\s+-[a-z]\b",
             r"\bfail\b",
             r"\bexit\s+1\b",
         ])?,
@@ -916,9 +923,48 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         entrypoint_names: str_set(&[
             "main", "usage", "help", "setup", "teardown", "setup_file", "teardown_file",
         ]),
-        keywords: common_kw,
+        keywords: common_kw.clone(),
         suggested_test_hint: "Add or update a matching `tests/*.bats` file with BATS `@test` and `assert*` / `[ \"$status\" -eq 0 ]` checks.".into(),
     };
 
-    Ok(vec![ts, js, py, java, kotlin, csharp, go, rust, php, cpp, sql, terraform, swift, ruby, bash])
+    // 16. PowerShell (Pester, PSScriptAnalyzer)
+    let powershell = LanguageSpec {
+        id: "powershell".into(),
+        display_name: "PowerShell".into(),
+        frameworks: str_vec(&["PowerShell", "Pester", "PSScriptAnalyzer"]),
+        extensions: str_vec(&["ps1", "psm1", "psd1"]),
+        comment_style: CommentStyle::Hash,
+        block_style: BlockStyle::Braces,
+        inline_tests: false,
+        test_file_matchers: compile_all(&[
+            r"(?i)\.tests\.ps1$",
+            r"(?i)(^|/)tests?/.*\.ps1$",
+        ])?,
+        test_fn_matchers: compile_all(&[
+            r#"(?i)^\s*It\s+["']([^"']+)["']"#,
+        ])?,
+        test_annotation_markers: vec![],
+        skip_markers: str_vec(&["-Skip", "-Pending"]),
+        assertion_matchers: compile_all(&[
+            r"(?i)\bShould\s+-",
+            r"(?i)\bAssert-\w+",
+            r"(?i)\bthrow\b",
+        ])?,
+        tautology_matchers: compile_all(&[
+            r"(?i)\$true\s*\|\s*Should\s+-Be\s+\$true\b",
+            r"(?i)\b1\s*\|\s*Should\s+-Be\s+1\b",
+        ])?,
+        fn_decl_matchers: compile_all(&[
+            r"(?i)^\s*(?:function|filter)\s+(?:(?:global|script|local|private):)?([A-Za-z_][A-Za-z0-9_-]*)",
+        ])?,
+        entrypoint_annotations: vec![],
+        entrypoint_names: str_set(&["main", "BeforeAll", "AfterAll", "BeforeEach", "AfterEach"]),
+        keywords: common_kw,
+        suggested_test_hint: "Add or update a matching `*.Tests.ps1` Pester test file with `It` blocks and `Should -Be` assertions.".into(),
+    };
+
+    Ok(vec![
+        ts, js, py, java, kotlin, csharp, go, rust, php, cpp, sql, terraform, swift, ruby, bash,
+        powershell,
+    ])
 }

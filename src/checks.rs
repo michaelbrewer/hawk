@@ -1,13 +1,16 @@
+use crate::cache::{self, CachedDecl, CachedFileEntry, CachedTestCase, ScanCache};
+use crate::ci_sec;
 use crate::config::{self, Config};
+use crate::coverage;
 use crate::git::{self, FileChange, FileStatus};
 use crate::lang::{LanguageRegistry, LanguageSpec};
-use crate::parse::{self, DeclaredSymbol};
+use crate::parse::{self, DeclaredSymbol, TestCase};
+use crate::plugins;
 use crate::report::{CheckReport, Finding, ReportSummary, Severity};
 use crate::secrets;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::thread;
 use std::time::Instant;
 use walkdir::WalkDir;
@@ -20,6 +23,9 @@ pub struct CheckOptions {
     pub all: bool,
     pub only: Option<Vec<String>>,
     pub skip: Vec<String>,
+    pub no_cache: bool,
+    pub coverage_file: Option<PathBuf>,
+    pub min_coverage: f64,
 }
 
 struct RepoFile<'a> {
@@ -63,6 +69,8 @@ pub fn run_checks(
         check_enabled("require-assertions", cfg.checks.require_assertions, opts);
     let run_dead_code = check_enabled("dead-code", cfg.checks.dead_code, opts);
     let run_no_secrets = check_enabled("no-secrets", cfg.checks.no_secrets, opts);
+    let run_ci_supply_chain =
+        check_enabled("ci-supply-chain", cfg.checks.ci_supply_chain, opts);
 
     let mut checks_run = Vec::new();
     if run_require_tests {
@@ -79,6 +87,9 @@ pub fn run_checks(
     }
     if run_no_secrets {
         checks_run.push("no-secrets".to_string());
+    }
+    if run_ci_supply_chain {
+        checks_run.push("ci-supply-chain".to_string());
     }
 
     let default_ignores = config::default_ignore_dirs();
@@ -130,23 +141,78 @@ pub fn run_checks(
         registry,
     };
 
+    // Single-pass incremental disk cache (.hawk/cache.json) shared across full-repo phases.
+    let use_disk_cache = !opts.no_cache && std::env::var_os("HAWK_NO_CACHE").is_none();
+    let needs_repo_cache = !repo_files.is_empty()
+        && (run_dead_code
+            || ((opts.all || !in_git_repo) && (run_require_assertions || run_no_secrets)));
+    let scan_cache = if needs_repo_cache {
+        let cfg_sig = serde_json::to_string(cfg).unwrap_or_default();
+        let fp = cache::config_fingerprint(&cfg_sig);
+        let cpath = cache::cache_path(&opts.root);
+        let mut loaded = if use_disk_cache {
+            ScanCache::load(&cpath, fp)
+        } else {
+            ScanCache::empty(fp)
+        };
+        let dirty = populate_repo_cache(&repo_files, &mut loaded);
+        if use_disk_cache && dirty {
+            let _ = loaded.save(&cpath);
+        }
+        Some(loaded)
+    } else {
+        None
+    };
+
     // 3. HAWK004 & HAWK005: require-assertions
     if run_require_assertions {
-        check_require_assertions(&scan_ctx, &mut findings);
+        check_require_assertions(&scan_ctx, scan_cache.as_ref(), &mut findings);
     }
 
     // 4. HAWK006: dead-code (parallel repo-wide identifier scan)
     if run_dead_code {
-        check_dead_code(&scan_ctx, &mut findings);
+        check_dead_code(&scan_ctx, scan_cache.as_ref(), &mut findings);
     }
 
     // 5. HAWK007: no-secrets
     if run_no_secrets {
-        check_no_secrets(&scan_ctx, &mut findings);
+        check_no_secrets(&scan_ctx, scan_cache.as_ref(), &mut findings);
     }
 
-    // 6. External plugins
-    run_plugins(opts, cfg, &languages_detected, &mut checks_run, &mut findings);
+    // 6. HAWK008: ci-supply-chain (GitHub Actions, GitLab CI, Dockerfiles, Kubernetes)
+    let mut ci_files_scanned = 0usize;
+    let mut ci_bytes_scanned = 0u64;
+    if run_ci_supply_chain {
+        (ci_files_scanned, ci_bytes_scanned) =
+            check_ci_supply_chain(&scan_ctx, has_base, &mut findings);
+    }
+
+    // 7. HAWK009: diff-coverage (when --coverage <path> is supplied)
+    if let Some(ref cov_path) = opts.coverage_file
+        && check_enabled("diff-coverage", true, opts)
+    {
+        checks_run.push("diff-coverage".to_string());
+        let cov_map = coverage::parse_coverage_file(cov_path)?;
+        findings.extend(coverage::check_diff_coverage(
+            &opts.root,
+            git_root.as_deref(),
+            &opts.base_ref,
+            opts.staged,
+            &cov_map,
+            opts.min_coverage,
+        ));
+    }
+
+    // 8. External structured plugins (parallel, argv-only; respects --only / --skip plugins)
+    if check_enabled("plugins", true, opts) {
+        plugins::run_plugins(
+            &opts.root,
+            &cfg.plugins,
+            &languages_detected,
+            &mut checks_run,
+            &mut findings,
+        );
+    }
 
     findings.sort_by(|a, b| {
         a.file
@@ -168,10 +234,24 @@ pub fn run_checks(
         })
         .unwrap_or_else(|| "repo".to_string());
 
-    let bytes_scanned: u64 = repo_files
-        .iter()
-        .filter_map(|rf| fs::metadata(&rf.abs_path).ok().map(|m| m.len()))
-        .sum();
+    let repo_bytes: u64 = if let Some(ref sc) = scan_cache {
+        repo_files
+            .iter()
+            .map(|rf| {
+                sc.files
+                    .get(&rf.rel_path)
+                    .map(|e| e.size)
+                    .or_else(|| fs::metadata(&rf.abs_path).ok().map(|m| m.len()))
+                    .unwrap_or(0)
+            })
+            .sum()
+    } else {
+        repo_files
+            .iter()
+            .filter_map(|rf| fs::metadata(&rf.abs_path).ok().map(|m| m.len()))
+            .sum()
+    };
+    let bytes_scanned = repo_bytes + ci_bytes_scanned;
     // Conservative ~4 bytes per LLM token saved by scanning locally instead of loading all files into an LLM.
     let tokens_saved_estimate = bytes_scanned / 4;
 
@@ -186,7 +266,7 @@ pub fn run_checks(
         },
         passed: true,
         elapsed_ms: started.elapsed().as_millis(),
-        files_scanned: repo_files.len(),
+        files_scanned: repo_files.len() + ci_files_scanned,
         bytes_scanned,
         tokens_saved_estimate,
         languages_detected: languages_detected.into_iter().collect(),
@@ -472,7 +552,122 @@ fn check_no_removed_tests(
     }
 }
 
-fn check_require_assertions(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
+fn populate_repo_cache(repo_files: &[RepoFile<'_>], cache: &mut ScanCache) -> bool {
+    let worker_count = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(repo_files.len().max(1));
+    let chunk_size = repo_files.len().div_ceil(worker_count).max(1);
+
+    let mut updates: Vec<(String, CachedFileEntry)> = Vec::new();
+    {
+        let existing: &ScanCache = cache;
+        thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(worker_count);
+            for chunk in repo_files.chunks(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    let mut local_updates = Vec::new();
+                    for rf in chunk {
+                        let Some(meta) = ScanCache::file_meta(&rf.abs_path) else {
+                            continue;
+                        };
+                        if existing
+                            .get_fresh(&rf.rel_path, &rf.lang.id, meta)
+                            .is_some()
+                        {
+                            continue;
+                        }
+                        let Ok(content) = fs::read_to_string(&rf.abs_path) else {
+                            continue;
+                        };
+                        let content_hash = cache::fnv1a_64(content.as_bytes());
+                        if let Some(hit) =
+                            existing.get_by_hash(&rf.rel_path, &rf.lang.id, content_hash)
+                        {
+                            let mut refreshed = hit.clone();
+                            refreshed.mtime_secs = meta.0;
+                            refreshed.mtime_nanos = meta.1;
+                            refreshed.size = meta.2;
+                            local_updates.push((rf.rel_path.clone(), refreshed));
+                            continue;
+                        }
+
+                        let stripped =
+                            parse::strip_for_references(&content, rf.lang.comment_style);
+                        let mut ident_counts = HashMap::new();
+                        parse::count_identifiers(&stripped, &mut ident_counts);
+
+                        let is_generated = is_generated_source(&rf.rel_path, &content);
+                        let decls = if !rf.is_test && !is_generated {
+                            parse::extract_symbols(&content, rf.lang, &rf.rel_path)
+                                .iter()
+                                .map(CachedDecl::from)
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let tests = if rf.is_test || rf.lang.inline_tests {
+                            parse::extract_tests(&content, rf.lang)
+                                .iter()
+                                .map(CachedTestCase::from)
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let secret_findings = secrets::scan_secrets(
+                            &rf.rel_path,
+                            &content,
+                            Some(rf.lang.id.as_str()),
+                        );
+
+                        local_updates.push((
+                            rf.rel_path.clone(),
+                            CachedFileEntry {
+                                mtime_secs: meta.0,
+                                mtime_nanos: meta.1,
+                                size: meta.2,
+                                content_hash,
+                                lang_id: rf.lang.id.clone(),
+                                is_generated,
+                                decls,
+                                ident_counts,
+                                tests,
+                                asserting_helpers: Vec::new(),
+                                secret_findings,
+                            },
+                        ));
+                    }
+                    local_updates
+                }));
+            }
+            for handle in handles {
+                if let Ok(local) = handle.join() {
+                    updates.extend(local);
+                }
+            }
+        });
+    }
+
+    let mut dirty = !updates.is_empty();
+    for (rel_path, entry) in updates {
+        cache.insert(rel_path, entry);
+    }
+
+    let live_paths: HashSet<String> = repo_files.iter().map(|rf| rf.rel_path.clone()).collect();
+    let before = cache.files.len();
+    cache.prune_missing(&live_paths);
+    if cache.files.len() != before {
+        dirty = true;
+    }
+
+    dirty
+}
+
+fn check_require_assertions(
+    ctx: &ScanCtx<'_>,
+    scan_cache: Option<&ScanCache>,
+    findings: &mut Vec<Finding>,
+) {
     let ScanCtx {
         opts,
         git_root,
@@ -504,15 +699,22 @@ fn check_require_assertions(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
     }
 
     for (rel_path, git_path, lang) in targets {
-        let src = match git_path {
-            Some(ref gp) => read_current_file(&opts.root, git_root, opts.staged, &rel_path, gp),
-            None => fs::read_to_string(opts.root.join(&rel_path)).ok(),
-        };
-        let Some(src) = src else {
-            continue;
+        let tests: Vec<TestCase> = if git_path.is_none()
+            && let Some(entry) = scan_cache.and_then(|c| c.files.get(&rel_path))
+        {
+            entry.tests.iter().map(TestCase::from).collect()
+        } else {
+            let src = match git_path {
+                Some(ref gp) => read_current_file(&opts.root, git_root, opts.staged, &rel_path, gp),
+                None => fs::read_to_string(opts.root.join(&rel_path)).ok(),
+            };
+            let Some(src) = src else {
+                continue;
+            };
+            parse::extract_tests(&src, lang)
         };
 
-        for test in parse::extract_tests(&src, lang) {
+        for test in tests {
             if test.skipped {
                 continue;
             }
@@ -563,7 +765,11 @@ fn check_require_assertions(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_dead_code(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
+fn check_dead_code(
+    ctx: &ScanCtx<'_>,
+    scan_cache: Option<&ScanCache>,
+    findings: &mut Vec<Finding>,
+) {
     let ScanCtx {
         opts,
         cfg,
@@ -612,60 +818,50 @@ fn check_dead_code(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
         return;
     }
 
-    // Parallel repo-wide identifier scan + target symbol extraction.
-    let worker_count = thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
-        .min(repo_files.len().max(1));
-    let chunk_size = repo_files.len().div_ceil(worker_count).max(1);
-
     let mut ident_counts: HashMap<String, usize> = HashMap::new();
     let mut scanned_symbols: Vec<(String, String, Vec<DeclaredSymbol>)> = Vec::new();
 
-    thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(worker_count);
-        for chunk in repo_files.chunks(chunk_size) {
-            let targets = &target_rel_paths;
-            let overrides = &staged_overrides;
-            handles.push(scope.spawn(move || {
-                let mut local_counts: HashMap<String, usize> = HashMap::new();
-                let mut local_syms: Vec<(String, String, Vec<DeclaredSymbol>)> = Vec::new();
-
-                for rf in chunk {
-                    let content = if let Some(s) = overrides.get(&rf.rel_path) {
-                        s.as_str().to_string()
-                    } else {
-                        match fs::read_to_string(&rf.abs_path) {
-                            Ok(s) => s,
-                            Err(_) => continue,
-                        }
-                    };
-
-                    let stripped =
-                        parse::strip_for_references(&content, rf.lang.comment_style);
-                    parse::count_identifiers(&stripped, &mut local_counts);
-
-                    if targets.contains(&rf.rel_path) && !is_generated_source(&rf.rel_path, &content) {
-                        let syms = parse::extract_symbols(&content, rf.lang, &rf.rel_path);
-                        if !syms.is_empty() {
-                            local_syms.push((rf.rel_path.clone(), rf.lang.id.clone(), syms));
-                        }
-                    }
+    for rf in repo_files {
+        if let Some(staged_content) = staged_overrides.get(&rf.rel_path) {
+            let stripped = parse::strip_for_references(staged_content, rf.lang.comment_style);
+            parse::count_identifiers(&stripped, &mut ident_counts);
+            if target_rel_paths.contains(&rf.rel_path)
+                && !is_generated_source(&rf.rel_path, staged_content)
+            {
+                let syms = parse::extract_symbols(staged_content, rf.lang, &rf.rel_path);
+                if !syms.is_empty() {
+                    scanned_symbols.push((rf.rel_path.clone(), rf.lang.id.clone(), syms));
                 }
-
-                (local_counts, local_syms)
-            }));
+            }
+            continue;
         }
 
-        for handle in handles {
-            if let Ok((local_counts, local_syms)) = handle.join() {
-                for (ident, count) in local_counts {
-                    *ident_counts.entry(ident).or_insert(0) += count;
-                }
-                scanned_symbols.extend(local_syms);
+        if let Some(entry) = scan_cache.and_then(|c| c.files.get(&rf.rel_path)) {
+            for (ident, &count) in &entry.ident_counts {
+                *ident_counts.entry(ident.clone()).or_insert(0) += count;
+            }
+            if target_rel_paths.contains(&rf.rel_path)
+                && !entry.is_generated
+                && !entry.decls.is_empty()
+            {
+                let syms = entry.decls.iter().map(DeclaredSymbol::from).collect();
+                scanned_symbols.push((rf.rel_path.clone(), rf.lang.id.clone(), syms));
+            }
+            continue;
+        }
+
+        let Ok(content) = fs::read_to_string(&rf.abs_path) else {
+            continue;
+        };
+        let stripped = parse::strip_for_references(&content, rf.lang.comment_style);
+        parse::count_identifiers(&stripped, &mut ident_counts);
+        if target_rel_paths.contains(&rf.rel_path) && !is_generated_source(&rf.rel_path, &content) {
+            let syms = parse::extract_symbols(&content, rf.lang, &rf.rel_path);
+            if !syms.is_empty() {
+                scanned_symbols.push((rf.rel_path.clone(), rf.lang.id.clone(), syms));
             }
         }
-    });
+    }
 
     for (rel_path, lang, content) in extra_staged_targets {
         let stripped = parse::strip_for_references(&content, lang.comment_style);
@@ -685,9 +881,23 @@ fn check_dead_code(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
     }
 
     let mut decl_counts: HashMap<String, usize> = HashMap::new();
-    for (_, _, syms) in &scanned_symbols {
+    let mut counted_files: HashSet<&str> = HashSet::new();
+    for (rel_path, _, syms) in &scanned_symbols {
+        counted_files.insert(rel_path.as_str());
         for sym in syms {
             *decl_counts.entry(sym.name.clone()).or_insert(0) += 1;
+        }
+    }
+    // Include declarations from unchanged cached files so duplicate unused symbol names
+    // in diff mode don't mask each other via `total_occurrences <= decl_count`.
+    if let Some(sc) = scan_cache {
+        for (rel_path, entry) in &sc.files {
+            if counted_files.contains(rel_path.as_str()) || entry.is_generated {
+                continue;
+            }
+            for sym in &entry.decls {
+                *decl_counts.entry(sym.name.clone()).or_insert(0) += 1;
+            }
         }
     }
 
@@ -721,7 +931,11 @@ fn check_dead_code(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-fn check_no_secrets(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
+fn check_no_secrets(
+    ctx: &ScanCtx<'_>,
+    scan_cache: Option<&ScanCache>,
+    findings: &mut Vec<Finding>,
+) {
     let ScanCtx {
         opts,
         git_root,
@@ -732,13 +946,28 @@ fn check_no_secrets(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
         ..
     } = *ctx;
     if opts.all || !in_git_repo {
+        let mut scanned_paths: HashSet<&str> = HashSet::with_capacity(repo_files.len());
         for rf in repo_files {
-            if let Ok(content) = fs::read_to_string(&rf.abs_path) {
+            scanned_paths.insert(rf.rel_path.as_str());
+            if let Some(entry) = scan_cache.and_then(|c| c.files.get(&rf.rel_path)) {
+                findings.extend(entry.secret_findings.iter().cloned());
+            } else if let Ok(content) = fs::read_to_string(&rf.abs_path) {
                 findings.extend(secrets::scan_secrets(
                     &rf.rel_path,
                     &content,
                     Some(rf.lang.id.as_str()),
                 ));
+            }
+        }
+        // Also scan non-code config/env/container files so `--all` matches diff-mode secret coverage.
+        for (rel_path, abs_path) in
+            list_extra_secret_files(&opts.root, config::default_ignore_dirs(), &ctx.cfg.ignore)
+        {
+            if scanned_paths.contains(rel_path.as_str()) {
+                continue;
+            }
+            if let Ok(content) = fs::read_to_string(&abs_path) {
+                findings.extend(secrets::scan_secrets(&rel_path, &content, None));
             }
         }
         return;
@@ -758,90 +987,172 @@ fn check_no_secrets(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-fn run_plugins(
-    opts: &CheckOptions,
-    cfg: &Config,
-    languages_detected: &BTreeSet<String>,
-    checks_run: &mut Vec<String>,
+fn check_ci_supply_chain(
+    ctx: &ScanCtx<'_>,
+    has_base: bool,
     findings: &mut Vec<Finding>,
-) {
-    for plugin in &cfg.plugins {
-        if !plugin.languages.is_empty()
-            && !plugin
-                .languages
-                .iter()
-                .any(|l| languages_detected.iter().any(|d| d.eq_ignore_ascii_case(l)))
+) -> (usize, u64) {
+    let ScanCtx {
+        opts,
+        cfg,
+        git_root,
+        in_git_repo,
+        changes,
+        ..
+    } = *ctx;
+
+    let mut files_count = 0usize;
+    let mut bytes_count = 0u64;
+
+    if opts.all || !in_git_repo {
+        for (rel_path, abs_path) in
+            list_ci_and_container_files(&opts.root, config::default_ignore_dirs(), &cfg.ignore)
         {
+            if let Ok(content) = fs::read_to_string(&abs_path) {
+                files_count += 1;
+                bytes_count += content.len() as u64;
+                findings.extend(ci_sec::scan_ci_and_containers(&rel_path, &content));
+            }
+        }
+        return (files_count, bytes_count);
+    }
+
+    for ch in changes {
+        if matches!(ch.status, FileStatus::Deleted) || !ci_sec::is_ci_or_container_path(&ch.rel_path) {
             continue;
         }
+        let Some(curr_content) =
+            read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
+        else {
+            continue;
+        };
+        files_count += 1;
+        bytes_count += curr_content.len() as u64;
+        findings.extend(ci_sec::scan_ci_and_containers(&ch.rel_path, &curr_content));
 
-        let check_name = format!("plugin:{}", plugin.name);
-        checks_run.push(check_name.clone());
-
-        match Command::new(&plugin.command)
-            .args(&plugin.args)
-            .current_dir(&opts.root)
-            .output()
+        if has_base
+            && let Some(gr) = git_root
+            && matches!(ch.status, FileStatus::Modified | FileStatus::Renamed { .. })
         {
-            Ok(out) if !out.status.success() => {
-                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                let snippet = match (stderr.is_empty(), stdout.is_empty()) {
-                    (false, true) => truncate_snippet(&stderr, 400),
-                    (true, false) => truncate_snippet(&stdout, 400),
-                    (false, false) => truncate_snippet(&format!("{stderr}\n{stdout}"), 400),
-                    (true, true) => "(no output)".to_string(),
-                };
-                let exit_desc = out
-                    .status
-                    .code()
-                    .map(|c| c.to_string())
-                    .unwrap_or_else(|| "signal".to_string());
-                let cmd_display = if plugin.args.is_empty() {
-                    plugin.command.clone()
-                } else {
-                    format!("{} {}", plugin.command, plugin.args.join(" "))
-                };
-
-                findings.push(Finding {
-                    code: "HAWK_PLUGIN".to_string(),
-                    check: check_name,
-                    severity: Severity::Error,
-                    language: plugin.languages.first().cloned(),
-                    file: ".".to_string(),
-                    line: None,
-                    symbol: None,
-                    message: format!(
-                        "Plugin '{}' exited with code {exit_desc}: {snippet}",
-                        plugin.name
-                    ),
-                    fix: format!(
-                        "Run `{cmd_display}` locally, resolve the reported issues, and re-run `hawk check`."
-                    ),
-                });
-            }
-            Ok(_) => {}
-            Err(e) => {
-                findings.push(Finding {
-                    code: "HAWK_PLUGIN".to_string(),
-                    check: check_name,
-                    severity: Severity::Error,
-                    language: plugin.languages.first().cloned(),
-                    file: ".hawk.toml".to_string(),
-                    line: None,
-                    symbol: None,
-                    message: format!(
-                        "Failed to execute plugin '{}' (`{}`): {e}",
-                        plugin.name, plugin.command
-                    ),
-                    fix: format!(
-                        "Ensure `{}` is installed and on PATH, or update the [[plugins]] entry in `.hawk.toml`.",
-                        plugin.command
-                    ),
-                });
+            let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
+            if let Some(old_content) = git::file_at_ref(gr, &opts.base_ref, base_path) {
+                findings.extend(ci_sec::scan_ci_diff(
+                    &ch.rel_path,
+                    &old_content,
+                    &curr_content,
+                ));
             }
         }
     }
+
+    (files_count, bytes_count)
+}
+
+fn list_extra_secret_files(
+    root: &Path,
+    default_ignores: &[&str],
+    user_ignores: &[String],
+) -> Vec<(String, PathBuf)> {
+    const SECRET_EXTS: &[&str] = &[
+        "env", "yml", "yaml", "json", "toml", "tfvars", "ini", "conf", "properties", "cfg",
+    ];
+    let is_secret_bearing = |rel: &str| {
+        let base = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
+        if base == ".env"
+            || base.starts_with(".env.")
+            || base == "dockerfile"
+            || base.starts_with("dockerfile.")
+            || base.ends_with(".dockerfile")
+        {
+            return true;
+        }
+        Path::new(&base)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| SECRET_EXTS.contains(&ext))
+    };
+
+    if let Some(git_files) = git::list_non_ignored_files(root) {
+        let mut seen = HashSet::with_capacity(git_files.len());
+        return git_files
+            .into_iter()
+            .filter(|rel| seen.insert(rel.clone()))
+            .filter(|rel| !is_ignored(rel, default_ignores, user_ignores))
+            .filter(|rel| is_secret_bearing(rel))
+            .filter_map(|rel| {
+                let abs = root.join(&rel);
+                abs.is_file().then_some((rel, abs))
+            })
+            .collect();
+    }
+
+    let mut out = Vec::new();
+    let walker = WalkDir::new(root).into_iter().filter_entry(|entry| {
+        if entry.depth() == 0 {
+            return true;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            return false;
+        };
+        !is_ignored(&normalize_rel(rel), default_ignores, user_ignores)
+    });
+    for entry in walker.flatten() {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let rel_path = normalize_rel(rel);
+        if is_secret_bearing(&rel_path) {
+            out.push((rel_path, entry.into_path()));
+        }
+    }
+    out
+}
+
+fn list_ci_and_container_files(
+    root: &Path,
+    default_ignores: &[&str],
+    user_ignores: &[String],
+) -> Vec<(String, PathBuf)> {
+    if let Some(git_files) = git::list_non_ignored_files(root) {
+        let mut seen = HashSet::with_capacity(git_files.len());
+        return git_files
+            .into_iter()
+            .filter(|rel| seen.insert(rel.clone()))
+            .filter(|rel| !is_ignored(rel, default_ignores, user_ignores))
+            .filter(|rel| ci_sec::is_ci_or_container_path(rel))
+            .filter_map(|rel| {
+                let abs = root.join(&rel);
+                abs.is_file().then_some((rel, abs))
+            })
+            .collect();
+    }
+
+    let mut out = Vec::new();
+    let walker = WalkDir::new(root).into_iter().filter_entry(|entry| {
+        if entry.depth() == 0 {
+            return true;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            return false;
+        };
+        !is_ignored(&normalize_rel(rel), default_ignores, user_ignores)
+    });
+    for entry in walker.flatten() {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        let rel_path = normalize_rel(rel);
+        if ci_sec::is_ci_or_container_path(&rel_path) {
+            out.push((rel_path, entry.into_path()));
+        }
+    }
+    out
 }
 
 fn check_enabled(name: &str, cfg_enabled: bool, opts: &CheckOptions) -> bool {
@@ -1086,14 +1397,6 @@ fn is_ignored(rel_path: &str, default_ignores: &[&str], user_ignores: &[String])
     false
 }
 
-fn truncate_snippet(s: &str, max_chars: usize) -> String {
-    let mut out: String = s.chars().take(max_chars).collect();
-    if s.chars().count() > max_chars {
-        out.push_str("...");
-    }
-    out
-}
-
 fn assertion_examples(lang_id: &str) -> &'static str {
     match lang_id {
         "typescript" | "javascript" => "`expect(result).toEqual(expected)` or `assert.strictEqual(actual, expected)`",
@@ -1113,6 +1416,7 @@ fn assertion_examples(lang_id: &str) -> &'static str {
 mod tests {
     use super::*;
     use crate::config::ExternalPlugin;
+    use std::process::Command;
 
     #[test]
     fn ignore_matches_dirs_prefixes_and_globs() {
@@ -1220,6 +1524,9 @@ mod tests {
             all: false,
             only: None,
             skip: vec![],
+            no_cache: false,
+            coverage_file: None,
+            min_coverage: 80.0,
         };
 
         let report = run_checks(&opts, &cfg, &registry).unwrap();

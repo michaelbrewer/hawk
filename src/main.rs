@@ -4,7 +4,9 @@ use hawk::config::{self, Config};
 use hawk::hooks::{self, HookTarget};
 use hawk::lang::LanguageRegistry;
 use hawk::report::{CheckReport, Severity};
-use hawk::{dashboard, issues, load_config_and_registry, mcp, policy, run_with_policy, sarif};
+use hawk::{
+    dashboard, issues, load_config_and_registry, lsp, mcp, plugins, policy, run_with_policy, sarif,
+};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -23,7 +25,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Run guardrail checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets)
+    /// Run guardrail checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain)
     Check {
         /// Repository or directory path to scan
         #[arg(default_value = ".")]
@@ -37,11 +39,11 @@ enum Commands {
         #[arg(long)]
         staged: bool,
 
-        /// Scan all files in the repository for assertions, dead code, and secrets
+        /// Scan all files in the repository for assertions, dead code, secrets, and CI/container supply-chain risks
         #[arg(long)]
         all: bool,
 
-        /// Run only specific checks (comma-separated: require-tests,no-removed-tests,require-assertions,dead-code,no-secrets)
+        /// Run only specific checks (comma-separated: require-tests,no-removed-tests,require-assertions,dead-code,no-secrets,ci-supply-chain)
         #[arg(long, value_delimiter = ',')]
         only: Option<Vec<String>>,
 
@@ -68,6 +70,18 @@ enum Commands {
         /// Ignore any existing baseline file and report all findings
         #[arg(long)]
         no_baseline: bool,
+
+        /// Disable reading/writing the local incremental cache (.hawk/cache.json)
+        #[arg(long)]
+        no_cache: bool,
+
+        /// Path to an LCOV, Cobertura XML, or JaCoCo XML coverage report for diff line-coverage enforcement (HAWK009)
+        #[arg(long)]
+        coverage: Option<PathBuf>,
+
+        /// Minimum changed-line coverage percentage required when --coverage is provided (default: 80.0)
+        #[arg(long, default_value_t = 80.0)]
+        min_coverage: f64,
 
         /// Path to config file (default: <path>/.hawk.toml)
         #[arg(long)]
@@ -159,6 +173,9 @@ enum Commands {
     /// Run Hawk as an MCP (Model Context Protocol) stdio server for AI coding agents
     Mcp,
 
+    /// Run Hawk as an LSP (Language Server Protocol) stdio server for VS Code, Cursor, Neovim, and Zed
+    Lsp,
+
     /// Internal adapter invoked by Antigravity `.agents/hooks.json` Stop hook
     #[command(name = "hook-antigravity-stop", hide = true)]
     HookAntigravityStop {
@@ -240,6 +257,9 @@ fn main() -> ExitCode {
             upload,
             baseline,
             no_baseline,
+            no_cache,
+            coverage,
+            min_coverage,
             config,
         } => {
             let root = fs::canonicalize(&path).unwrap_or(path.clone());
@@ -250,6 +270,9 @@ fn main() -> ExitCode {
                 all,
                 only,
                 skip,
+                no_cache,
+                coverage_file: coverage,
+                min_coverage,
             };
 
             let outcome = match run_with_policy(&opts, config, baseline, no_baseline) {
@@ -325,6 +348,9 @@ fn main() -> ExitCode {
                 all: true,
                 only: None,
                 skip: Vec::new(),
+                no_cache: false,
+                coverage_file: None,
+                min_coverage: 80.0,
             };
             let report = match run_checks(&opts, &cfg, &registry) {
                 Ok(r) => r,
@@ -407,6 +433,17 @@ fn main() -> ExitCode {
                 };
                 println!("{:<16} {:<26} {}", spec.display_name, exts, fws);
             }
+            println!();
+            println!("{:<14} {:<22} DESCRIPTION", "PLUGIN PRESET", "LANGUAGES");
+            println!("{}", "-".repeat(90));
+            for preset in plugins::builtin_presets() {
+                let langs = if preset.languages.is_empty() {
+                    "any (CI/IaC/Docker)".to_string()
+                } else {
+                    preset.languages.join(", ")
+                };
+                println!("{:<14} {:<22} {}", preset.name, langs, preset.description);
+            }
             ExitCode::SUCCESS
         }
 
@@ -446,6 +483,9 @@ fn main() -> ExitCode {
                 all,
                 only: None,
                 skip: Vec::new(),
+                no_cache: false,
+                coverage_file: None,
+                min_coverage: 80.0,
             };
             let outcome = match run_with_policy(&opts, config, None, false) {
                 Ok(o) => o,
@@ -506,6 +546,14 @@ fn main() -> ExitCode {
             }
         },
 
+        Commands::Lsp => match lsp::run_lsp_server() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("hawk error: {e}");
+                ExitCode::from(2)
+            }
+        },
+
         Commands::HookAntigravityStop { path } => {
             let mut stdin_buf = String::new();
             let _ = io::stdin().read_to_string(&mut stdin_buf);
@@ -524,6 +572,9 @@ fn main() -> ExitCode {
                 all: false,
                 only: None,
                 skip: Vec::new(),
+                no_cache: false,
+                coverage_file: None,
+                min_coverage: 80.0,
             };
             let Ok(outcome) = run_with_policy(&opts, None, None, false) else {
                 println!("{{}}");
@@ -536,28 +587,58 @@ fn main() -> ExitCode {
 }
 
 fn upload_report(base_url: &str, report: &CheckReport) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
     let endpoint = format!("{}/v1/reports", base_url.trim_end_matches('/'));
     let payload = serde_json::to_string(report)
         .map_err(|e| format!("failed to serialize CheckReport for upload: {e}"))?;
-    let mut cmd = std::process::Command::new("curl");
-    cmd.args([
-        "-sS",
-        "--fail-with-body",
-        "-X",
-        "POST",
-        &endpoint,
-        "-H",
-        "Content-Type: application/json",
-    ]);
-    if let Ok(key) = std::env::var("HAWK_API_KEY")
+    let body_path = std::env::temp_dir().join(format!(
+        "hawk_upload_report_{}.json",
+        std::process::id()
+    ));
+    fs::write(&body_path, &payload)
+        .map_err(|e| format!("failed to stage CheckReport upload payload: {e}"))?;
+
+    // Pass Authorization via `curl -K -` stdin and payload via `@file` so keys and large bodies
+    // never appear in process argv (`ps aux`) or exceed ARG_MAX.
+    let mut child = std::process::Command::new("curl")
+        .args([
+            "-sS",
+            "--fail-with-body",
+            "-K",
+            "-",
+            "-X",
+            "POST",
+            &endpoint,
+            "-H",
+            "Content-Type: application/json",
+            "--data-binary",
+            &format!("@{}", body_path.display()),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            let _ = fs::remove_file(&body_path);
+            format!("failed to execute curl for {endpoint}: {e}")
+        })?;
+
+    if let Some(mut stdin) = child.stdin.take()
+        && let Ok(key) = std::env::var("HAWK_API_KEY")
         && !key.trim().is_empty()
     {
-        cmd.args(["-H", &format!("Authorization: Bearer {}", key.trim())]);
+        let escaped = key.trim().replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = writeln!(stdin, "header = \"Authorization: Bearer {escaped}\"");
     }
-    cmd.args(["--data-binary", &payload]);
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed to execute curl for {endpoint}: {e}"))?;
+
+    let out = child.wait_with_output().map_err(|e| {
+        let _ = fs::remove_file(&body_path);
+        format!("failed waiting for curl response from {endpoint}: {e}")
+    })?;
+    let _ = fs::remove_file(&body_path);
+
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let body = String::from_utf8_lossy(&out.stdout);

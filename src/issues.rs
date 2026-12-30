@@ -227,24 +227,52 @@ fn fetch_existing_linear_keys(api_key: &str, team_id: &str) -> Result<HashSet<St
 }
 
 fn linear_graphql(api_key: &str, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+
     let body = serde_json::to_string(payload)
         .map_err(|e| format!("failed to serialize Linear GraphQL payload: {e}"))?;
-    let out = Command::new("curl")
+    let body_path = std::env::temp_dir().join(format!(
+        "hawk_linear_body_{}.json",
+        std::process::id()
+    ));
+    std::fs::write(&body_path, &body)
+        .map_err(|e| format!("failed to stage Linear GraphQL body: {e}"))?;
+
+    // Pass Authorization header via `curl -K -` stdin so API keys never appear in argv / `ps aux`.
+    let mut child = Command::new("curl")
         .args([
             "-sS",
             "--fail-with-body",
+            "-K",
+            "-",
             "-X",
             "POST",
             "https://api.linear.app/graphql",
             "-H",
             "Content-Type: application/json",
-            "-H",
-            &format!("Authorization: {api_key}"),
             "--data-binary",
-            &body,
+            &format!("@{}", body_path.display()),
         ])
-        .output()
-        .map_err(|e| format!("failed to execute curl for Linear API: {e}"))?;
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&body_path);
+            format!("failed to execute curl for Linear API: {e}")
+        })?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let escaped = api_key.replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = writeln!(stdin, "header = \"Authorization: {escaped}\"");
+    }
+    let out = child.wait_with_output().map_err(|e| {
+        let _ = std::fs::remove_file(&body_path);
+        format!("failed waiting for curl Linear API response: {e}")
+    })?;
+    let _ = std::fs::remove_file(&body_path);
+
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let resp = String::from_utf8_lossy(&out.stdout);

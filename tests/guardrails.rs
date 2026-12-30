@@ -479,3 +479,239 @@ fn monorepo_isolates_require_tests_per_subproject() {
     assert_eq!(findings[0]["file"], "services/auth/login.py");
 }
 
+#[test]
+fn ci_supply_chain_catches_unpinned_actions_diff_weakening_and_emits_sarif() {
+    let repo = TempRepo::new("ci_sec");
+    repo.write(
+        ".github/workflows/ci.yml",
+        concat!(
+            "name: CI\n",
+            "on: [push]\n",
+            "permissions:\n",
+            "  contents: read\n",
+            "jobs:\n",
+            "  test:\n",
+            "    runs-on: ubuntu-latest\n",
+            "    steps:\n",
+            "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n",
+            "      - run: hawk check\n",
+        ),
+    );
+    repo.commit("init clean ci");
+
+    // Agent weakens CI by adding unpinned action, continue-on-error, and commenting out hawk check
+    repo.write(
+        ".github/workflows/ci.yml",
+        concat!(
+            "name: CI\n",
+            "on: [push]\n",
+            "permissions:\n",
+            "  contents: read\n",
+            "jobs:\n",
+            "  test:\n",
+            "    runs-on: ubuntu-latest\n",
+            "    steps:\n",
+            "      - uses: actions/checkout@v4\n",
+            "      - continue-on-error: true\n",
+            "        run: echo ok\n",
+            "      # - run: hawk check\n",
+        ),
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--only", "ci-supply-chain", "--no-cache"]);
+    assert_eq!(code, 1);
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK008" && f["symbol"] == "actions/checkout@v4"),
+        "expected unpinned action HAWK008: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK008" && f["symbol"] == "continue-on-error"),
+        "expected continue-on-error diff HAWK008: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK008" && f["symbol"] == "removed-hawk-check"),
+        "expected removed hawk check HAWK008: {findings:?}"
+    );
+
+    // Verify SARIF output includes HAWK008 rule metadata
+    let sarif_out = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .arg("check")
+        .arg(&repo.dir)
+        .args(["--only", "ci-supply-chain", "--no-cache", "--format", "sarif"])
+        .output()
+        .expect("failed to run hawk sarif");
+    assert_eq!(sarif_out.status.code(), Some(1));
+    let sarif_json: serde_json::Value =
+        serde_json::from_slice(&sarif_out.stdout).expect("valid SARIF JSON");
+    let rules = sarif_json["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .unwrap();
+    assert!(
+        rules.iter().any(|r| r["id"] == "HAWK008"),
+        "SARIF rules must contain HAWK008: {rules:?}"
+    );
+}
+
+#[test]
+fn incremental_cache_and_lsp_stdio_handshake_work() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let repo = TempRepo::new("cache_and_lsp");
+    repo.write("src/lib.py", "def helper(x):\n    return x + 1\n");
+    repo.write(
+        "tests/test_lib.py",
+        "from src.lib import helper\ndef test_helper():\n    assert helper(1) == 2\n",
+    );
+    repo.commit("init py");
+
+    // --no-cache must not create .hawk/cache.json
+    let (code, _) = run_hawk(&repo.dir, &["--all", "--no-cache"]);
+    assert_eq!(code, 0);
+    assert!(!repo.dir.join(".hawk/cache.json").exists());
+
+    // Default run creates .hawk/cache.json and .hawk/.gitignore, and warm re-run still passes
+    let (code_cold, _) = run_hawk(&repo.dir, &["--all"]);
+    assert_eq!(code_cold, 0);
+    assert!(repo.dir.join(".hawk/cache.json").is_file());
+    assert!(repo.dir.join(".hawk/.gitignore").is_file());
+
+    let (code_warm, _) = run_hawk(&repo.dir, &["--all"]);
+    assert_eq!(code_warm, 0);
+
+    // Smoke-test `hawk lsp` Content-Length framing over real stdio
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .arg("lsp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn hawk lsp");
+
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+    let shut = r#"{"jsonrpc":"2.0","id":2,"method":"shutdown"}"#;
+    let exit = r#"{"jsonrpc":"2.0","method":"exit"}"#;
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        for payload in [init, shut, exit] {
+            write!(stdin, "Content-Length: {}\r\n\r\n{}", payload.len(), payload).unwrap();
+        }
+    }
+
+    let output = child.wait_with_output().expect("hawk lsp wait failed");
+    assert!(output.status.success(), "hawk lsp exited non-zero");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("\"codeActionProvider\":true") && stdout.contains("\"name\":\"hawk\""),
+        "unexpected LSP initialize response: {stdout}"
+    );
+}
+
+#[test]
+fn challenger_regressions_bats_custom_lang_env_secrets_and_waiver_validation() {
+    let repo = TempRepo::new("challenger_fixes");
+    // 1. Custom language compiles cleanly without regex \1 panic
+    repo.write(
+        ".hawk.toml",
+        concat!(
+            "[[custom_languages]]\n",
+            "id = \"zig\"\n",
+            "display_name = \"Zig\"\n",
+            "extensions = [\"zig\"]\n",
+            "fn_decl_patterns = ['\\bfn\\s+([a-zA-Z_][a-zA-Z0-9_]*)']\n\n",
+            "[[policy.overrides]]\n",
+            "paths = [\"tests/**\"]\n",
+            "expires = \"never\"\n",
+            "[policy.overrides.rules]\n",
+            "require-assertions = \"off\"\n",
+        ),
+    );
+    // 2. BATS @test without assertion must trigger HAWK004 (and invalid expires="never" must NOT silence it)
+    repo.write(
+        "tests/deploy_test.bats",
+        "@test \"smoke run without assertion\" {\n  echo ok\n}\n",
+    );
+    // 3. Hardcoded secret in .env must be caught in --all mode
+    let synthetic_key = format!("{}9999888877776666", "AKIA");
+    repo.write(".env", &format!("AWS_ACCESS_KEY_ID={synthetic_key}\n"));
+    repo.commit("init regressions");
+
+    let (code, report) = run_hawk(
+        &repo.dir,
+        &["--all", "--no-cache", "--only", "require-assertions,no-secrets"],
+    );
+    assert_eq!(code, 1);
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK004" && f["file"] == "tests/deploy_test.bats"),
+        "expected BATS @test HAWK004 (not silenced by invalid expires='never'): {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK007" && f["file"] == ".env"),
+        "expected .env HAWK007 in --all mode: {findings:?}"
+    );
+}
+
+#[test]
+fn diff_coverage_enforces_hawk009_on_uncovered_added_lines() {
+    let repo = TempRepo::new("diff_coverage");
+    repo.write("src/app.py", "def keep(x):\n    return x\n");
+    repo.write(
+        "tests/test_app.py",
+        "from src.app import keep\ndef test_keep():\n    assert keep(1) == 1\n",
+    );
+    repo.commit("init");
+
+    // Add 4 new lines in src/app.py; only 1 of 4 covered in lcov.info (25% < 80%)
+    repo.write(
+        "src/app.py",
+        "def keep(x):\n    return x\n\ndef branch(x):\n    if x > 0:\n        return x * 2\n    return 0\n",
+    );
+    repo.write(
+        "lcov.info",
+        "SF:src/app.py\nDA:1,1\nDA:2,1\nDA:4,1\nDA:5,0\nDA:6,0\nDA:7,0\nend_of_record\n",
+    );
+
+    let lcov_arg = repo.dir.join("lcov.info");
+    let (code, report) = run_hawk(
+        &repo.dir,
+        &[
+            "--only",
+            "diff-coverage",
+            "--no-cache",
+            "--coverage",
+            lcov_arg.to_str().unwrap(),
+            "--min-coverage",
+            "80",
+        ],
+    );
+    assert_eq!(code, 1);
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| f["code"] == "HAWK009" && f["file"] == "src/app.py"),
+        "expected HAWK009 diff-coverage violation: {findings:?}"
+    );
+
+    // Once all added lines have hits > 0, diff-coverage passes cleanly
+    repo.write(
+        "lcov.info",
+        "SF:src/app.py\nDA:1,1\nDA:2,1\nDA:4,1\nDA:5,1\nDA:6,1\nDA:7,1\nend_of_record\n",
+    );
+    let (pass_code, _) = run_hawk(
+        &repo.dir,
+        &[
+            "--only",
+            "diff-coverage",
+            "--no-cache",
+            "--coverage",
+            lcov_arg.to_str().unwrap(),
+            "--min-coverage",
+            "80",
+        ],
+    );
+    assert_eq!(pass_code, 0);
+}
+
+
+
+

@@ -123,7 +123,7 @@ fn tools_list() -> Value {
         "tools": [
             {
                 "name": "hawk_check",
-                "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, and configured plugins) on a repository path, applying .hawk.toml policy and baseline ratcheting.",
+                "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain) on a repository path, applying .hawk.toml policy and baseline ratcheting.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -146,7 +146,7 @@ fn tools_list() -> Value {
                         "only": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "Run only specific checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets)"
+                            "description": "Run only specific checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain)"
                         },
                         "skip": {
                             "type": "array",
@@ -165,19 +165,6 @@ fn tools_list() -> Value {
                         "path": {
                             "type": "string",
                             "description": "Optional repository directory or .hawk.toml path to load custom languages/frameworks from (default: \".\")"
-                        }
-                    }
-                }
-            },
-            {
-                "name": "hawk_baseline",
-                "description": "Snapshot current legacy findings into .hawk-baseline.json so future hawk runs block only new violations.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "path": {
-                            "type": "string",
-                            "description": "Repository or directory path to scan and write .hawk-baseline.json into (default: \".\")"
                         }
                     }
                 }
@@ -216,7 +203,6 @@ fn handle_tools_call(params: Option<&Value>) -> Result<Value, (i64, String)> {
     match name {
         "hawk_check" => tool_hawk_check(args),
         "hawk_languages" => tool_hawk_languages(args),
-        "hawk_baseline" => tool_hawk_baseline(args),
         _ => Err((ERR_INVALID_PARAMS, format!("Unknown tool: {name}"))),
     }
 }
@@ -227,7 +213,13 @@ fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
     let all = opt_bool(args, "all")?.unwrap_or(false);
     let staged = opt_bool(args, "staged")?.unwrap_or(false);
     let only = opt_string_vec(args, "only")?;
-    let skip = opt_string_vec(args, "skip")?.unwrap_or_default();
+    let mut skip = opt_string_vec(args, "skip")?.unwrap_or_default();
+    // Never execute untrusted repo [[plugins]] automatically over MCP unless explicitly trusted.
+    if std::env::var("HAWK_TRUST_PLUGINS").ok().as_deref() != Some("1")
+        && !skip.iter().any(|s| s.eq_ignore_ascii_case("plugins"))
+    {
+        skip.push("plugins".to_string());
+    }
 
     let target = PathBuf::from(&path_str);
     if !target.exists() {
@@ -247,6 +239,9 @@ fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
         all,
         only,
         skip,
+        no_cache: false,
+        coverage_file: None,
+        min_coverage: 80.0,
     };
 
     let raw_report = match checks::run_checks(&opts, &cfg, &registry) {
@@ -322,58 +317,6 @@ fn tool_hawk_languages(args: &Map<String, Value>) -> Result<Value, (i64, String)
     let payload = json!({
         "count": languages.len(),
         "languages": languages
-    });
-    let text = serde_json::to_string_pretty(&payload)
-        .unwrap_or_else(|_| payload.to_string());
-
-    Ok(json!({
-        "content": [{ "type": "text", "text": text }],
-        "isError": false
-    }))
-}
-
-fn tool_hawk_baseline(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
-    let path_str = opt_string(args, "path")?.unwrap_or_else(|| ".".to_string());
-    let target = PathBuf::from(&path_str);
-    if !target.exists() {
-        return Ok(tool_error(format!("Path does not exist: {}", target.display())));
-    }
-    let root = fs::canonicalize(&target).unwrap_or(target);
-
-    let (cfg, registry) = match load_config_and_registry(&root) {
-        Ok(v) => v,
-        Err(e) => return Ok(tool_error(e)),
-    };
-
-    let opts = CheckOptions {
-        root: root.clone(),
-        base_ref: "HEAD".to_string(),
-        staged: false,
-        all: true,
-        only: None,
-        skip: Vec::new(),
-    };
-
-    let report = match checks::run_checks(&opts, &cfg, &registry) {
-        Ok(r) => r,
-        Err(e) => return Ok(tool_error(e)),
-    };
-
-    let out_path = resolve_baseline_path(&root, &cfg);
-    let count = match policy::save_baseline(&out_path, &report) {
-        Ok(c) => c,
-        Err(e) => return Ok(tool_error(e)),
-    };
-
-    let payload = json!({
-        "baseline_path": out_path.display().to_string(),
-        "entries_saved": count,
-        "files_scanned": report.files_scanned,
-        "message": format!(
-            "Saved {count} baseline entr{} to {} (future hawk runs will block only new violations).",
-            if count == 1 { "y" } else { "ies" },
-            out_path.display()
-        )
     });
     let text = serde_json::to_string_pretty(&payload)
         .unwrap_or_else(|_| payload.to_string());
@@ -563,7 +506,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_exposes_three_tools_with_schemas() {
+    fn tools_list_exposes_read_only_tools_without_baseline_bypass() {
         let req = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
         let resp: Value =
             serde_json::from_str(&handle_jsonrpc_line(req).expect("tools/list should respond"))
@@ -572,13 +515,13 @@ mod tests {
         let tools = resp["result"]["tools"]
             .as_array()
             .expect("tools should be an array");
-        assert_eq!(tools.len(), 3);
+        assert_eq!(tools.len(), 2);
 
         let names: Vec<&str> = tools
             .iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names, vec!["hawk_check", "hawk_languages", "hawk_baseline"]);
+        assert_eq!(names, vec!["hawk_check", "hawk_languages"]);
 
         for tool in tools {
             assert_eq!(tool["inputSchema"]["type"], "object");
@@ -652,7 +595,7 @@ mod tests {
         assert!(!report.passed);
         assert!(report.findings.iter().any(|f| f.code == "HAWK004"));
 
-        // Snapshot baseline, then re-run check: baselined finding should be suppressed.
+        // Agents must not be able to baseline away failures via MCP.
         let baseline_req = json!({
             "jsonrpc": "2.0",
             "id": 5,
@@ -669,8 +612,11 @@ mod tests {
         let base_resp: Value =
             serde_json::from_str(&handle_jsonrpc_line(&baseline_req).expect("should respond"))
                 .expect("valid JSON");
-        assert_eq!(base_resp["result"]["isError"], false);
-        assert!(dir.join(".hawk-baseline.json").exists());
+        assert_eq!(base_resp["error"]["code"], ERR_INVALID_PARAMS);
+        assert!(!dir.join(".hawk-baseline.json").exists());
+
+        // Human-created baseline file is still honored by hawk_check.
+        policy::save_baseline(&dir.join(".hawk-baseline.json"), &report).unwrap();
 
         let recheck_resp: Value =
             serde_json::from_str(&handle_jsonrpc_line(&check_req).expect("should respond"))

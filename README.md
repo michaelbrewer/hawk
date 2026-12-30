@@ -10,7 +10,7 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 
 ---
 
-## Built-in Guardrails (`HAWK001`–`HAWK007`)
+## Built-in Guardrails (`HAWK001`–`HAWK009`)
 
 | Check | Rule Code | What It Catches |
 | --- | --- | --- |
@@ -20,14 +20,16 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 | `require-assertions` | `HAWK004` | Test functions that contain no real assertion calls (propagates same-file assertion helpers). |
 | `require-assertions` | `HAWK005` | Test functions that only contain tautological/trivial assertions (e.g. `assert!(true)`, `expect(true).toBe(true)`). |
 | `dead-code` | `HAWK006` | Unreferenced functions/symbols that are not framework entrypoints, tests, or MDX/template refs. |
-| `no-secrets` | `HAWK007` | Hardcoded API keys, tokens, private keys, and DB connection strings (redacted in output). |
-| `plugin:<name>` | `HAWK_PLUGIN` | Findings reported by opt-in external analyzers (e.g. Trivy, Semgrep, Roslyn) configured in `.hawk.toml`. |
+| `no-secrets` | `HAWK007` | Hardcoded API keys, tokens, private keys, and DB connection strings (redacted in output; scans code + `.env`/YAML/JSON/TOML/Dockerfile). |
+| `ci-supply-chain` | `HAWK008` | Unpinned GitHub Actions (`@v4` vs 40-char SHA), `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening (`continue-on-error: true` / removed `hawk check`), root/unpinned Dockerfiles, and privileged/wildcard-RBAC Kubernetes manifests. |
+| `diff-coverage` | `HAWK009` | Changed executable lines below threshold (`--coverage lcov.info\|coverage.xml\|jacoco.xml --min-coverage 80`) from Jest/Vitest/pytest/Go/Cargo/JaCoCo. |
+| `plugin:<name>` | `HAWK_PLUGIN` | Structured file/line findings from 15 built-in opt-in parallel argv-only external analyzers (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, or any SARIF tool). |
 
 ---
 
 ## Supported Languages & Frameworks
 
-Hawk ships with built-in support for **15 languages & IaC/DB stacks**, **monorepo project isolation**, and full `.hawk.toml` extensibility:
+Hawk ships with built-in support for **16 languages & IaC/DB stacks**, **monorepo project isolation**, and full `.hawk.toml` extensibility:
 
 | Language | Built-in Framework & Test Awareness |
 | --- | --- |
@@ -46,6 +48,7 @@ Hawk ships with built-in support for **15 languages & IaC/DB stacks**, **monorep
 | **Swift** | SwiftUI, AppKit, UIKit, XCTest, Swift Testing, Vapor |
 | **Ruby** | Ruby on Rails, RSpec, Minitest, Sidekiq, Rake |
 | **Bash / Shell** | Bash, BATS (`bats-core`), `shunit2`, ShellCheck (opt-in plugin) |
+| **PowerShell** | PowerShell, Pester (`*.Tests.ps1`), PSScriptAnalyzer |
 
 ### Monorepo Support
 
@@ -63,11 +66,22 @@ Run `hawk init` to generate a starter `.hawk.toml`. You can:
 
 ## Quick Start
 
+### Try the 60-Second Interactive Demo
+
+```bash
+./scripts/demo.sh
+```
+
+Spins up a throwaway repo in `/tmp`, simulates an AI agent cutting corners across `HAWK001`–`HAWK008`, shows Hawk catching every shortcut in ~115 ms with exact Agent Fix Prompts, applies the fixes, and passes cleanly.
+
 ### Install
 
 ```bash
+# From source (Rust 1.85+ / Edition 2024)
 cargo install --path .
 ```
+
+Prebuilt binaries for macOS, Linux, and Windows (`SHA256SUMS.txt` verified, `mise`-compatible) are published on GitHub Releases.
 
 ### Run Guardrails
 
@@ -94,8 +108,17 @@ hawk check --base origin/main --format sarif > hawk.sarif
 # One-command hook setup (Antigravity, Claude Code, Cursor, Grokbot/Grok CLI, Git)
 hawk hooks install --target all
 
-# Run Hawk as a native MCP stdio server (exposes hawk_check, hawk_languages, hawk_baseline)
+# Run Hawk as a native MCP stdio server (read-only: hawk_check, hawk_languages; baselining stays human-only CLI)
 hawk mcp
+
+# Run Hawk as a native IDE LSP stdio server (VS Code, Cursor, Neovim, Zed — see editors/vscode/)
+hawk lsp
+
+# Enforce diff line coverage from LCOV, Cobertura XML, or JaCoCo XML (HAWK009)
+hawk check --base origin/main --coverage lcov.info --min-coverage 80
+
+# Disable the local incremental cache (.hawk/cache.json) when needed
+hawk check --all --no-cache
 
 # Background agent mode: generate deduplicated, agent-ready GitHub or Linear issues
 hawk issues --max 5                                     # dry-run Markdown preview
@@ -126,9 +149,13 @@ Run `hawk hooks install --target all` (or pick `antigravity`, `claude`, `cursor`
 
 ### Pull Request CI Gate (GitHub Actions)
 
+Drop Hawk into any GitHub Actions workflow using the included [`action.yml`](action.yml) or [`Dockerfile`](Dockerfile):
+
 ```yaml
 - name: Run Hawk PR Guardrails
-  run: hawk check --base origin/${{ github.base_ref }} --format sarif > hawk.sarif
+  uses: michaelbrewer/hawk@<40-char-sha> # v0.1.0
+  with:
+    upload-sarif: true
 ```
 
 ### Legacy Migration & Policy-as-Code
@@ -144,14 +171,16 @@ Run `hawk hooks install --target all` (or pick `antigravity`, `claude`, `cursor`
 Hawk is designed around a single canonical, versioned **`CheckReport` JSON schema** (`schema_version`):
 
 - **Open-Source Core (MIT — this repository):**
-  - Fast local Rust CLI (`hawk check`, `hawk init`, `hawk languages`)
-  - Built-in multi-language guardrails (`HAWK001`–`HAWK006`) + `.hawk.toml` framework & plugin extensibility
-  - Zero-dependency static HTML dashboard (`--dashboard hawk-report.html`) with one-click agent fix prompts and JSON export
+  - Fast local Rust CLI (`hawk check`, `hawk baseline`, `hawk hooks install`, `hawk issues`, `hawk mcp`, `hawk lsp`, `hawk languages`, `hawk init`)
+  - Built-in multi-language guardrails (`HAWK001`–`HAWK009`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 15 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`)
+  - Zero-dependency static HTML dashboard (`--dashboard hawk-report.html`) with one-click agent fix prompts and JSON/SARIF export
 - **Future Hosted Cloud (Commercial):**
   - Ingests the exact same `CheckReport` JSON payload via `POST /v1/reports`
-  - PR quality gates, repository/team trendlines, org-wide custom rule registries, and historical AI agent compliance analytics
+  - PR quality gates, locked org policies, governed expiring waivers, immutable audit logs, Agent Reliability scoring, and SOC 2 compliance evidence exports
 
-No telemetry is ever sent by the open-source CLI; local scans stay 100% on your machine.
+No telemetry is ever sent by the open-source CLI; local scans stay 100% on your machine unless you explicitly pass `--upload`.
+
+See also: [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/LAUNCH_KIT.md](docs/LAUNCH_KIT.md) · [editors/vscode/](editors/vscode/README.md)
 
 ---
 

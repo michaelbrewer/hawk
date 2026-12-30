@@ -1,12 +1,17 @@
+pub mod cache;
 pub mod checks;
+pub mod ci_sec;
 pub mod config;
+pub mod coverage;
 pub mod dashboard;
 pub mod git;
 pub mod hooks;
 pub mod issues;
 pub mod lang;
+pub mod lsp;
 pub mod mcp;
 pub mod parse;
+pub mod plugins;
 pub mod policy;
 pub mod report;
 pub mod sarif;

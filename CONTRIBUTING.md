@@ -1,0 +1,74 @@
+# Contributing to Hawk
+
+Thanks for helping improve Hawk. Keep changes minimal, root-cause focused, and fast to build—see [CODING_STANDARDS.md](CODING_STANDARDS.md) and [docs/adr/](docs/adr/) before opening a PR.
+
+## Local Setup
+
+Requirements:
+- Rust toolchain supporting **edition 2024** (`Cargo.toml`)
+- `git` (used by diff-scoped checks and file discovery)
+
+```bash
+git clone https://github.com/michaelbrewer/hawk.git && cd hawk
+cargo build
+# Optional: install the `hawk` binary locally
+cargo install --path .
+```
+
+Hawk has only 6 direct crates (`clap`, `regex`, `serde`, `serde_json`, `toml`, `walkdir`). Prefer `std` over adding new dependencies; record non-obvious architectural trade-offs in `docs/adr/NNNN-slug.md`.
+
+## Before You Push
+
+Every PR must pass the same checks CI enforces:
+
+```bash
+cargo clippy --all-targets -- -D warnings
+cargo test --locked
+# Dogfood Hawk on itself (debug or release build)
+./target/debug/hawk check --all
+```
+
+If you touch `editors/vscode/`, run its test suite as well (`node --test editors/vscode/extension.test.js`).
+
+## Commit Messages
+
+Commits must follow **Conventional Commits** (enforced locally via `.git/hooks/commit-msg`):
+
+```text
+<type>(<scope>)?: <description>
+```
+
+Allowed types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
+
+Examples:
+- `fix(parse): handle nested Python decorators in dead-code scan`
+- `feat(plugins): add structured parser for mytool`
+- `docs: add security policy and issue templates`
+
+## Adding a Language or Framework
+
+- **Project-local (no fork needed):** Extend any built-in language with `[frameworks.<lang>]` or register a new stack with `[[custom_languages]]` in `.hawk.toml`.
+- **Built-in support:**
+  1. Add or update the `LanguageSpec` entry in [src/lang.rs](src/lang.rs) (test file patterns, test/entrypoint annotations, skip markers, assertion and tautology patterns, and `suggested_test_hint`).
+  2. Fix shared lexer/scanner gaps in [src/parse.rs](src/parse.rs) rather than adding language-specific hacks in [src/checks.rs](src/checks.rs).
+  3. Add a focused regression test in [tests/guardrails.rs](tests/guardrails.rs) covering both a true positive and a clean pass.
+  4. Verify with `hawk languages` and `hawk check --all`.
+
+## Adding a Structured Plugin Preset
+
+External analyzers are opt-in via `[[plugins]]` in `.hawk.toml` and execute strictly **argv-only** (never via a shell) in [src/plugins.rs](src/plugins.rs):
+
+1. Add a `PluginPreset` entry to `BUILTIN_PRESETS` (name, command, default args, languages, `PluginFormat`, description).
+2. Reuse `PluginFormat::Sarif` whenever the tool supports SARIF output; otherwise add a JSON parser returning `Finding` values using the canonical schema (`src/report.rs`).
+3. Add a unit test in `src/plugins.rs` exercising the parser on a small fixture (file, line, severity, rule code, and fix message).
+4. Keep output bounded by `MAX_FINDINGS_PER_PLUGIN` (`200`).
+
+## Canonical Schema & Reporting Bugs
+
+- All outputs (human, JSON, SARIF, HTML dashboard, MCP, LSP) flow from `CheckReport` in [src/report.rs](src/report.rs). Breaking schema changes require bumping `schema_version` (see [ADR 0001](docs/adr/0001-canonical-report-schema-open-core.md)).
+- For false positives or bugs, use the templates in [.github/ISSUE_TEMPLATE/](.github/ISSUE_TEMPLATE/).
+- For security vulnerabilities, **do not open a public issue**—follow [SECURITY.md](SECURITY.md).
+
+## License
+
+By contributing, you agree that your contributions are licensed under the [MIT License](LICENSE).
