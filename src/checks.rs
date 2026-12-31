@@ -1622,6 +1622,7 @@ fn check_backend_exposure(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
         ..
     } = *ctx;
     let supabase_repo = exposure::repo_looks_like_supabase(&opts.root);
+    let exposed_schemas = exposure::supabase_exposed_schemas(&opts.root);
 
     if opts.all || !in_git_repo {
         for (rel_path, abs_path) in list_exposure_files(
@@ -1630,10 +1631,11 @@ fn check_backend_exposure(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
             &ctx.cfg.ignore,
         ) {
             if let Ok(content) = fs::read_to_string(&abs_path) {
-                findings.extend(exposure::scan_exposure(
+                findings.extend(exposure::scan_exposure_with_schemas(
                     &rel_path,
                     &content,
                     supabase_repo,
+                    &exposed_schemas,
                 ));
             }
         }
@@ -1661,10 +1663,11 @@ fn check_backend_exposure(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
         } else {
             content
         };
-        findings.extend(exposure::scan_exposure(
+        findings.extend(exposure::scan_exposure_with_schemas(
             &ch.rel_path,
             &revealed,
             supabase_repo,
+            &exposed_schemas,
         ));
     }
 }

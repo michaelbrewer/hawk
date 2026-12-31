@@ -102,6 +102,12 @@ fn secret_rules() -> &'static [SecretRule] {
                 true,
             ),
             (
+                "resend-api-key",
+                "Resend API key",
+                r"\bre_[A-Za-z0-9_]{24,}",
+                true,
+            ),
+            (
                 "supabase-secret-key",
                 "Supabase secret key",
                 r"\bsb_secret_[A-Za-z0-9_-]{16,}",
@@ -133,7 +139,7 @@ fn secret_rules() -> &'static [SecretRule] {
             ),
             (
                 "hardcoded-secret",
-                "hardcoded secret",
+                "secret",
                 r#"(?i)\b[A-Za-z0-9_]*(?:api_?key|secret_?key|private_?key|auth_?token|access_?token|db_?password|service_?role(?:_?key)?|supabase_?secret(?:_?key)?)["']?\s*[:=]\s*["'][A-Za-z0-9_\-/+=]{16,}["']"#,
                 false,
             ),
@@ -536,16 +542,37 @@ fn is_test_fixture_path(rel_path: &str) -> bool {
     }
     let p = rel_path.replace('\\', "/").to_ascii_lowercase();
     let p = p.trim_start_matches("./");
-    p.contains(".test.")
+    let base = p.rsplit('/').next().unwrap_or(p);
+    let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
+    if p.contains(".test.")
         || p.contains(".spec.")
-        || p.rsplit_once('/').is_some_and(|(parent, _)| {
-            parent.split('/').any(|seg| {
-                matches!(
-                    seg,
-                    "__tests__" | "tests" | "test" | "fixtures" | "fixture" | "testdata"
-                )
-            })
+        || p.contains(".stories.")
+        || stem.ends_with("_test")
+        || base.starts_with("test_")
+    {
+        return true;
+    }
+    p.rsplit_once('/').is_some_and(|(parent, _)| {
+        parent.split('/').any(|seg| {
+            matches!(
+                seg,
+                "__tests__"
+                    | "tests"
+                    | "test"
+                    | "fixtures"
+                    | "fixture"
+                    | "testdata"
+                    | "e2e"
+                    | "playwright"
+                    | "cypress"
+                    | "stories"
+                    | "testutil"
+                    | "testutils"
+                    | "testhelper"
+                    | "testhelpers"
+            ) || (seg.len() > 4 && seg.ends_with("test"))
         })
+    })
 }
 
 fn is_local_or_placeholder_db_host(matched: &str) -> bool {
@@ -614,6 +641,7 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
                     continue;
                 }
                 let raw = m.as_str();
+                let mut value_to_redact = raw;
                 if rule.name == "hardcoded-secret" {
                     if is_ternary_branch(line, m.start(), raw) || is_env_var_name_value(raw) {
                         continue;
@@ -627,6 +655,7 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
                     {
                         continue;
                     }
+                    value_to_redact = val;
                 } else if has_placeholder(raw)
                     || is_public_client_key(raw)
                     || is_demo_supabase_secret(raw)
@@ -654,7 +683,7 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
                     lang_id,
                     rule.name,
                     rule.label,
-                    raw,
+                    value_to_redact,
                 ));
                 matched_this_line = true;
                 break 'rules;
@@ -673,14 +702,13 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
                 && !is_demo_supabase_secret(val)
                 && !is_all_caps_env_name(val)
             {
-                let raw = caps.get(0).map_or(val, |m| m.as_str());
                 findings.push(secret_finding(
                     rel_path,
                     idx + 1,
                     lang_id,
                     "hardcoded-secret",
-                    "hardcoded secret",
-                    raw,
+                    "secret",
+                    val,
                 ));
                 continue;
             }
@@ -1190,5 +1218,83 @@ mod tests {
         let dotenv_findings = scan_secrets(".env", &format!("PROD_DB_PASSWORD={secret_val}"), None);
         assert_eq!(dotenv_findings.len(), 1, "{dotenv_findings:?}");
         assert_eq!(dotenv_findings[0].symbol.as_deref(), Some("hardcoded-secret"));
+    }
+
+    #[test]
+    fn detects_resend_key_skips_expanded_test_paths_and_redacts_hardcoded_secret_values() {
+        let resend = format!("re_{}", "AbCdEfGhIjKlMnOpQrStUvWx1234");
+        let resend_findings = scan_secrets(
+            "src/mailer.ts",
+            &format!("const RESEND = \"{resend}\";"),
+            Some("typescript"),
+        );
+        assert_eq!(resend_findings.len(), 1, "{resend_findings:?}");
+        assert_eq!(resend_findings[0].symbol.as_deref(), Some("resend-api-key"));
+        assert!(resend_findings[0].message.contains("Resend API key"));
+        assert!(!resend_findings[0].message.contains(&resend));
+
+        // Trailing hyphen breaks token boundary for resend-api-key.
+        let hyphenated = format!("const id = \"{resend}-extra\";");
+        assert!(scan_secrets("src/mailer.ts", &hyphenated, Some("typescript")).is_empty());
+
+        // Go tests, Python tests, Storybook stories, E2E, and Go *test helper packages are skipped.
+        let aws = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
+        let leak_line = format!("const KEY = \"{aws}\";");
+        for fixture_path in [
+            "foo_test.go",
+            "pkg/auth/foo_test.go",
+            "test_auth.py",
+            "components/Button.stories.tsx",
+            "e2e/dev-kit.ts",
+            "apps/mobile/e2e/dev-kit.ts",
+            "oidctest/idp.go",
+            "coderd/coderdtest/server.go",
+        ] {
+            assert!(
+                scan_secrets(fixture_path, &leak_line, None).is_empty(),
+                "expected fixture path `{fixture_path}` to be skipped"
+            );
+        }
+        // `.env` files are never skipped even under e2e/.
+        let env_in_e2e = scan_secrets("e2e/.env", &format!("RESEND_API_KEY={resend}"), None);
+        assert_eq!(env_in_e2e.len(), 1, "{env_in_e2e:?}");
+
+        // hardcoded-secret avoids doubled wording and redacts the secret value, not field name.
+        let val = format!("{}{}", "Z9x8C7v6B5n4", "M3k2J1h0P9q8");
+        let code_findings = scan_secrets(
+            "src/auth.go",
+            &format!("cfg := Config{{ AccessToken: \"{val}\" }}"),
+            Some("go"),
+        );
+        assert_eq!(code_findings.len(), 1, "{code_findings:?}");
+        assert!(
+            code_findings[0]
+                .message
+                .starts_with("Hardcoded secret detected (Z9x8****)"),
+            "unexpected message: {}",
+            code_findings[0].message
+        );
+        assert!(!code_findings[0].message.contains("Hardcoded hardcoded"));
+        assert!(!code_findings[0].message.contains("Acce****"));
+        assert!(!code_findings[0].message.contains(&val));
+        assert!(
+            code_findings[0]
+                .fix
+                .starts_with("Remove hardcoded secret at src/auth.go:1"),
+            "unexpected fix: {}",
+            code_findings[0].fix
+        );
+
+        let env_findings = scan_secrets(".env", &format!("PROD_DB_PASSWORD={val}"), None);
+        assert_eq!(env_findings.len(), 1, "{env_findings:?}");
+        assert!(
+            env_findings[0]
+                .message
+                .starts_with("Hardcoded secret detected (Z9x8****)"),
+            "unexpected dotenv message: {}",
+            env_findings[0].message
+        );
+        assert!(!env_findings[0].message.contains("PROD****"));
+        assert!(!env_findings[0].message.contains("Hardcoded hardcoded"));
     }
 }

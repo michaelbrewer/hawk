@@ -10,7 +10,6 @@ enum Ecosystem {
     Npm,
     Pypi,
     Cargo,
-    Other,
 }
 
 /// Real packages that sit near a popular name and must not be treated as typosquats.
@@ -29,6 +28,7 @@ const KNOWN_PACKAGES: &[&str] = &[
     "@angular/core",
     "typescript",
     "dotenvs",
+    "dotenvx",
     "ulid",
     "cuid",
     "uid",
@@ -45,27 +45,68 @@ const KNOWN_PACKAGES: &[&str] = &[
     "typescript7",
     "urllib3",
     "jinja2",
+    "jinja",
     "oauth2",
     "http2",
+    "http3",
     "sha2",
     "argon2",
     "log4js",
     "sqlite3",
     "psycopg2",
     "psycopg3",
+    "psycopg",
     "mysql2",
     "svelte5",
     "vue3",
+    "bcryptjs",
+    "bcrypt",
+    "serde_yaml",
+    "tokio-util",
+    "pyyaml",
+    "yaml",
+    "redis-py",
+    "graphql-js",
+    "eslint-plugin",
+    "torchvision",
+    "clock",
+    "touch",
+    "check",
+    "steel",
+    "flask-cors",
+    "django-rest",
+    "pytest-cov",
+    "requests-oauthlib",
+    "boto",
+    "hyper-util",
+    "tower-http",
+    "tracing-subscriber",
+    "chrono-tz",
+    "prism",
+    "typeform",
+    "openapi",
+    "reach",
+    "slack",
+    "scapy",
+    "types",
+    "hyper",
+    "typer",
+    "beautifulsoup",
+    "pytext",
+    "socket",
+    "sonic",
+    "crayon",
+    "future",
+    "proc-macro",
+    "base62",
+    "flate",
 ];
 
-/// Popular npm package names used for offline typosquat detection. No registry lookup.
+/// Popular npm package names (>=5 chars) used for offline typosquat detection. No registry lookup.
 const POPULAR_NPM: &[&str] = &[
     "react",
     "react-dom",
-    "next",
-    "vue",
     "svelte",
-    "vite",
     "typescript",
     "lodash",
     "express",
@@ -73,7 +114,6 @@ const POPULAR_NPM: &[&str] = &[
     "webpack",
     "eslint",
     "prettier",
-    "jest",
     "vitest",
     "mocha",
     "prisma",
@@ -85,19 +125,47 @@ const POPULAR_NPM: &[&str] = &[
     "jquery",
     "moment",
     "dayjs",
-    "uuid",
     "dotenv",
-    "cors",
     "jsonwebtoken",
     "bcrypt",
-    "zod",
     "tailwindcss",
     "postcss",
     "autoprefixer",
     "eslint-config-next",
+    "playwright",
+    "cypress",
+    "fastify",
+    "stripe",
+    "openai",
+    "@anthropic-ai/sdk",
+    "lucide-react",
+    "zustand",
+    "redux",
+    "@reduxjs/toolkit",
+    "esbuild",
+    "rollup",
+    "storybook",
+    "mongodb",
+    "mongoose",
+    "redis",
+    "ioredis",
+    "graphql",
+    "sequelize",
+    "typeorm",
+    "passport",
+    "bcryptjs",
+    "chalk",
+    "commander",
+    "inquirer",
+    "nodemon",
+    "socket.io",
+    "cheerio",
+    "multer",
+    "helmet",
+    "winston",
 ];
 
-/// Popular PyPI package names used for offline typosquat detection.
+/// Popular PyPI package names (>=5 chars) used for offline typosquat detection.
 const POPULAR_PYPI: &[&str] = &[
     "requests",
     "flask",
@@ -106,16 +174,83 @@ const POPULAR_PYPI: &[&str] = &[
     "numpy",
     "pandas",
     "pytest",
+    "pydantic",
+    "sqlalchemy",
+    "alembic",
+    "celery",
+    "gunicorn",
+    "uvicorn",
+    "httpx",
+    "aiohttp",
+    "beautifulsoup4",
+    "pillow",
+    "scikit-learn",
+    "tensorflow",
+    "torch",
+    "transformers",
+    "langchain",
+    "streamlit",
+    "gradio",
+    "black",
+    "isort",
+    "pylint",
+    "pyyaml",
+    "cryptography",
+    "paramiko",
+    "boto3",
+    "botocore",
+    "psycopg2",
+    "pymongo",
+    "tiktoken",
+    "scipy",
+    "matplotlib",
+    "seaborn",
+    "click",
+    "typer",
+    "jinja2",
+    "werkzeug",
+    "urllib3",
+    "setuptools",
+    "wheel",
 ];
 
-/// Popular crates.io package names used for offline typosquat detection.
+/// Popular crates.io package names (>=5 chars) used for offline typosquat detection.
 const POPULAR_CARGO: &[&str] = &[
     "serde",
+    "serde_json",
     "tokio",
-    "clap",
     "regex",
     "anyhow",
     "thiserror",
+    "reqwest",
+    "actix-web",
+    "rocket",
+    "hyper",
+    "tonic",
+    "tower",
+    "tracing",
+    "chrono",
+    "walkdir",
+    "rayon",
+    "futures",
+    "diesel",
+    "rusqlite",
+    "bytes",
+    "tempfile",
+    "proptest",
+    "criterion",
+    "openssl",
+    "rustls",
+    "bindgen",
+    "quote",
+    "proc-macro2",
+    "itertools",
+    "rand_core",
+    "sha256",
+    "base64",
+    "flate2",
+    "crossbeam",
+    "parking_lot",
 ];
 
 fn is_requirements_path(lower_path: &str, base: &str) -> bool {
@@ -126,30 +261,19 @@ fn is_requirements_path(lower_path: &str, base: &str) -> bool {
 }
 
 pub fn is_manifest_path(rel_path: &str) -> bool {
-    let p = rel_path.replace('\\', "/").to_ascii_lowercase();
-    let p = p.trim_start_matches("./");
-    let base = p.rsplit('/').next().unwrap_or(p);
-    matches!(
-        base,
-        "package.json"
-            | "cargo.toml"
-            | "pyproject.toml"
-            | "go.mod"
-            | "gemfile"
-            | "composer.json"
-    ) || is_requirements_path(p, base)
+    manifest_ecosystem(rel_path).is_some()
 }
 
-fn manifest_ecosystem(rel_path: &str) -> Ecosystem {
+fn manifest_ecosystem(rel_path: &str) -> Option<Ecosystem> {
     let p = rel_path.replace('\\', "/").to_ascii_lowercase();
     let p = p.trim_start_matches("./");
     let base = p.rsplit('/').next().unwrap_or(p);
     match base {
-        "package.json" => Ecosystem::Npm,
-        "cargo.toml" => Ecosystem::Cargo,
-        "pyproject.toml" => Ecosystem::Pypi,
-        _ if is_requirements_path(p, base) => Ecosystem::Pypi,
-        _ => Ecosystem::Other,
+        "package.json" => Some(Ecosystem::Npm),
+        "cargo.toml" => Some(Ecosystem::Cargo),
+        "pyproject.toml" => Some(Ecosystem::Pypi),
+        _ if is_requirements_path(p, base) => Some(Ecosystem::Pypi),
+        _ => None,
     }
 }
 
@@ -157,10 +281,9 @@ fn manifest_ecosystem(rel_path: &str) -> Ecosystem {
 /// Warning on every newly added package is too noisy for ordinary application PRs.
 /// Registry lookups are intentionally omitted so scans stay offline by default.
 pub fn scan_dependency_diff(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
-    if !is_manifest_path(rel_path) {
+    let Some(ecosystem) = manifest_ecosystem(rel_path) else {
         return Vec::new();
-    }
-    let ecosystem = manifest_ecosystem(rel_path);
+    };
     let old_deps = parse_deps(rel_path, old);
     let new_deps = parse_deps(rel_path, new);
     let mut findings = Vec::new();
@@ -188,12 +311,10 @@ fn parse_deps(rel_path: &str, content: &str) -> BTreeSet<String> {
     let p = p.trim_start_matches("./");
     let base = p.rsplit('/').next().unwrap_or(p);
     match base {
-        "package.json" | "composer.json" => parse_json_deps(content),
+        "package.json" => parse_json_deps(content),
         "cargo.toml" => parse_cargo_toml(content),
         "pyproject.toml" => parse_pyproject_toml(content),
         _ if is_requirements_path(p, base) => parse_requirements(content),
-        "go.mod" => parse_go_mod(content),
-        "gemfile" => parse_gemfile(content),
         _ => BTreeSet::new(),
     }
 }
@@ -219,8 +340,6 @@ fn parse_json_deps(content: &str) -> BTreeSet<String> {
         "devDependencies",
         "optionalDependencies",
         "peerDependencies",
-        "require",
-        "require-dev",
     ] {
         if let Some(Value::Object(map)) = value.get(key) {
             for (name, spec) in map {
@@ -408,49 +527,13 @@ fn parse_requirements(content: &str) -> BTreeSet<String> {
     content.lines().filter_map(parse_requirement_line).collect()
 }
 
-fn parse_go_mod(content: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    let mut in_require = false;
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("require (") {
-            in_require = true;
-            continue;
-        }
-        if in_require && trimmed == ")" {
-            in_require = false;
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix("require ") {
-            if let Some(name) = rest.split_whitespace().next() {
-                out.insert(name.to_string());
-            }
-            continue;
-        }
-        if in_require && let Some(name) = trimmed.split_whitespace().next() {
-            out.insert(name.to_string());
-        }
+fn canonical_name(ecosystem: Ecosystem, name: &str) -> String {
+    let lower = name.to_lowercase();
+    match ecosystem {
+        Ecosystem::Npm => lower,
+        // PyPI (PEP 503) and Cargo treat `-` and `_` as the same package name.
+        Ecosystem::Pypi | Ecosystem::Cargo => lower.replace('_', "-"),
     }
-    out
-}
-
-fn parse_gemfile(content: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("gem ") {
-            let name = rest
-                .trim()
-                .trim_start_matches(['\'', '"'])
-                .split(['\'', '"', ',', ' '])
-                .next()
-                .unwrap_or("");
-            if !name.is_empty() {
-                out.insert(name.to_string());
-            }
-        }
-    }
-    out
 }
 
 fn typosquat_target(ecosystem: Ecosystem, name: &str) -> Option<&'static str> {
@@ -458,16 +541,21 @@ fn typosquat_target(ecosystem: Ecosystem, name: &str) -> Option<&'static str> {
         Ecosystem::Npm => POPULAR_NPM,
         Ecosystem::Pypi => POPULAR_PYPI,
         Ecosystem::Cargo => POPULAR_CARGO,
-        Ecosystem::Other => return None,
     };
-    let lower = name.to_lowercase();
-    if popular_list.contains(&lower.as_str()) || KNOWN_PACKAGES.contains(&lower.as_str()) {
+    let norm = canonical_name(ecosystem, name);
+    if popular_list
+        .iter()
+        .any(|p| canonical_name(ecosystem, p) == norm)
+        || KNOWN_PACKAGES
+            .iter()
+            .any(|k| canonical_name(ecosystem, k) == norm)
+    {
         return None;
     }
-    popular_list
-        .iter()
-        .copied()
-        .find(|popular| popular.chars().count() >= 5 && levenshtein(&lower, popular) == 1)
+    popular_list.iter().copied().find(|popular| {
+        popular.chars().count() >= 5
+            && levenshtein(&norm, &canonical_name(ecosystem, popular)) == 1
+    })
 }
 
 fn levenshtein(a: &str, b: &str) -> usize {
@@ -523,7 +611,7 @@ fn find_dep_line(rel_path: &str, content: &str, name: &str) -> usize {
     let p = p.trim_start_matches("./");
     let base = p.rsplit('/').next().unwrap_or(p);
     let exact = match base {
-        "package.json" | "composer.json" => {
+        "package.json" => {
             let quoted = format!("\"{name}\"");
             let npm_alias_at = format!("\"npm:{name}@");
             let npm_alias_exact = format!("\"npm:{name}\"");
@@ -712,6 +800,57 @@ mod tests {
             syms,
             vec![("typosquat:expresz", 4), ("typosquat:rẹact", 6)],
             "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn popular_lists_are_at_least_five_chars_and_collision_free() {
+        for (eco, list) in [
+            (Ecosystem::Npm, POPULAR_NPM),
+            (Ecosystem::Pypi, POPULAR_PYPI),
+            (Ecosystem::Cargo, POPULAR_CARGO),
+        ] {
+            let mut seen = BTreeSet::new();
+            for &pkg in list {
+                assert!(
+                    pkg.chars().count() >= 5,
+                    "inert <5-char entry `{pkg}` in {eco:?}"
+                );
+                assert!(seen.insert(pkg), "duplicate entry `{pkg}` in {eco:?}");
+                assert_eq!(
+                    typosquat_target(eco, pkg),
+                    None,
+                    "`{pkg}` in {eco:?} triggered typosquat check"
+                );
+                let norm = canonical_name(eco, pkg);
+                for &other in list {
+                    if other == pkg {
+                        continue;
+                    }
+                    assert_ne!(
+                        levenshtein(&norm, &canonical_name(eco, other)),
+                        1,
+                        "`{pkg}` collides at distance 1 with `{other}` in {eco:?}"
+                    );
+                }
+            }
+        }
+
+        // Only the 4 active manifest ecosystems are tracked.
+        assert!(is_manifest_path("package.json"));
+        assert!(is_manifest_path("Cargo.toml"));
+        assert!(is_manifest_path("pyproject.toml"));
+        assert!(is_manifest_path("requirements/prod.in"));
+        assert!(!is_manifest_path("go.mod"));
+        assert!(!is_manifest_path("Gemfile"));
+        assert!(!is_manifest_path("composer.json"));
+
+        // Cargo/PyPI `-` vs `_` equivalence does not trigger FPs, while npm still catches it.
+        assert_eq!(typosquat_target(Ecosystem::Cargo, "serde-json"), None);
+        assert_eq!(typosquat_target(Ecosystem::Pypi, "scikit_learn"), None);
+        assert_eq!(
+            typosquat_target(Ecosystem::Npm, "drizzle_orm"),
+            Some("drizzle-orm")
         );
     }
 }

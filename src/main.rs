@@ -689,8 +689,13 @@ fn main() -> ExitCode {
             let fallback_cwd = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
             let effective_cwd = destructive::cwd_from_hook_payload(&stdin_buf)
                 .unwrap_or_else(|| fallback_cwd.clone());
+            let cfg = Config::load(&effective_cwd.join(".hawk.toml")).unwrap_or_default();
             if let Some(command) = destructive::command_from_hook_payload(&stdin_buf)
-                && let Some(hit) = destructive::classify_command(&command, Some(&effective_cwd))
+                && let Some(hit) = destructive::classify_command_with_allow(
+                    &command,
+                    Some(&effective_cwd),
+                    &cfg.pretool.allow,
+                )
             {
                 println!("{}", hooks::format_destructive_decision(agent, &hit.reason));
                 return ExitCode::SUCCESS;
@@ -706,11 +711,12 @@ fn main() -> ExitCode {
             };
             println!(
                 "{}",
-                hooks::format_pretool_response(
+                hooks::format_pretool_response_with_allow(
                     agent,
                     &stdin_buf,
                     report.as_ref(),
                     Some(&fallback_cwd),
+                    &cfg.pretool.allow,
                 )
             );
             ExitCode::SUCCESS

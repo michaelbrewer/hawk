@@ -170,10 +170,21 @@ pub fn format_pretool_response(
     staged_report: Option<&CheckReport>,
     fallback_cwd: Option<&Path>,
 ) -> String {
+    format_pretool_response_with_allow(agent, stdin_json, staged_report, fallback_cwd, &[])
+}
+
+/// Same as `format_pretool_response`, honoring `[pretool].allow` rule opt-outs.
+pub fn format_pretool_response_with_allow(
+    agent: StopAgent,
+    stdin_json: &str,
+    staged_report: Option<&CheckReport>,
+    fallback_cwd: Option<&Path>,
+    allow: &[String],
+) -> String {
     let cwd = destructive::cwd_from_hook_payload(stdin_json);
     let effective_cwd = cwd.as_deref().or(fallback_cwd);
     if let Some(command) = destructive::command_from_hook_payload(stdin_json)
-        && let Some(hit) = destructive::classify_command(&command, effective_cwd)
+        && let Some(hit) = destructive::classify_command_with_allow(&command, effective_cwd, allow)
     {
         return format_destructive_decision(agent, &hit.reason);
     }
@@ -1856,5 +1867,37 @@ mod tests {
             cursor["hooks"]["beforeShellExecution"][0]["command"],
             CURSOR_PRETOOL_CMD
         );
+    }
+
+    #[test]
+    fn pretool_with_allow_honors_granular_opt_outs() {
+        let allow = vec!["git-force-with-lease".to_string()];
+        let lease = r#"{"toolInput":{"command":"git push --force-with-lease origin feat"}}"#;
+        let force = r#"{"toolInput":{"command":"git push --force origin main"}}"#;
+        let passing = make_report(vec![]);
+
+        assert_eq!(
+            format_pretool_response_with_allow(StopAgent::Claude, lease, None, None, &allow),
+            "{}"
+        );
+        assert_eq!(
+            format_pretool_response_with_allow(
+                StopAgent::Grok,
+                lease,
+                Some(&passing),
+                None,
+                &allow,
+            ),
+            "{}"
+        );
+        let grok_force: Value = serde_json::from_str(&format_pretool_response_with_allow(
+            StopAgent::Grok,
+            force,
+            Some(&passing),
+            None,
+            &allow,
+        ))
+        .unwrap();
+        assert_eq!(grok_force["decision"], "deny");
     }
 }

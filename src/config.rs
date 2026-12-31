@@ -10,9 +10,16 @@ pub struct Config {
     pub ignore: Vec<String>,
     pub checks: ChecksConfig,
     pub policy: PolicyConfig,
+    pub pretool: PretoolConfig,
     pub frameworks: HashMap<String, FrameworkOverride>,
     pub custom_languages: Vec<CustomLanguageConfig>,
     pub plugins: Vec<ExternalPlugin>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PretoolConfig {
+    pub allow: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -211,6 +218,10 @@ silenced_checks = true
 # [policy.overrides.rules]
 # require-tests = "warn"
 # dead-code = "off"
+
+# Opt out specific pre-tool destructive-command guard rules (commit on the base branch):
+# [pretool]
+# allow = ["git-force-with-lease", "supabase-db-reset"]
 
 # Extend any built-in language with custom framework annotations or assertion helpers:
 # [frameworks.java]

@@ -31,17 +31,27 @@ Stop / AfterAgent adapters print the host continue payload and Hawk fix prompts 
 
 Hosts whose hook contract only guarantees `deny` never emit `ask`, so an unrecognized decision cannot fail open. **Antigravity** currently uses `Stop` hooks only (destructive-command guard tracked in Issue #18).
 
-Caught destructive commands:
+Caught destructive commands (and their `.hawk.toml` `[pretool]` rule IDs):
 
-- Recursive deletes escaping the project root (`rm -rf /`, `rm -rf ~`, `rm -rf ..`, absolute paths outside the workspace, and PowerShell `Remove-Item -Recurse` targeting root, home, or parent paths)
-- `git reset --hard`
-- `git clean -f` (and other `git clean` deletions)
-- `git push --force` (`--force`, `--force-with-lease`, `-f`)
-- `prisma` (`prisma migrate reset`, `prisma db push --force-reset`) and `drizzle-kit` (`drizzle-kit push --force`) forced pushes/resets
-- `supabase db reset`
-- `DROP DATABASE` / `dropdb`
+- `recursive-delete`: recursive deletes escaping the project root (`rm -rf /`, `rm -rf ~`, `rm -rf ..`, absolute paths outside the workspace, and PowerShell `Remove-Item -Recurse` targeting root, home, or parent paths)
+- `git-reset-hard`: `git reset --hard`
+- `git-clean`: `git clean -f` (and other `git clean` deletions)
+- `git-force-push`: `git push --force`, `-f`, or `+ref` (including when combined with `--force-with-lease`)
+- `git-force-with-lease`: `git push --force-with-lease` / `--force-if-includes` without raw `--force`, `-f`, or `+ref`
+- `schema-reset`: `prisma` (`prisma migrate reset`, `prisma db push --force-reset`) and `drizzle-kit` (`drizzle-kit push --force`) forced pushes/resets
+- `supabase-db-reset`: `supabase db reset`
+- `drop-database`: `DROP DATABASE` / `DROP SCHEMA ... CASCADE` / `dropdb`
 
-`hawk hook-pretool` is a pattern-matching guardrail, not a sandbox: obfuscated commands can still run, and hosts without a blocking pre-tool hook are unprotected. Removing `hawk hook-pretool` from watched hook files is flagged by `HAWK010`.
+Teams that routinely use specific commands (for example, lease-checked force pushes or local Supabase resets) can opt out individual rule IDs in `.hawk.toml`:
+
+```toml
+[pretool]
+allow = ["git-force-with-lease", "supabase-db-reset"]
+```
+
+All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-force-push`, `git-force-with-lease`, `schema-reset`, `supabase-db-reset`, `drop-database` (plus `"all"`). Matching is case-insensitive, and allowing one rule still checks any remaining commands in a shell chain.
+
+`hawk hook-pretool` is a pattern-matching guardrail, not a sandbox: obfuscated commands can still run, and hosts without a blocking pre-tool hook are unprotected. Removing `hawk hook-pretool` from watched hook files or adding new `[pretool].allow` entries in PR diffs is flagged by `HAWK010`.
 
 ## GitHub Actions
 

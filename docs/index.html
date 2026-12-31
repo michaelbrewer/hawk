@@ -422,7 +422,7 @@
     <div class="container hero">
       <div class="hero-grid">
         <div>
-          <div class="eyebrow">MIT Open Source &middot; Single 4.4 MB Rust Binary</div>
+          <div class="eyebrow">MIT Open Source &middot; Single ~5.5 MB Rust Binary</div>
           <h1>Sub-second guardrails that keep <span class="accent-text">AI coding agents honest</span>.</h1>
           <p class="hero-lead">
             AI agents write code fast—and quietly cut corners when tests fail: deleting test cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, exposing service-role keys, or weakening CI pipelines.
@@ -556,7 +556,7 @@
           <div class="card">
             <span class="badge">HAWK012</span>
             <h3>Agent Config Review</h3>
-            <p>Diff warnings for newly added MCP servers, agent skills, and loosened permissions such as <code>bypassPermissions</code>, disabled hooks, or auto-run.</p>
+            <p>Diff errors for hijacked/modified MCP servers, permission bypasses (<code>bypassPermissions</code>, <code>sandbox_mode = "danger-full-access"</code>), and disabled hooks; warnings for newly added MCP servers, agent skills, <code>autoRun</code>, or <code>enableAllProjectMcpServers</code>.</p>
           </div>
           <div class="card">
             <span class="badge">HAWK013</span>

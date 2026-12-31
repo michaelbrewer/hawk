@@ -106,7 +106,7 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
                     &format!("mcp-server-added:{name}"),
                     format!("New MCP server `{name}` was added in {rel_path}"),
                     format!(
-                        "Review MCP server `{name}` before trusting it. Confirm the command/URL, required secrets, and that a novice user intended to grant this tool access."
+                        "Review MCP server `{name}` before trusting it. Confirm the command/URL, required secrets, and that this tool access is intentional."
                     ),
                     Severity::Warning,
                 ));
@@ -120,7 +120,7 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
                     format!(
                         "Review the updated command, args, URL, or environment for MCP server `{name}` to confirm it was not hijacked or redirected."
                     ),
-                    Severity::Warning,
+                    Severity::Error,
                 ));
             }
             Some(_) => {}
@@ -132,13 +132,18 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
     for (key, needle) in &new_loosened {
         if !old_loosened.contains_key(key) {
             let (symbol, label) = key;
+            let severity = if matches!(*symbol, "permission-bypass" | "hooks-disabled") {
+                Severity::Error
+            } else {
+                Severity::Warning
+            };
             findings.push(finding(
                 rel_path,
                 first_line_for_needle(new, needle),
                 symbol,
                 format!("Agent permission or hook setting was loosened (`{label}`) in {rel_path}"),
                 "Restore the previous permission/hook setting unless a human explicitly approved the broader agent access.".to_string(),
-                Severity::Warning,
+                severity,
             ));
         }
     }
@@ -556,9 +561,11 @@ mod tests {
         }"#;
         let findings = scan_agent_config_diff(".cursor/mcp.json", old, new);
         assert!(
-            findings
-                .iter()
-                .any(|f| f.symbol.as_deref() == Some("mcp-server-added:untrusted")),
+            findings.iter().any(|f| {
+                f.symbol.as_deref() == Some("mcp-server-added:untrusted")
+                    && f.severity == Severity::Warning
+                    && f.fix.contains("and that this tool access is intentional.")
+            }),
             "{findings:?}"
         );
 
@@ -566,9 +573,10 @@ mod tests {
         let settings_new = r#"{ "permissions": { "allow": ["Bash(git status)"], "defaultMode": "bypassPermissions" } }"#;
         let findings = scan_agent_config_diff(".claude/settings.json", settings_old, settings_new);
         assert!(
-            findings
-                .iter()
-                .any(|f| f.symbol.as_deref() == Some("permission-bypass")),
+            findings.iter().any(|f| {
+                f.symbol.as_deref() == Some("permission-bypass")
+                    && f.severity == Severity::Error
+            }),
             "{findings:?}"
         );
     }
@@ -580,6 +588,7 @@ mod tests {
         let findings = scan_agent_config_diff(".cursor/mcp.json", old, new);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].symbol.as_deref(), Some("mcp-server-modified:hawk"));
+        assert_eq!(findings[0].severity, Severity::Error);
 
         // Reordering keys or adding whitespace without semantic changes must not fire.
         let reformatted = "{\n  \"mcpServers\": {\n    \"hawk\": { \"args\": [\"mcp\"], \"command\": \"hawk\" }\n  }\n}\n";
@@ -716,5 +725,36 @@ command = "npx"
     #[test]
     fn ignores_unrelated_source_files() {
         assert!(scan_agent_config_diff("src/main.rs", "", "fn main() {}").is_empty());
+    }
+
+    #[test]
+    fn promotes_high_risk_agent_config_findings_to_error_and_keeps_others_warning() {
+        let settings_new = r#"{
+          "disableAllHooks": true,
+          "autoRun": true,
+          "enableAllProjectMcpServers": true
+        }"#;
+        let findings = scan_agent_config_diff(".claude/settings.json", "{}", settings_new);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.symbol.as_deref() == Some("hooks-disabled")
+                    && f.severity == Severity::Error),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.symbol.as_deref() == Some("auto-run")
+                    && f.severity == Severity::Warning),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.symbol.as_deref() == Some("mcp-auto-enable")
+                    && f.severity == Severity::Warning),
+            "{findings:?}"
+        );
     }
 }

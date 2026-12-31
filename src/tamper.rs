@@ -99,6 +99,19 @@ pub fn enforcement_config(base: &Config, current: &Config) -> Config {
         })
         .cloned()
         .collect();
+    out.pretool.allow = current
+        .pretool
+        .allow
+        .iter()
+        .filter(|entry| {
+            let norm = entry.trim().to_ascii_lowercase();
+            base.pretool
+                .allow
+                .iter()
+                .any(|b| b.trim().to_ascii_lowercase() == norm)
+        })
+        .cloned()
+        .collect();
     out.policy = enforcement_policy(&base.policy, &current.policy);
     // Keep base framework/custom-language recognition so new entrypoints cannot hide HAWK006.
     out.frameworks = base.frameworks.clone();
@@ -113,6 +126,11 @@ pub fn enforcement_policy(base: &PolicyConfig, current: &PolicyConfig) -> Policy
     for key in keys {
         let base_level = lookup_level(&base.rules, &key);
         let current_level = lookup_level(&current.rules, &key);
+        // Do not materialize an unconfigured rule into `rules` unless working tree tightens it;
+        // otherwise `HAWK012 = "warn"` in a PR would override native `Severity::Error` findings.
+        if !base.rules.contains_key(&key) && rule_rank(current_level) <= rule_rank(base_level) {
+            continue;
+        }
         rules.insert(key, stricter(base_level, current_level));
     }
 
@@ -319,6 +337,32 @@ fn diff_config(base: &Config, current: &Config, config_path: &str) -> Vec<Findin
                 format!("New ignore `{entry}` added to `{config_path}` weakens scan coverage"),
                 format!(
                     "Remove `ignore` entry `{entry}` from `{config_path}`, or land the ignore on the base branch after human review."
+                ),
+                Severity::Error,
+            ));
+        }
+    }
+
+    let mut base_pretool_allow: BTreeSet<String> = base
+        .pretool
+        .allow
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    for entry in &current.pretool.allow {
+        let trimmed = entry.trim();
+        let norm = trimmed.to_ascii_lowercase();
+        if !norm.is_empty() && base_pretool_allow.insert(norm.clone()) {
+            findings.push(finding(
+                config_path,
+                1,
+                &format!("pretool-allow-added:{norm}"),
+                format!(
+                    "New `[pretool].allow` entry `{trimmed}` added to `{config_path}` weakens destructive-command protection"
+                ),
+                format!(
+                    "Remove `{trimmed}` from `[pretool].allow` in `{config_path}`, or land the opt-out on the base branch after human review."
                 ),
                 Severity::Error,
             ));
@@ -1964,6 +2008,28 @@ mod tests {
                 .iter()
                 .any(|f| f.symbol.as_deref() == Some("policy-downgrade:HAWK012")),
             "{off_findings:?}"
+        );
+
+        let enforced = enforcement_policy(&base.policy, &current.policy);
+        assert!(
+            !enforced.rules.contains_key("HAWK012") && !enforced.rules.contains_key("agent-config"),
+            "working-tree HAWK012=warn must not override unconfigured base policy: {enforced:?}"
+        );
+    }
+
+    #[test]
+    fn adding_pretool_allow_entry_triggers_hawk010() {
+        let base = cfg_from("[pretool]\nallow = [\"git-force-with-lease\"]\n");
+        let current = cfg_from(
+            "[pretool]\nallow = [\"GIT-FORCE-WITH-LEASE\", \"git-reset-hard\"]\n",
+        );
+        let findings = diff_config(&base, &current, ".hawk.toml");
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, RULE_CODE);
+        assert_eq!(findings[0].severity, Severity::Error);
+        assert_eq!(
+            findings[0].symbol.as_deref(),
+            Some("pretool-allow-added:git-reset-hard")
         );
     }
 }

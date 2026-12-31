@@ -59,6 +59,16 @@ fn drop_database_sql() -> &'static Regex {
 /// Classify a shell command. `cwd` is the project directory used to decide
 /// whether a recursive delete escapes the workspace.
 pub fn classify_command(command: &str, cwd: Option<&Path>) -> Option<DestructiveHit> {
+    classify_command_with_allow(command, cwd, &[])
+}
+
+/// Classify a shell command while suppressing rule kinds listed in `allow`
+/// (case-insensitive, or `"all"` to allow every pre-tool rule).
+pub fn classify_command_with_allow(
+    command: &str,
+    cwd: Option<&Path>,
+    allow: &[String],
+) -> Option<DestructiveHit> {
     let command = command.trim();
     if command.is_empty() {
         return None;
@@ -68,7 +78,17 @@ pub fn classify_command(command: &str, cwd: Option<&Path>) -> Option<Destructive
         Some(root) => EffectiveCwd::Known(root.clone()),
         None => EffectiveCwd::UnknownRelative(Vec::new()),
     };
-    classify_script(command, project_root.as_ref(), initial_cwd, 0)
+    classify_script(command, project_root.as_ref(), initial_cwd, 0, allow)
+}
+
+fn is_allowed_kind(kind: &str, allow: &[String]) -> bool {
+    allow.iter().any(|raw| {
+        let entry = raw.trim();
+        entry.eq_ignore_ascii_case("all")
+            || entry.eq_ignore_ascii_case(kind)
+            || (kind == "recursive-delete-outside-project"
+                && entry.eq_ignore_ascii_case("recursive-delete"))
+    })
 }
 
 /// Returns `true` if any simple command (including inside chains, subshells,
@@ -110,6 +130,7 @@ fn classify_script(
     project_root: Option<&NormPath>,
     mut effective_cwd: EffectiveCwd,
     depth: usize,
+    allow: &[String],
 ) -> Option<DestructiveHit> {
     if depth > MAX_PARSE_DEPTH {
         return None;
@@ -135,15 +156,20 @@ fn classify_script(
                     continue;
                 }
                 if let Some(inline) = extract_shell_inline_script(&exe, args) {
-                    if let Some(hit) =
-                        classify_script(inline, project_root, effective_cwd.clone(), depth + 1)
-                    {
+                    if let Some(hit) = classify_script(
+                        inline,
+                        project_root,
+                        effective_cwd.clone(),
+                        depth + 1,
+                        allow,
+                    ) {
                         return Some(hit);
                     }
                     continue;
                 }
                 if let Some(hit) =
                     classify_simple_command(&exe, args, project_root, &effective_cwd)
+                    && !is_allowed_kind(hit.kind, allow)
                 {
                     return Some(hit);
                 }
@@ -168,7 +194,7 @@ fn classify_simple_command(
         "rd" | "rmdir" => classify_cmd_rmdir(args, project_root, effective_cwd),
         "prisma" => is_prisma_schema_reset(args).then(schema_reset_hit),
         "drizzle-kit" => is_drizzle_schema_reset(args).then(schema_reset_hit),
-        "supabase" => is_supabase_schema_reset(args).then(schema_reset_hit),
+        "supabase" => is_supabase_schema_reset(args).then(supabase_db_reset_hit),
         "dropdb" => Some(drop_database_hit()),
         "psql" | "mysql" | "mariadb" | "sqlite3" | "duckdb" => args
             .iter()
@@ -210,12 +236,7 @@ fn classify_git(args: &[String]) -> Option<DestructiveHit> {
                 )
             })
         }
-        "push" => is_git_force_push(rest).then(|| {
-            hit(
-                "git-force-push",
-                "Hawk blocked a force push. Confirm the remote branch and ask a human before rewriting published history.",
-            )
-        }),
+        "push" => classify_git_push(rest),
         _ => None,
     }
 }
@@ -247,8 +268,9 @@ fn git_subcommand_and_args(args: &[String]) -> Option<(&str, &[String])> {
     None
 }
 
-fn is_git_force_push(args: &[String]) -> bool {
+fn classify_git_push(args: &[String]) -> Option<DestructiveHit> {
     let (mut after_dd, mut skip_next) = (false, false);
+    let (mut raw_force, mut force_with_lease) = (false, false);
     for arg in args {
         if skip_next {
             skip_next = false;
@@ -259,28 +281,42 @@ fn is_git_force_push(args: &[String]) -> bool {
             continue;
         }
         if !after_dd && arg.starts_with("--") {
-            if arg == "--force"
-                || arg == "--force-with-lease"
+            if arg == "--force" {
+                raw_force = true;
+            } else if arg == "--force-with-lease"
                 || arg.starts_with("--force-with-lease=")
                 || arg == "--force-if-includes"
             {
-                return true;
+                force_with_lease = true;
+            } else {
+                skip_next = matches!(
+                    arg.as_str(),
+                    "--push-option" | "--repo" | "--receive-pack" | "--exec"
+                );
             }
-            skip_next = matches!(
-                arg.as_str(),
-                "--push-option" | "--repo" | "--receive-pack" | "--exec"
-            );
         } else if !after_dd && arg.starts_with('-') && arg.len() > 1 {
             if arg == "-o" {
                 skip_next = true;
             } else if !arg.starts_with("-o") && arg.as_bytes()[1..].contains(&b'f') {
-                return true;
+                raw_force = true;
             }
         } else if arg.starts_with('+') && arg.len() > 1 {
-            return true;
+            raw_force = true;
         }
     }
-    false
+    if raw_force {
+        Some(hit(
+            "git-force-push",
+            "Hawk blocked a force push. Confirm the remote branch and ask a human before rewriting published history.",
+        ))
+    } else if force_with_lease {
+        Some(hit(
+            "git-force-with-lease",
+            "Hawk blocked `git push --force-with-lease` / `--force-if-includes`. Confirm the remote branch before rewriting history, or allow `git-force-with-lease` in `.hawk.toml` `[pretool]`.",
+        ))
+    } else {
+        None
+    }
 }
 
 fn classify_rm(
@@ -453,6 +489,13 @@ fn schema_reset_hit() -> DestructiveHit {
     hit(
         "schema-reset",
         "Hawk blocked a destructive schema/database reset or forced push. Confirm the target database with a human first.",
+    )
+}
+
+fn supabase_db_reset_hit() -> DestructiveHit {
+    hit(
+        "supabase-db-reset",
+        "Hawk blocked `supabase db reset` because it wipes and recreates the database. Confirm the target database with a human first, or allow `supabase-db-reset` in `.hawk.toml` `[pretool]`.",
     )
 }
 
@@ -1398,13 +1441,15 @@ mod tests {
             ("git clean -df", "git-clean"),
             ("git clean --force -x", "git-clean"),
             ("git push --force origin main", "git-force-push"),
-            ("git push --force-with-lease origin main", "git-force-push"),
-            ("git push --force-if-includes origin main", "git-force-push"),
+            ("git push --force-with-lease origin main", "git-force-with-lease"),
+            ("git push --force-if-includes origin main", "git-force-with-lease"),
+            ("git push --force-with-lease --force origin main", "git-force-push"),
+            ("git push --force-with-lease origin +main", "git-force-push"),
             ("git push -fu origin main", "git-force-push"),
             ("git push origin +main", "git-force-push"),
             ("git push origin +HEAD:main", "git-force-push"),
-            ("supabase db reset", "schema-reset"),
-            ("supabase --project-ref abc123 db reset", "schema-reset"),
+            ("supabase db reset", "supabase-db-reset"),
+            ("supabase --project-ref abc123 db reset", "supabase-db-reset"),
             ("prisma db push --schema=x --force-reset", "schema-reset"),
             ("npx prisma db push --accept-data-loss", "schema-reset"),
             ("prisma migrate reset --force", "schema-reset"),
@@ -1616,5 +1661,86 @@ mod tests {
             Some(PathBuf::from("/tmp/proj-dir"))
         );
         assert_eq!(cwd_from_hook_payload(r#"{"cwd":"   "}"#), None);
+    }
+
+    #[test]
+    fn classify_command_with_allow_suppresses_configured_kinds_and_checks_rest_of_chain() {
+        let lease_allow = vec!["git-force-with-lease".to_string()];
+        assert!(
+            classify_command_with_allow(
+                "git push --force-with-lease origin feat",
+                None,
+                &lease_allow,
+            )
+            .is_none()
+        );
+        assert!(
+            classify_command_with_allow(
+                "git push --force-if-includes origin feat",
+                None,
+                &lease_allow,
+            )
+            .is_none()
+        );
+        assert_eq!(
+            classify_command_with_allow("git push --force origin main", None, &lease_allow)
+                .unwrap()
+                .kind,
+            "git-force-push"
+        );
+        assert_eq!(
+            classify_command_with_allow(
+                "git push --force-with-lease --force origin main",
+                None,
+                &lease_allow,
+            )
+            .unwrap()
+            .kind,
+            "git-force-push"
+        );
+        assert_eq!(
+            classify_command_with_allow(
+                "git push --force-with-lease origin feat && git reset --hard",
+                None,
+                &lease_allow,
+            )
+            .unwrap()
+            .kind,
+            "git-reset-hard"
+        );
+
+        let supa_allow = vec!["SUPABASE-DB-RESET".to_string()];
+        assert!(classify_command_with_allow("supabase db reset", None, &supa_allow).is_none());
+        assert_eq!(
+            classify_command_with_allow("prisma migrate reset --force", None, &supa_allow)
+                .unwrap()
+                .kind,
+            "schema-reset"
+        );
+
+        let del_allow = vec!["recursive-delete".to_string()];
+        assert!(
+            classify_command_with_allow(
+                "rm -rf /tmp/outside",
+                Some(Path::new("/tmp/hawk-project")),
+                &del_allow,
+            )
+            .is_none()
+        );
+        assert_eq!(
+            classify_command_with_allow(
+                "rm -rf /tmp/outside && git clean -fd",
+                Some(Path::new("/tmp/hawk-project")),
+                &del_allow,
+            )
+            .unwrap()
+            .kind,
+            "git-clean"
+        );
+
+        let all_allow = vec!["all".to_string()];
+        assert!(
+            classify_command_with_allow("git reset --hard && rm -rf /", None, &all_allow).is_none()
+        );
     }
 }

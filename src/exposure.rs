@@ -8,6 +8,23 @@ use walkdir::WalkDir;
 pub const RULE_CODE: &str = "HAWK011";
 pub const CHECK_NAME: &str = "backend-exposure";
 
+fn is_skipped_project_dir(name: &str) -> bool {
+    matches!(
+        name,
+        "node_modules"
+            | ".git"
+            | "target"
+            | ".next"
+            | "dist"
+            | "build"
+            | "vendor"
+            | ".venv"
+            | ".turbo"
+            | "out"
+            | "coverage"
+    )
+}
+
 fn dir_looks_like_supabase(dir: &Path) -> bool {
     if dir.join("supabase").join("config.toml").is_file()
         || dir.join("supabase").join("migrations").is_dir()
@@ -32,24 +49,8 @@ pub fn repo_looks_like_supabase(root: &Path) -> bool {
             if entry.depth() == 0 {
                 return true;
             }
-            if !entry.file_type().is_dir() {
-                return false;
-            }
-            let name = entry.file_name().to_string_lossy();
-            !matches!(
-                name.as_ref(),
-                "node_modules"
-                    | ".git"
-                    | "target"
-                    | ".next"
-                    | "dist"
-                    | "build"
-                    | "vendor"
-                    | ".venv"
-                    | ".turbo"
-                    | "out"
-                    | "coverage"
-            )
+            entry.file_type().is_dir()
+                && !is_skipped_project_dir(&entry.file_name().to_string_lossy())
         });
 
     for entry in walker.flatten() {
@@ -65,6 +66,68 @@ pub fn repo_looks_like_supabase(root: &Path) -> bool {
         }
     }
     false
+}
+
+fn parse_supabase_config_schemas(config_path: &Path) -> Option<Vec<String>> {
+    let raw = fs::read_to_string(config_path).ok()?;
+    let value = toml::from_str::<toml::Value>(&raw).ok()?;
+    let arr = value.get("api")?.get("schemas")?.as_array()?;
+    let mut schemas = Vec::new();
+    for item in arr {
+        if let Some(s) = item.as_str() {
+            let lower = s.trim().to_ascii_lowercase();
+            if !lower.is_empty() && !schemas.contains(&lower) {
+                schemas.push(lower);
+            }
+        }
+    }
+    (!schemas.is_empty()).then_some(schemas)
+}
+
+/// Return PostgREST-exposed schema names declared in `supabase/config.toml` (`[api].schemas`),
+/// defaulting to `["public"]` when absent or unspecified.
+pub fn supabase_exposed_schemas(root: &Path) -> Vec<String> {
+    if let Some(schemas) = parse_supabase_config_schemas(&root.join("supabase").join("config.toml"))
+    {
+        return schemas;
+    }
+    let mut found = Vec::new();
+    let mut visited = 0usize;
+    let walker = WalkDir::new(root)
+        .max_depth(3)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            entry.file_type().is_dir()
+                && !is_skipped_project_dir(&entry.file_name().to_string_lossy())
+        });
+
+    for entry in walker.flatten() {
+        if entry.depth() == 0 {
+            continue;
+        }
+        visited += 1;
+        if visited > 256 {
+            break;
+        }
+        if let Some(schemas) =
+            parse_supabase_config_schemas(&entry.path().join("supabase").join("config.toml"))
+        {
+            for schema in schemas {
+                if !found.contains(&schema) {
+                    found.push(schema);
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        vec!["public".to_string()]
+    } else {
+        found
+    }
 }
 
 fn public_secret_env_regex() -> &'static Regex {
@@ -284,16 +347,33 @@ pub fn is_sql_path(rel_path: &str) -> bool {
 fn is_test_like_path(rel_path: &str) -> bool {
     let p = rel_path.replace('\\', "/").to_ascii_lowercase();
     let p = p.trim_start_matches("./");
-    p.contains(".test.")
+    let base = p.rsplit('/').next().unwrap_or(p);
+    let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
+    if p.contains(".test.")
         || p.contains(".spec.")
-        || p.rsplit_once('/').is_some_and(|(parent, _)| {
-            parent.split('/').any(|seg| {
-                matches!(
-                    seg,
-                    "__tests__" | "tests" | "test" | "fixtures" | "fixture" | "testdata"
-                )
-            })
+        || p.contains(".stories.")
+        || stem.ends_with("_test")
+        || base.starts_with("test_")
+    {
+        return true;
+    }
+    p.rsplit_once('/').is_some_and(|(parent, _)| {
+        parent.split('/').any(|seg| {
+            matches!(
+                seg,
+                "__tests__"
+                    | "tests"
+                    | "test"
+                    | "fixtures"
+                    | "fixture"
+                    | "testdata"
+                    | "e2e"
+                    | "playwright"
+                    | "cypress"
+                    | "stories"
+            )
         })
+    })
 }
 
 fn is_supabase_migration_sql(rel_path: &str) -> bool {
@@ -372,8 +452,70 @@ fn is_allowlisted_public_env(name: &str) -> bool {
         || (name.ends_with("_URL") && !name.contains("DATABASE_URL"))
 }
 
+/// Replace non-`\n` characters in a leading Astro `--- ... ---` server frontmatter block
+/// with spaces so line numbers stay aligned while client-side checks skip server-only frontmatter.
+fn mask_astro_frontmatter(content: &str) -> String {
+    let mut pos = 0;
+    let mut open_start = None;
+    let mut close_end = None;
+
+    for raw_line in content.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        let trimmed = if pos == 0 {
+            line.trim_start_matches('\u{feff}').trim()
+        } else {
+            line.trim()
+        };
+        let line_end = pos + raw_line.len();
+        if open_start.is_none() {
+            if trimmed.is_empty() {
+                pos = line_end;
+                continue;
+            }
+            if trimmed == "---" {
+                open_start = Some(pos);
+                pos = line_end;
+                continue;
+            }
+            return content.to_string();
+        }
+        if trimmed == "---" {
+            close_end = Some(line_end);
+            break;
+        }
+        pos = line_end;
+    }
+
+    let (Some(start), Some(end)) = (open_start, close_end) else {
+        return content.to_string();
+    };
+
+    let mut out = String::with_capacity(content.len());
+    out.push_str(&content[..start]);
+    for ch in content[start..end].chars() {
+        if ch == '\n' {
+            out.push('\n');
+        } else {
+            out.push(' ');
+        }
+    }
+    out.push_str(&content[end..]);
+    out
+}
+
 /// Scan a file for backend exposure mistakes common in AI-built apps (HAWK011).
 pub fn scan_exposure(rel_path: &str, content: &str, supabase_repo: bool) -> Vec<Finding> {
+    scan_exposure_with_schemas(rel_path, content, supabase_repo, &["public".to_string()])
+}
+
+/// Scan a file for backend exposure mistakes (HAWK011), scoping `table-without-rls`
+/// warnings to unqualified tables and the given PostgREST-exposed schemas.
+pub fn scan_exposure_with_schemas(
+    rel_path: &str,
+    content: &str,
+    supabase_repo: bool,
+    exposed_schemas: &[String],
+) -> Vec<Finding> {
     let mut findings = Vec::new();
     let lower_path = rel_path.replace('\\', "/").to_ascii_lowercase();
     let trimmed_path = lower_path.trim_start_matches("./");
@@ -394,8 +536,16 @@ pub fn scan_exposure(rel_path: &str, content: &str, supabase_repo: bool) -> Vec<
             || is_src_client_module(trimmed_path, content));
     let client = client_base && (has_use_client || !pages_server);
     let sql_file = is_sql_path(trimmed_path);
+    let astro_masked = trimmed_path
+        .ends_with(".astro")
+        .then(|| mask_astro_frontmatter(content));
+    let mut astro_lines = astro_masked.as_deref().map(str::lines);
 
     for (idx, line) in content.lines().enumerate() {
+        let client_line = astro_lines
+            .as_mut()
+            .and_then(Iterator::next)
+            .unwrap_or(line);
         if crate::secrets::has_inline_ignore(line) {
             continue;
         }
@@ -422,8 +572,8 @@ pub fn scan_exposure(rel_path: &str, content: &str, supabase_repo: bool) -> Vec<
             }
         }
 
-        if (client && service_role_ref_regex().is_match(line))
-            || (client_base && hardcoded_sb_secret_regex().is_match(line))
+        if (client && service_role_ref_regex().is_match(client_line))
+            || (client_base && hardcoded_sb_secret_regex().is_match(client_line))
         {
             findings.push(finding(
                 rel_path,
@@ -445,7 +595,7 @@ pub fn scan_exposure(rel_path: &str, content: &str, supabase_repo: bool) -> Vec<
     if is_supabase_migration_sql(trimmed_path)
         || (supabase_repo && is_orm_migration_sql(trimmed_path))
     {
-        findings.extend(scan_sql_rls(rel_path, content));
+        findings.extend(scan_sql_rls(rel_path, content, exposed_schemas));
     }
 
     findings
@@ -584,7 +734,7 @@ fn scan_firebase_rules(rel_path: &str, content: &str) -> Vec<Finding> {
             first_line,
             "firebase-open-write",
             format!("Firebase rules allow unauthenticated writes at {rel_path}:{first_line}"),
-            "Replace `if true` / `\".write\": true` with an auth condition such as `request.auth != null` and least-privilege path checks.".to_string(),
+            "Replace `\".write\": true` with a Realtime Database auth condition such as `\"auth != null\"` and least-privilege path checks.".to_string(),
             Severity::Error,
         ));
     }
@@ -600,7 +750,7 @@ fn scan_firebase_rules(rel_path: &str, content: &str) -> Vec<Finding> {
             first_line,
             "firebase-open-read",
             format!("Firebase rules allow unauthenticated reads at {rel_path}:{first_line}"),
-            "Confirm this data is meant to be public. Otherwise require `request.auth != null` or a tighter rule.".to_string(),
+            "Confirm this data is meant to be public. Otherwise require `\"auth != null\"` or a tighter Realtime Database rule.".to_string(),
             Severity::Warning,
         ));
     }
@@ -774,7 +924,16 @@ fn table_names_match(created: &str, enabled: &str) -> bool {
         || enabled.strip_prefix("public.") == Some(created)
 }
 
-fn scan_sql_rls(rel_path: &str, content: &str) -> Vec<Finding> {
+fn is_exposed_sql_table(name: &str, exposed_schemas: &[String]) -> bool {
+    match name.split_once('.') {
+        None => true,
+        Some((schema, _)) => exposed_schemas
+            .iter()
+            .any(|exposed| exposed.eq_ignore_ascii_case(schema)),
+    }
+}
+
+fn scan_sql_rls(rel_path: &str, content: &str, exposed_schemas: &[String]) -> Vec<Finding> {
     let raw_lines: Vec<&str> = content.lines().collect();
     let cleaned = strip_sql_comments(content);
     let statements = split_sql_statements(&cleaned);
@@ -818,9 +977,10 @@ fn scan_sql_rls(rel_path: &str, content: &str) -> Vec<Finding> {
     }
 
     for (line, name) in creates {
-        if enabled_tables
-            .iter()
-            .any(|enabled| table_names_match(&name, enabled))
+        if !is_exposed_sql_table(&name, exposed_schemas)
+            || enabled_tables
+                .iter()
+                .any(|enabled| table_names_match(&name, enabled))
         {
             continue;
         }
@@ -1105,5 +1265,151 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
         assert!(repo_looks_like_supabase(&base));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn skips_e2e_stories_and_go_py_test_paths_for_client_exposure() {
+        let content =
+            "window.localStorage.setItem('k', 'v');\nconst key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n";
+        for test_path in [
+            "apps/mobile/e2e/dev-kit.ts",
+            "src/components/Card.stories.tsx",
+            "src/components/helper_test.ts",
+            "src/components/test_helper.ts",
+            "playwright/setup.ts",
+            "cypress/support/admin.ts",
+        ] {
+            let findings = scan_exposure(test_path, content, false);
+            assert!(
+                findings.is_empty(),
+                "expected no client exposure findings for `{test_path}`: {findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn scopes_table_without_rls_to_exposed_schemas_and_reads_supabase_config() {
+        let sql = [
+            "CREATE TABLE private.audit_log (id uuid);",
+            "CREATE TABLE internal.jobs (id uuid);",
+            "CREATE TABLE auth.sessions (id uuid);",
+            "CREATE TABLE extensions.metrics (id uuid);",
+            "CREATE TABLE public.orders (id uuid);",
+            "CREATE TABLE invoices (id uuid);",
+            "CREATE TABLE custom_api.widgets (id uuid);",
+            "ALTER TABLE private.audit_log DISABLE ROW LEVEL SECURITY;",
+        ]
+        .join("\n");
+
+        // Default exposed schemas = ["public"]: only public.orders, unqualified invoices, and rls-disabled fire.
+        let default_findings = scan_exposure("supabase/migrations/010.sql", &sql, true);
+        let default_syms: Vec<_> = default_findings
+            .iter()
+            .map(|f| (f.symbol.as_deref().unwrap_or(""), f.severity))
+            .collect();
+        assert_eq!(
+            default_syms,
+            vec![
+                ("rls-disabled", Severity::Error),
+                ("table-without-rls:public.orders", Severity::Warning),
+                ("table-without-rls:invoices", Severity::Warning),
+            ],
+            "default findings: {default_findings:?}"
+        );
+
+        // Reading supabase/config.toml picks up custom_api and flags custom_api.widgets too.
+        let base = std::env::temp_dir().join(format!(
+            "hawk_supabase_schemas_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        assert_eq!(supabase_exposed_schemas(&base), vec!["public"]);
+
+        let cfg_dir = base.join("apps/web/supabase");
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::write(
+            cfg_dir.join("config.toml"),
+            "[api]\nschemas = [\"public\", \"custom_api\"]\n",
+        )
+        .unwrap();
+        let schemas = supabase_exposed_schemas(&base);
+        assert_eq!(schemas, vec!["public", "custom_api"]);
+
+        let custom_findings =
+            scan_exposure_with_schemas("supabase/migrations/010.sql", &sql, true, &schemas);
+        let custom_syms: Vec<_> = custom_findings
+            .iter()
+            .map(|f| f.symbol.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(
+            custom_syms,
+            vec![
+                "rls-disabled",
+                "table-without-rls:public.orders",
+                "table-without-rls:invoices",
+                "table-without-rls:custom_api.widgets",
+            ],
+            "custom schema findings: {custom_findings:?}"
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn allows_astro_server_frontmatter_but_catches_client_script_and_public_env() {
+        let astro = [
+            "---",
+            "const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;",
+            "const leaked = process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY;",
+            "---",
+            "<html>",
+            "  <script>",
+            "    const browserKey = import.meta.env.SUPABASE_SERVICE_ROLE_KEY;",
+            "  </script>",
+            "</html>",
+        ]
+        .join("\n");
+
+        let findings = scan_exposure("src/pages/admin.astro", &astro, false);
+        let summary: Vec<_> = findings
+            .iter()
+            .map(|f| (f.symbol.as_deref().unwrap_or(""), f.line.unwrap_or(0)))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("public-secret-env", 3), ("service-role-in-client", 7)],
+            "findings: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn uses_rtdb_auth_condition_in_database_rules_fix_prompts() {
+        let rtdb = r#"{ "rules": { ".write": true, ".read": true } }"#;
+        let findings = scan_exposure("database.rules.json", rtdb, false);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+
+        let write = findings
+            .iter()
+            .find(|f| f.symbol.as_deref() == Some("firebase-open-write"))
+            .expect("expected firebase-open-write");
+        assert!(write.fix.contains("\"auth != null\""), "fix: {}", write.fix);
+        assert!(!write.fix.contains("request.auth"), "fix: {}", write.fix);
+
+        let read = findings
+            .iter()
+            .find(|f| f.symbol.as_deref() == Some("firebase-open-read"))
+            .expect("expected firebase-open-read");
+        assert!(read.fix.contains("\"auth != null\""), "fix: {}", read.fix);
+        assert!(!read.fix.contains("request.auth"), "fix: {}", read.fix);
+
+        let firestore = "allow read, write: if true;\n";
+        let fs_findings = scan_exposure("firestore.rules", firestore, false);
+        assert_eq!(fs_findings.len(), 1, "{fs_findings:?}");
+        assert!(
+            fs_findings[0].fix.contains("request.auth != null"),
+            "fix: {}",
+            fs_findings[0].fix
+        );
     }
 }

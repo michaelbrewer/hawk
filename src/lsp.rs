@@ -725,10 +725,12 @@ fn scan_single_file(
 
     if cfg.checks.backend_exposure && crate::exposure::is_exposure_scan_path(&rel_path) {
         let supabase_repo = crate::exposure::repo_looks_like_supabase(root);
-        findings.extend(crate::exposure::scan_exposure(
+        let exposed_schemas = crate::exposure::supabase_exposed_schemas(root);
+        findings.extend(crate::exposure::scan_exposure_with_schemas(
             &rel_path,
             content,
             supabase_repo,
+            &exposed_schemas,
         ));
     }
 
