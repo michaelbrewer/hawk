@@ -1564,7 +1564,8 @@ fn check_no_secrets(
         return;
     }
 
-    for ch in changes {
+    let extra = collect_extra_agent_changes(ctx, secrets::is_agent_secret_path);
+    for ch in changes.iter().chain(extra.iter()) {
         if matches!(ch.status, FileStatus::Deleted) {
             continue;
         }
@@ -1587,43 +1588,29 @@ fn check_no_secrets(
         };
         findings.extend(secrets::scan_secrets(&ch.rel_path, &revealed, lang_id));
     }
-
-    // Diff scans skip default-ignored dirs such as `.claude/`. Still scan committed
-    // agent settings, MCP configs, and chat logs so pasted secrets cannot hide there.
-    if let Some(gr) = git_root
-        && let Ok(raw) = git::changed_files(gr, &opts.base_ref, opts.staged)
-    {
-        let already: HashSet<&str> = changes.iter().map(|c| c.rel_path.as_str()).collect();
-        for ch in raw {
-            if matches!(ch.status, FileStatus::Deleted) {
-                continue;
-            }
-            let rel = ch.path.replace('\\', "/");
-            if already.contains(rel.as_str()) || !secrets::is_agent_secret_path(&rel) {
-                continue;
-            }
-            if let Some(content) =
-                read_current_file(&opts.root, git_root, opts.staged, &rel, &ch.path)
-            {
-                let revealed = if let Some(gr) = git_root {
-                    let old = git::file_at_ref(gr, &opts.base_ref, &ch.path).unwrap_or_default();
-                    tamper::reveal_new_suppressions(&old, &content)
-                } else {
-                    content
-                };
-                findings.extend(secrets::scan_secrets(&rel, &revealed, None));
-            }
-        }
-    }
 }
 
-fn repo_looks_like_supabase(root: &Path) -> bool {
-    if root.join("supabase").join("config.toml").is_file() {
-        return true;
-    }
-    fs::read_to_string(root.join("package.json"))
-        .ok()
-        .is_some_and(|s| s.contains("@supabase/"))
+/// Collect git changes in default-ignored agent paths (e.g. `.claude/`, `.vscode/`),
+/// mirroring `scope_changes` (strip `sub_prefix`, respect `user_ignores`, preserve renames, dedup).
+fn collect_extra_agent_changes(
+    ctx: &ScanCtx<'_>,
+    pred: impl Fn(&str) -> bool,
+) -> Vec<ScopedChange> {
+    let Some(git_root) = ctx.git_root else {
+        return Vec::new();
+    };
+    let Ok(raw) = git::changed_files(git_root, &ctx.opts.base_ref, ctx.opts.staged) else {
+        return Vec::new();
+    };
+    let mut seen: HashSet<String> = ctx.changes.iter().map(|c| c.git_path.clone()).collect();
+    scope_changes(&ctx.opts.root, git_root, raw, &[], &ctx.cfg.ignore)
+        .into_iter()
+        .filter(|ch| {
+            !matches!(ch.status, FileStatus::Deleted)
+                && pred(&ch.rel_path)
+                && seen.insert(ch.git_path.clone())
+        })
+        .collect()
 }
 
 fn check_backend_exposure(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
@@ -1634,7 +1621,7 @@ fn check_backend_exposure(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
         changes,
         ..
     } = *ctx;
-    let supabase_repo = repo_looks_like_supabase(&opts.root);
+    let supabase_repo = exposure::repo_looks_like_supabase(&opts.root);
 
     if opts.all || !in_git_repo {
         for (rel_path, abs_path) in list_exposure_files(
@@ -1689,10 +1676,8 @@ fn check_agent_config(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec<Find
         changes,
         ..
     } = *ctx;
-    if !has_base {
-        return;
-    }
-    for ch in changes {
+    let extra = collect_extra_agent_changes(ctx, agent_cfg::is_agent_config_path);
+    for ch in changes.iter().chain(extra.iter()) {
         if matches!(ch.status, FileStatus::Deleted) || !agent_cfg::is_agent_config_path(&ch.rel_path)
         {
             continue;
@@ -1702,7 +1687,7 @@ fn check_agent_config(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec<Find
         else {
             continue;
         };
-        let old = if let Some(gr) = git_root {
+        let old = if has_base && let Some(gr) = git_root {
             git::file_at_ref(
                 gr,
                 &opts.base_ref,
@@ -1713,28 +1698,6 @@ fn check_agent_config(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec<Find
             String::new()
         };
         findings.extend(agent_cfg::scan_agent_config_diff(&ch.rel_path, &old, &curr));
-    }
-
-    // `.claude/` is default-ignored; still review committed agent settings in the diff.
-    if let Some(gr) = git_root
-        && let Ok(raw) = git::changed_files(gr, &opts.base_ref, opts.staged)
-    {
-        let already: HashSet<&str> = changes.iter().map(|c| c.rel_path.as_str()).collect();
-        for ch in raw {
-            if matches!(ch.status, FileStatus::Deleted) {
-                continue;
-            }
-            let rel = ch.path.replace('\\', "/");
-            if already.contains(rel.as_str()) || !agent_cfg::is_agent_config_path(&rel) {
-                continue;
-            }
-            let Some(curr) = read_current_file(&opts.root, git_root, opts.staged, &rel, &ch.path)
-            else {
-                continue;
-            };
-            let old = git::file_at_ref(gr, &opts.base_ref, &ch.path).unwrap_or_default();
-            findings.extend(agent_cfg::scan_agent_config_diff(&rel, &old, &curr));
-        }
     }
 }
 
@@ -1752,16 +1715,12 @@ fn check_dependency_review(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec
             list_manifest_files(&opts.root, config::default_ignore_dirs(), &ctx.cfg.ignore)
         {
             if let Ok(content) = fs::read_to_string(&abs_path) {
-                // Full scans only report typosquats; "newly added" needs a diff.
-                findings.extend(scan_manifest_typosquats(&rel_path, &content));
+                findings.extend(deps::scan_dependency_diff(&rel_path, "", &content));
             }
         }
         return;
     }
 
-    if !has_base {
-        return;
-    }
     for ch in changes {
         if matches!(ch.status, FileStatus::Deleted) || !deps::is_manifest_path(&ch.rel_path) {
             continue;
@@ -1771,7 +1730,7 @@ fn check_dependency_review(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec
         else {
             continue;
         };
-        let old = if let Some(gr) = git_root {
+        let old = if has_base && let Some(gr) = git_root {
             git::file_at_ref(
                 gr,
                 &opts.base_ref,
@@ -1783,17 +1742,6 @@ fn check_dependency_review(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec
         };
         findings.extend(deps::scan_dependency_diff(&ch.rel_path, &old, &curr));
     }
-}
-
-fn scan_manifest_typosquats(rel_path: &str, content: &str) -> Vec<Finding> {
-    deps::scan_dependency_diff(rel_path, "", content)
-        .into_iter()
-        .filter(|f| {
-            f.symbol
-                .as_deref()
-                .is_some_and(|s| s.starts_with("typosquat:"))
-        })
-        .collect()
 }
 
 fn check_ci_supply_chain(
@@ -1923,7 +1871,13 @@ fn list_extra_secret_files(
             || rel_str.split('/').any(|seg| {
                 matches!(
                     seg,
-                    ".cursor" | ".claude" | ".codex" | ".gemini" | ".grok" | ".agents"
+                    ".cursor"
+                        | ".claude"
+                        | ".codex"
+                        | ".gemini"
+                        | ".grok"
+                        | ".agents"
+                        | ".vscode"
                 )
             })
     });

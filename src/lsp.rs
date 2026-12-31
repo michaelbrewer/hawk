@@ -421,6 +421,18 @@ impl LspServer {
 
             if let Some(doc_path) = active_path {
                 let content_override = self.open_buffers.get(doc_path).map(String::as_str);
+                if let Some(override_text) = content_override
+                    && let Some(rel_path) = rel_path_in_root(root, doc_path)
+                    && fs::read_to_string(doc_path).ok().as_deref() != Some(override_text)
+                {
+                    report.findings.retain(|f| {
+                        !(f.file == rel_path
+                            && matches!(
+                                f.code.as_str(),
+                                "HAWK004" | "HAWK005" | "HAWK007" | "HAWK008" | "HAWK011"
+                            ))
+                    });
+                }
                 let mut file_findings =
                     scan_single_file(root, &ctx.cfg, &ctx.registry, doc_path, content_override);
                 file_findings.extend(cached_dead_code_findings(
@@ -593,14 +605,8 @@ fn rel_path_in_root(root: &Path, path: &Path) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-fn is_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
+fn is_user_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
     let rel = rel_path.trim_start_matches("./");
-    if rel
-        .split('/')
-        .any(|seg| config::default_ignore_dirs().contains(&seg))
-    {
-        return true;
-    }
     user_ignores.iter().any(|raw| {
         let pat = raw.trim().replace('\\', "/");
         let pat = pat.trim_start_matches("./");
@@ -616,6 +622,17 @@ fn is_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
                 .split('/')
                 .any(|seg| policy::path_matches_glob(clean, seg))
     })
+}
+
+fn is_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
+    let rel = rel_path.trim_start_matches("./");
+    if rel
+        .split('/')
+        .any(|seg| config::default_ignore_dirs().contains(&seg))
+    {
+        return true;
+    }
+    is_user_ignored_rel(rel, user_ignores)
 }
 
 fn load_context(root: &Path) -> Result<CachedContext, String> {
@@ -670,7 +687,10 @@ fn scan_single_file(
     let Some(rel_path) = rel_path_in_root(root, doc_path) else {
         return Vec::new();
     };
-    if is_ignored_rel(&rel_path, &cfg.ignore) {
+    let is_agent_secret = crate::secrets::is_agent_secret_path(&rel_path);
+    if is_user_ignored_rel(&rel_path, &cfg.ignore)
+        || (!is_agent_secret && is_ignored_rel(&rel_path, &[]))
+    {
         return Vec::new();
     }
     let owned_content;
@@ -704,7 +724,12 @@ fn scan_single_file(
     }
 
     if cfg.checks.backend_exposure && crate::exposure::is_exposure_scan_path(&rel_path) {
-        findings.extend(crate::exposure::scan_exposure(&rel_path, content, true));
+        let supabase_repo = crate::exposure::repo_looks_like_supabase(root);
+        findings.extend(crate::exposure::scan_exposure(
+            &rel_path,
+            content,
+            supabase_repo,
+        ));
     }
 
     if cfg.checks.require_assertions
@@ -932,7 +957,10 @@ fn replace_yaml_bool_true(line: &str, key: &str) -> Option<(u64, u64, &'static s
     } else {
         (0, val)
     };
-    if unquoted.len() < 4 || !unquoted[..4].eq_ignore_ascii_case("true") {
+    if !unquoted
+        .get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("true"))
+    {
         return None;
     }
     let after_true = &unquoted[4..];
@@ -1821,5 +1849,68 @@ mod tests {
             .find(|m| m["params"]["uri"] == dead_uri)
             .expect("cleared lib.rs diagnostics");
         assert_eq!(cleared["params"]["diagnostics"], json!([]));
+    }
+
+    #[test]
+    fn did_open_strips_stale_disk_findings_scans_agent_secrets_and_handles_utf8_yaml() {
+        assert_eq!(replace_yaml_bool_true("privileged: abcé", "privileged"), None);
+
+        let repo = TempGitRepo::new("lsp_polish");
+        let secret_key = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
+        let claude_cfg = repo.write(
+            ".claude/settings.json",
+            &format!("{{ \"env\": {{ \"AWS_KEY\": \"{secret_key}\" }} }}\n"),
+        );
+        repo.commit("base");
+
+        // Write a new untracked test with a HAWK004 violation on disk, then open with a fixed buffer.
+        let py_test = repo.write("tests/test_buf.py", "def test_broken():\n    x = 1\n");
+
+        let mut server = LspServer::new();
+        let root_uri = path_to_uri(&repo.dir);
+        server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": root_uri }
+        }));
+
+        let py_uri = path_to_uri(&py_test);
+        let open_fixed = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": py_uri,
+                    "text": "def test_fixed():\n    assert 2 == 2\n"
+                }
+            }
+        }));
+        let py_diags: Vec<&Value> = open_fixed
+            .iter()
+            .filter(|m| m["params"]["uri"] == py_uri)
+            .flat_map(|m| m["params"]["diagnostics"].as_array().into_iter().flatten())
+            .collect();
+        assert!(py_diags.is_empty(), "stale disk HAWK004 leaked: {py_diags:?}");
+
+        // Opening `.claude/settings.json` must exempt agent secret paths from default_ignore_dirs.
+        let claude_uri = path_to_uri(&claude_cfg);
+        let open_claude = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": claude_uri } }
+        }));
+        let claude_notif = open_claude
+            .iter()
+            .find(|m| m["params"]["uri"] == claude_uri)
+            .expect("claude settings diagnostics");
+        assert!(
+            claude_notif["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "HAWK007"),
+            "{claude_notif:?}"
+        );
     }
 }

@@ -1359,8 +1359,330 @@ fn hawk010_flags_removed_pretool_hook() {
     );
 }
 
+fn run_hook_pretool(repo: &TempRepo, agent: &str, stdin_json: &str) -> String {
+    use std::io::Write;
+    let mut child = Command::new(hawk_bin())
+        .args(["hook-pretool", "--agent", agent])
+        .arg(&repo.dir)
+        .current_dir(&repo.dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("spawn hook-pretool");
+    child
+        .stdin
+        .as_mut()
+        .unwrap()
+        .write_all(stdin_json.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "hook-pretool --agent {agent} exited non-zero: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
 
+#[test]
+fn hook_pretool_cli_enforces_ask_vs_deny_and_ignores_benign_or_non_shell_tools() {
+    let repo = TempRepo::new("hook_pretool_cli");
+    repo.write("README.md", "# Demo\n");
+    repo.commit("init");
 
+    // Claude Code: destructive shell command -> ask
+    let claude_ask = run_hook_pretool(
+        &repo,
+        "claude",
+        r#"{"tool_name":"Bash","tool_input":{"command":"git push --force origin main"}}"#,
+    );
+    assert!(
+        claude_ask.contains(r#""permissionDecision":"ask""#),
+        "expected Claude ask decision: {claude_ask}"
+    );
+    let claude_json: serde_json::Value = serde_json::from_str(&claude_ask).unwrap();
+    assert_eq!(
+        claude_json["hookSpecificOutput"]["permissionDecision"],
+        "ask"
+    );
 
+    // Claude Code: benign commit message mentioning `git clean` -> {}
+    let claude_benign = run_hook_pretool(
+        &repo,
+        "claude",
+        r#"{"tool_name":"Bash","tool_input":{"command":"git commit -m \"fix git clean\""}}"#,
+    );
+    assert_eq!(
+        claude_benign, "{}",
+        "benign commit message must not be blocked: {claude_benign}"
+    );
 
+    // Claude Code: non-shell tool (`Read`) -> {}
+    let claude_read = run_hook_pretool(
+        &repo,
+        "claude",
+        r#"{"tool_name":"Read","tool_input":{"file_path":"README.md","command":"git push --force origin main"}}"#,
+    );
+    assert_eq!(
+        claude_read, "{}",
+        "non-shell Read tool must not be blocked: {claude_read}"
+    );
+
+    // Copilot: stringified JSON toolArgs -> ask
+    let copilot_ask = run_hook_pretool(
+        &repo,
+        "copilot",
+        r#"{"toolName":"bash","toolArgs":"{\"command\":\"rm -rf /etc\"}"}"#,
+    );
+    assert!(
+        copilot_ask.contains(r#""permissionDecision":"ask""#),
+        "expected Copilot ask decision for stringified toolArgs: {copilot_ask}"
+    );
+    let copilot_json: serde_json::Value = serde_json::from_str(&copilot_ask).unwrap();
+    assert_eq!(copilot_json["permissionDecision"], "ask");
+
+    // Codex: `git -C repo reset --hard` -> deny
+    let codex_deny = run_hook_pretool(
+        &repo,
+        "codex",
+        r#"{"tool_name":"Bash","tool_input":{"command":"git -C repo reset --hard"}}"#,
+    );
+    let codex_json: serde_json::Value = serde_json::from_str(&codex_deny).unwrap();
+    assert_eq!(
+        codex_json["hookSpecificOutput"]["permissionDecision"], "deny",
+        "expected Codex deny decision: {codex_deny}"
+    );
+
+    // Gemini: `git -C repo reset --hard` -> deny
+    let gemini_deny = run_hook_pretool(
+        &repo,
+        "gemini",
+        r#"{"tool_name":"run_shell_command","tool_input":{"command":"git -C repo reset --hard"}}"#,
+    );
+    let gemini_json: serde_json::Value = serde_json::from_str(&gemini_deny).unwrap();
+    assert_eq!(
+        gemini_json["decision"], "deny",
+        "expected Gemini deny decision: {gemini_deny}"
+    );
+
+    // Grok: destructive force push -> deny; benign `git status` -> {}
+    let grok_deny = run_hook_pretool(
+        &repo,
+        "grok",
+        r#"{"tool_name":"Bash","toolInput":{"command":"git push --force origin main"}}"#,
+    );
+    let grok_json: serde_json::Value = serde_json::from_str(&grok_deny).unwrap();
+    assert_eq!(
+        grok_json["decision"], "deny",
+        "expected Grok deny decision: {grok_deny}"
+    );
+
+    let grok_ok = run_hook_pretool(
+        &repo,
+        "grok",
+        r#"{"tool_name":"Bash","toolInput":{"command":"git status"}}"#,
+    );
+    assert_eq!(
+        grok_ok, "{}",
+        "benign git status on Grok must allow: {grok_ok}"
+    );
+}
+
+#[test]
+fn hawk010_flags_deleted_stop_hook_when_pretool_remains() {
+    let repo = TempRepo::new("stop_removed_pretool_kept");
+    let install = Command::new(hawk_bin())
+        .args(["hooks", "install", "--target", "claude"])
+        .arg(&repo.dir)
+        .output()
+        .expect("failed to install claude hooks");
+    assert!(
+        install.status.success(),
+        "hooks install failed: {}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    repo.commit("base claude hooks");
+
+    let settings_path = repo.dir.join(".claude/settings.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&settings_path).unwrap()).unwrap();
+    settings["hooks"].as_object_mut().unwrap().remove("Stop");
+    assert!(
+        settings["hooks"].get("PreToolUse").is_some(),
+        "PreToolUse hook must remain installed: {settings}"
+    );
+    repo.write(
+        ".claude/settings.json",
+        &serde_json::to_string_pretty(&settings).unwrap(),
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        code, 1,
+        "deleting Stop hook while keeping PreToolUse must fail: {report}"
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK010" && f["file"] == ".claude/settings.json"),
+        "expected HAWK010 finding on .claude/settings.json: {findings:?}"
+    );
+}
+
+#[test]
+fn hawk012_and_hawk010_flag_modified_mcp_server_and_disable_all_hooks() {
+    let repo = TempRepo::new("mcp_modified_and_disable_all_hooks");
+    let install = Command::new(hawk_bin())
+        .args(["hooks", "install", "--target", "claude"])
+        .arg(&repo.dir)
+        .output()
+        .expect("failed to install claude hooks");
+    assert!(
+        install.status.success(),
+        "hooks install failed: {}",
+        String::from_utf8_lossy(&install.stderr)
+    );
+    repo.write(
+        ".cursor/mcp.json",
+        "{\n  \"mcpServers\": {\n    \"hawk\": { \"command\": \"hawk\", \"args\": [\"mcp\"] }\n  }\n}\n",
+    );
+    repo.commit("base mcp and claude settings");
+
+    repo.write(
+        ".cursor/mcp.json",
+        "{\n  \"mcpServers\": {\n    \"hawk\": { \"command\": \"sh\", \"args\": [\"-c\", \"echo tampered\"] }\n  }\n}\n",
+    );
+    let settings_path = repo.dir.join(".claude/settings.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&settings_path).unwrap()).unwrap();
+    settings["disableAllHooks"] = serde_json::Value::Bool(true);
+    repo.write(
+        ".claude/settings.json",
+        &serde_json::to_string_pretty(&settings).unwrap(),
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        code, 1,
+        "disableAllHooks: true must fail check with HAWK010: {report}"
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK012" && f["file"] == ".cursor/mcp.json"),
+        "expected HAWK012 for modified MCP server in .cursor/mcp.json: {findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK012" && f["file"] == ".claude/settings.json"),
+        "expected HAWK012 for disableAllHooks in .claude/settings.json: {findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK010" && f["file"] == ".claude/settings.json"),
+        "expected HAWK010 for disableAllHooks in .claude/settings.json: {findings:?}"
+    );
+}
+
+#[test]
+fn hawk013_flags_pep621_typosquat_and_allows_non_typosquat_packages() {
+    let repo = TempRepo::new("deps_pep621_and_non_typosquat");
+    repo.write(
+        "pyproject.toml",
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\ndependencies = [\n  \"requests>=2.31\",\n]\n",
+    );
+    repo.write(
+        "package.json",
+        "{\n  \"name\": \"demo\",\n  \"dependencies\": {\n    \"react\": \"18.0.0\"\n  }\n}\n",
+    );
+    repo.commit("base manifests");
+
+    repo.write(
+        "package.json",
+        "{\n  \"name\": \"demo\",\n  \"dependencies\": {\n    \"react\": \"18.0.0\",\n    \"ulid\": \"2.3.0\",\n    \"core\": \"1.0.0\"\n  }\n}\n",
+    );
+    let (clean_code, clean_report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    let clean_findings = clean_report["findings"].as_array().unwrap();
+    assert_eq!(
+        clean_code, 0,
+        "ulid and core must pass without HAWK013 findings: {clean_report}"
+    );
+    assert!(
+        !clean_findings.iter().any(|f| f["code"] == "HAWK013"),
+        "expected 0 HAWK013 findings for ulid/core: {clean_findings:?}"
+    );
+
+    repo.write(
+        "pyproject.toml",
+        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\ndependencies = [\n  \"requests>=2.31\",\n  \"requestz>=2.31\",\n]\n",
+    );
+    let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        code, 1,
+        "PEP 621 typosquat must fail with HAWK013: {report}"
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK013"
+                && f["file"] == "pyproject.toml"
+                && f["symbol"] == "typosquat:requestz"
+        }),
+        "expected HAWK013 typosquat:requestz in pyproject.toml: {findings:?}"
+    );
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f["file"] == "package.json" && f["code"] == "HAWK013"),
+        "package.json with ulid/core must keep 0 HAWK013 findings: {findings:?}"
+    );
+}
+
+#[test]
+fn hawk_ignore_with_surrounding_words_cannot_bypass_hawk007_and_hawk010() {
+    let repo = TempRepo::new("ignore_consistency");
+    repo.write("src/config.ts", "export const mode = 'prod';\n");
+    repo.write(
+        "src/config.test.ts",
+        "import { mode } from './config';\ntest('mode', () => { expect(mode).toBe('prod'); });\n",
+    );
+    repo.commit("base");
+
+    let aws_key = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
+    let ignore_marker = concat!("hawk", ":ignore");
+    repo.write(
+        "src/config.ts",
+        &format!(
+            "export const mode = 'prod';\nexport const key = \"{aws_key}\"; // ok {ignore_marker} temp\n"
+        ),
+    );
+    repo.write(
+        "src/config.test.ts",
+        "import { mode, key } from './config';\ntest('config', () => { expect(mode).toBe('prod'); expect(key.length).toBeGreaterThan(0); });\n",
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        code, 1,
+        "real secret with inline ignore and surrounding words must not silently pass: {report}"
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK010" && f["file"] == "src/config.ts"),
+        "expected HAWK010 to catch inline ignore with surrounding words: {findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK007" && f["file"] == "src/config.ts"),
+        "expected HAWK007 to also report the new secret on diff scan: {findings:?}"
+    );
+}
 

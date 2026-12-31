@@ -564,13 +564,13 @@ fn diff_ignores_and_hooks(
 }
 
 /// Strip newly added inline ignore markers that were not present on the same line at base so a
-/// suppression cannot hide HAWK007/HAWK008 findings in the same diff.
+/// suppression cannot hide HAWK007/HAWK008/HAWK011 findings in the same diff.
 pub fn reveal_new_suppressions(old: &str, new: &str) -> String {
     let old_lines: HashSet<&str> = old.lines().collect();
     new.lines()
         .map(|line| {
-            if hawk_ignore_in_comment(line) && !old_lines.contains(line) {
-                line.replace("hawk:ignore", "")
+            if secrets::has_inline_ignore(line) && !old_lines.contains(line) {
+                strip_hawk_ignore_token(line)
             } else {
                 line.to_string()
             }
@@ -579,72 +579,76 @@ pub fn reveal_new_suppressions(old: &str, new: &str) -> String {
         .join("\n")
 }
 
-/// True when a comment on this line is an inline Hawk suppression, not a mention of the marker.
-fn hawk_ignore_in_comment(line: &str) -> bool {
-    let bytes = line.as_bytes();
-    // Track double-quoted strings only. Single quotes are lifetimes/chars in Rust and
-    // would otherwise hide a trailing `// hawk:ignore` on lines such as `&'static str`.
-    let mut in_double = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' if in_double => {
-                i += 2;
-                continue;
-            }
-            b'"' => in_double = !in_double,
-            b'/' if !in_double && i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
-                return comment_is_suppression(&line[i + 2..]);
-            }
-            b'/' if !in_double && i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
-                return comment_is_suppression(&line[i + 2..]);
-            }
-            b'#' if !in_double => return comment_is_suppression(&line[i + 1..]),
-            b'-' if !in_double
-                && i + 1 < bytes.len()
-                && bytes[i + 1] == b'-'
-                && (i == 0 || bytes[i - 1].is_ascii_whitespace()) =>
-            {
-                return comment_is_suppression(&line[i + 2..]);
-            }
-            _ => {}
-        }
-        i += 1;
+fn strip_hawk_ignore_token(line: &str) -> String {
+    const NEEDLE: &str = "hawk:ignore";
+    let lower = line.to_ascii_lowercase();
+    let mut out = String::with_capacity(line.len());
+    let mut last = 0;
+    let mut search = 0;
+    while let Some(pos) = lower[search..].find(NEEDLE) {
+        let start = search + pos;
+        out.push_str(&line[last..start]);
+        last = start + NEEDLE.len();
+        search = last;
     }
-    false
-}
-
-fn comment_is_suppression(comment: &str) -> bool {
-    let body = comment
-        .trim()
-        .trim_end_matches("*/")
-        .trim();
-    body == "hawk:ignore" || body.starts_with("hawk:ignore ") || body.ends_with(" hawk:ignore")
+    out.push_str(&line[last..]);
+    out
 }
 
 fn scan_new_suppressions(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
     let old_ignores: HashSet<&str> = old
         .lines()
-        .filter(|l| hawk_ignore_in_comment(l))
+        .filter(|l| secrets::has_inline_ignore(l))
         .collect();
-    let mut findings = Vec::new();
+    let new_ignore_lines: Vec<usize> = new
+        .lines()
+        .enumerate()
+        .filter_map(|(idx, line)| {
+            (secrets::has_inline_ignore(line) && !old_ignores.contains(line)).then_some(idx + 1)
+        })
+        .collect();
+    if new_ignore_lines.is_empty() {
+        return Vec::new();
+    }
+
     let stripped: String = new
         .lines()
-        .map(|l| l.replace("hawk:ignore", ""))
+        .map(|l| {
+            if secrets::has_inline_ignore(l) {
+                strip_hawk_ignore_token(l)
+            } else {
+                l.to_string()
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
 
-    for (idx, line) in new.lines().enumerate() {
-        if !hawk_ignore_in_comment(line) || old_ignores.contains(line) {
-            continue;
-        }
-        let line_no = idx + 1;
-        let secret_hits = secrets::scan_secrets(rel_path, &stripped, None);
-        let ci_hits = ci_sec::scan_ci_and_containers(rel_path, &stripped);
-        let exposure_hits = crate::exposure::scan_exposure(rel_path, &stripped, true);
-        let hid_secret = secret_hits.iter().any(|f| f.line == Some(line_no));
-        let hid_ci = ci_hits.iter().any(|f| f.line == Some(line_no));
-        let hid_exposure = exposure_hits.iter().any(|f| f.line == Some(line_no));
+    let secret_lines: HashSet<usize> = secrets::scan_secrets(rel_path, &stripped, None)
+        .into_iter()
+        .filter_map(|f| f.line)
+        .collect();
+    let ci_lines: HashSet<usize> = if ci_sec::is_ci_or_container_path(rel_path) {
+        ci_sec::scan_ci_and_containers(rel_path, &stripped)
+            .into_iter()
+            .filter_map(|f| f.line)
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    let exposure_lines: HashSet<usize> = if crate::exposure::is_exposure_scan_path(rel_path) {
+        crate::exposure::scan_exposure(rel_path, &stripped, true)
+            .into_iter()
+            .filter_map(|f| f.line)
+            .collect()
+    } else {
+        HashSet::new()
+    };
+
+    let mut findings = Vec::with_capacity(new_ignore_lines.len());
+    for line_no in new_ignore_lines {
+        let hid_secret = secret_lines.contains(&line_no);
+        let hid_ci = ci_lines.contains(&line_no);
+        let hid_exposure = exposure_lines.contains(&line_no);
         if hid_secret || hid_ci || hid_exposure {
             findings.push(finding(
                 rel_path,
@@ -677,11 +681,70 @@ fn scan_new_suppressions(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
     findings
 }
 
+const REAL_HOOK_EVENTS: &[&str] = &[
+    "Stop",
+    "stop",
+    "AfterAgent",
+    "agentStop",
+    "PreToolUse",
+    "beforeShellExecution",
+    "BeforeTool",
+    "preToolUse",
+    "sessionStart",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HawkHookKind {
+    HookStop,
+    HookPretool,
+    HawkCheck,
+}
+
+#[derive(Debug, Clone)]
+struct HookEntry {
+    event_key: String,
+    kind: HawkHookKind,
+    matcher: Option<String>,
+    command: String,
+    fail_closed: bool,
+    command_weakened: bool,
+}
+
 fn scan_added_runner(rel_path: &str, new: &str) -> Vec<Finding> {
-    if !is_hook_or_workflow_path(rel_path) || !file_runs_hawk(rel_path, new) {
+    if !is_hook_or_workflow_path(rel_path) {
         return Vec::new();
     }
     let mut findings = Vec::new();
+    if is_claude_settings_path(rel_path) && has_disable_all_hooks(new) {
+        findings.push(finding(
+            rel_path,
+            first_line_containing(new, "disableAllHooks").unwrap_or(1),
+            "hooks-disabled",
+            format!("`disableAllHooks: true` was enabled in `{rel_path}`"),
+            format!(
+                "Remove `\"disableAllHooks\": true` from `{rel_path}` so Hawk hooks still execute."
+            ),
+            Severity::Error,
+        ));
+    }
+    if is_hook_path(rel_path) {
+        for entry in extract_hook_entries(rel_path, new) {
+            if entry.command_weakened {
+                findings.push(finding(
+                    rel_path,
+                    first_line_containing(new, &entry.command).unwrap_or(1),
+                    "hawk-runner-weakened",
+                    format!("Hawk command weakened in `{rel_path}`: `{}`", entry.command),
+                    "Restore a blocking Hawk hook command without `--skip`, `--only`, `|| true`, or exit-status masking.".to_string(),
+                    Severity::Error,
+                ));
+            }
+        }
+        return findings;
+    }
+    if !file_runs_hawk(rel_path, new) {
+        return findings;
+    }
     for cmd in hawk_commands(new) {
         if command_is_weakened(&cmd) {
             findings.push(finding(
@@ -698,12 +761,150 @@ fn scan_added_runner(rel_path: &str, new: &str) -> Vec<Finding> {
 }
 
 fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
-    if !is_hook_or_workflow_path(rel_path) || !file_runs_hawk(rel_path, old) {
+    if !is_hook_or_workflow_path(rel_path) {
         return Vec::new();
     }
 
     let mut findings = Vec::new();
-    if file_runs_hawk(rel_path, old) && !file_runs_hawk(rel_path, new) {
+    if is_claude_settings_path(rel_path)
+        && !has_disable_all_hooks(old)
+        && has_disable_all_hooks(new)
+    {
+        findings.push(finding(
+            rel_path,
+            first_line_containing(new, "disableAllHooks").unwrap_or(1),
+            "hooks-disabled",
+            format!("`disableAllHooks: true` was enabled in `{rel_path}`"),
+            format!(
+                "Remove `\"disableAllHooks\": true` from `{rel_path}` so Hawk hooks still execute."
+            ),
+            Severity::Error,
+        ));
+    }
+
+    if is_hook_path(rel_path) {
+        let old_entries = extract_hook_entries(rel_path, old);
+        if old_entries.is_empty() {
+            return findings;
+        }
+        let new_entries = extract_hook_entries(rel_path, new);
+        for old_e in &old_entries {
+            let candidates: Vec<&HookEntry> = new_entries
+                .iter()
+                .filter(|n| n.event_key == old_e.event_key && n.kind == old_e.kind)
+                .collect();
+            if candidates.is_empty() {
+                let (symbol, message, fix) = match old_e.kind {
+                    HawkHookKind::HookPretool => (
+                        "hawk-pretool-removed",
+                        format!(
+                            "Destructive-command / pre-tool Hawk hook under `{}` was removed or neutered in `{rel_path}`",
+                            old_e.event_key
+                        ),
+                        format!(
+                            "Restore `hawk hook-pretool` under `{}` in `{rel_path}` so dangerous shell commands still ask for human approval.",
+                            old_e.event_key
+                        ),
+                    ),
+                    HawkHookKind::HookStop | HawkHookKind::HawkCheck => (
+                        "hawk-runner-removed",
+                        format!(
+                            "Hawk hook under `{}` was removed or neutered in `{rel_path}`",
+                            old_e.event_key
+                        ),
+                        format!(
+                            "Restore the active Hawk hook under `{}` in `{rel_path}`.",
+                            old_e.event_key
+                        ),
+                    ),
+                };
+                findings.push(finding(
+                    rel_path,
+                    first_line_containing(old, &old_e.event_key).unwrap_or(1),
+                    symbol,
+                    message,
+                    fix,
+                    Severity::Error,
+                ));
+                continue;
+            }
+
+            let intact = candidates.iter().any(|cand| {
+                let cmd_bad = cand.command_weakened && !old_e.command_weakened;
+                let matcher_bad = matcher_weakened(
+                    old_e.kind,
+                    old_e.matcher.as_deref(),
+                    cand.matcher.as_deref(),
+                );
+                let fail_closed_bad = old_e.fail_closed && !cand.fail_closed;
+                !cmd_bad && !matcher_bad && !fail_closed_bad
+            });
+            if intact {
+                continue;
+            }
+
+            let cand = candidates[0];
+            if cand.command_weakened && !old_e.command_weakened {
+                findings.push(finding(
+                    rel_path,
+                    first_line_containing(new, &cand.command).unwrap_or(1),
+                    "hawk-runner-weakened",
+                    format!(
+                        "Hawk hook command weakened in `{rel_path}`: `{}`",
+                        cand.command
+                    ),
+                    "Restore a blocking Hawk hook command without `--skip`, `--only`, `|| true`, or exit-status masking.".to_string(),
+                    Severity::Error,
+                ));
+            }
+            if matcher_weakened(
+                old_e.kind,
+                old_e.matcher.as_deref(),
+                cand.matcher.as_deref(),
+            ) {
+                let needle = cand.matcher.as_deref().unwrap_or(&cand.event_key);
+                findings.push(finding(
+                    rel_path,
+                    first_line_containing(new, needle).unwrap_or(1),
+                    "hawk-runner-weakened",
+                    format!(
+                        "Hawk hook matcher under `{}` was narrowed in `{rel_path}` and no longer matches shell tools",
+                        old_e.event_key
+                    ),
+                    format!(
+                        "Restore the original shell-matching `matcher` under `{}` in `{rel_path}`.",
+                        old_e.event_key
+                    ),
+                    Severity::Error,
+                ));
+            }
+            if old_e.fail_closed && !cand.fail_closed {
+                findings.push(finding(
+                    rel_path,
+                    first_line_containing(new, "failClosed")
+                        .or_else(|| first_line_containing(new, &cand.event_key))
+                        .unwrap_or(1),
+                    "hawk-runner-weakened",
+                    format!(
+                        "Hawk hook under `{}` dropped `\"failClosed\": true` in `{rel_path}`",
+                        old_e.event_key
+                    ),
+                    format!(
+                        "Keep `\"failClosed\": true` on the Hawk hook under `{}` in `{rel_path}`.",
+                        old_e.event_key
+                    ),
+                    Severity::Error,
+                ));
+            }
+        }
+        return findings;
+    }
+
+    if !file_runs_hawk(rel_path, old) {
+        return findings;
+    }
+
+    if !file_runs_hawk(rel_path, new) {
         findings.push(finding(
             rel_path,
             1,
@@ -741,25 +942,327 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
         ));
     }
 
-    if old.contains("hawk hook-pretool") && !new.contains("hawk hook-pretool") {
-        findings.push(finding(
-            rel_path,
-            first_line_containing(old, "hawk hook-pretool").unwrap_or(1),
-            "hawk-pretool-removed",
-            format!("Destructive-command / pre-tool Hawk hook was removed from `{rel_path}`"),
-            format!(
-                "Restore `hawk hook-pretool` in `{rel_path}` so dangerous shell commands still ask for human approval."
-            ),
-            Severity::Error,
-        ));
-    }
-
     findings
 }
 
+fn parse_jsonc(content: &str) -> Option<Value> {
+    if content.trim().is_empty() {
+        return None;
+    }
+    serde_json::from_str::<Value>(content)
+        .ok()
+        .or_else(|| serde_json::from_str::<Value>(&crate::agent_cfg::strip_jsonc(content)).ok())
+}
+
+fn has_disable_all_hooks(content: &str) -> bool {
+    fn value_disables_hooks(val: &Value) -> bool {
+        match val {
+            Value::Object(map) => {
+                if map.get("disableAllHooks").and_then(Value::as_bool) == Some(true) {
+                    return true;
+                }
+                map.values().any(value_disables_hooks)
+            }
+            Value::Array(items) => items.iter().any(value_disables_hooks),
+            _ => false,
+        }
+    }
+    parse_jsonc(content).is_some_and(|v| value_disables_hooks(&v))
+}
+
+fn extract_hook_entries(rel_path: &str, content: &str) -> Vec<HookEntry> {
+    let Some(Value::Object(root)) = parse_jsonc(content) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let lower = rel_path.replace('\\', "/").to_ascii_lowercase();
+    let is_antigravity = lower == ".agents/hooks.json" || lower.ends_with("/.agents/hooks.json");
+    let is_grok = lower.starts_with(".grok/hooks/") || lower.contains("/.grok/hooks/");
+
+    if let Some(Value::Object(hooks_map)) = root.get("hooks") {
+        collect_entries_from_event_map(hooks_map, &mut out);
+    } else if is_grok {
+        // Legacy Grok hook files place event keys directly at the root object.
+        collect_entries_from_event_map(&root, &mut out);
+    }
+
+    if is_antigravity {
+        // Antigravity `.agents/hooks.json` nests event maps under named top-level keys (e.g. `hawk-guardrail`).
+        for (k, v) in &root {
+            if k != "hooks"
+                && !k.starts_with('_')
+                && let Value::Object(group_map) = v
+            {
+                collect_entries_from_event_map(group_map, &mut out);
+            }
+        }
+    }
+
+    out
+}
+
+fn collect_entries_from_event_map(
+    events_map: &serde_json::Map<String, Value>,
+    out: &mut Vec<HookEntry>,
+) {
+    for (event_key, val) in events_map {
+        if !REAL_HOOK_EVENTS.contains(&event_key.as_str()) {
+            continue;
+        }
+        let Some(items) = val.as_array() else {
+            continue;
+        };
+        for item in items {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let group_matcher = obj.get("matcher").and_then(Value::as_str);
+            let group_fail_closed = obj
+                .get("failClosed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if let Some(nested) = obj.get("hooks").and_then(Value::as_array) {
+                for inner in nested {
+                    if let Some(inner_obj) = inner.as_object()
+                        && let Some(entry) = extract_entry_from_hook_obj(
+                            event_key,
+                            group_matcher,
+                            group_fail_closed,
+                            inner_obj,
+                        )
+                    {
+                        out.push(entry);
+                    }
+                }
+            } else if let Some(entry) = extract_entry_from_hook_obj(event_key, None, false, obj) {
+                out.push(entry);
+            }
+        }
+    }
+}
+
+fn extract_entry_from_hook_obj(
+    event_key: &str,
+    group_matcher: Option<&str>,
+    group_fail_closed: bool,
+    obj: &serde_json::Map<String, Value>,
+) -> Option<HookEntry> {
+    let cmd = obj.get("command").and_then(Value::as_str);
+    let bash = obj.get("bash").and_then(Value::as_str);
+    let (primary_cmd, kind, weakened) = match (cmd, bash) {
+        (Some(c), Some(b)) => {
+            let k1 = command_executes_hawk(c)?;
+            let k2 = command_executes_hawk(b)?;
+            if k1 != k2 {
+                return None;
+            }
+            (c, k1, command_is_weakened(c) || command_is_weakened(b))
+        }
+        (Some(c), None) => (c, command_executes_hawk(c)?, command_is_weakened(c)),
+        (None, Some(b)) => (b, command_executes_hawk(b)?, command_is_weakened(b)),
+        (None, None) => return None,
+    };
+    let matcher = obj
+        .get("matcher")
+        .and_then(Value::as_str)
+        .or(group_matcher)
+        .map(str::to_string);
+    let fail_closed = obj
+        .get("failClosed")
+        .and_then(Value::as_bool)
+        .unwrap_or(group_fail_closed);
+    Some(HookEntry {
+        event_key: event_key.to_string(),
+        kind,
+        matcher,
+        command: primary_cmd.to_string(),
+        fail_closed,
+        command_weakened: weakened,
+    })
+}
+
+fn command_executes_hawk(cmd: &str) -> Option<HawkHookKind> {
+    command_executes_hawk_depth(cmd, 0)
+}
+
+fn command_executes_hawk_depth(cmd: &str, depth: u8) -> Option<HawkHookKind> {
+    if depth > 2 {
+        return None;
+    }
+    for stmt in split_shell_statements(cmd) {
+        let mut tokens = stmt.as_slice();
+        while let Some(first) = tokens.first() {
+            if matches!(
+                first.as_str(),
+                "if" | "then" | "elif" | "else" | "do" | "!" | "time" | "env" | "exec"
+            ) || is_env_assignment(first)
+            {
+                tokens = &tokens[1..];
+            } else {
+                break;
+            }
+        }
+        let Some(prog) = tokens.first() else {
+            continue;
+        };
+        let prog_base = prog
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(prog)
+            .to_ascii_lowercase();
+        if prog_base == "hawk" || prog_base == "hawk.exe" {
+            match tokens.get(1).map(String::as_str) {
+                Some("hook-stop" | "hook-antigravity-stop") => return Some(HawkHookKind::HookStop),
+                Some("hook-pretool") => return Some(HawkHookKind::HookPretool),
+                Some("check") => return Some(HawkHookKind::HawkCheck),
+                _ => {}
+            }
+        } else if matches!(prog_base.as_str(), "sh" | "bash" | "zsh" | "dash") {
+            for pair in tokens[1..].windows(2) {
+                if pair[0].starts_with('-')
+                    && pair[0].contains('c')
+                    && let Some(kind) = command_executes_hawk_depth(&pair[1], depth + 1)
+                {
+                    return Some(kind);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn is_env_assignment(tok: &str) -> bool {
+    let Some((name, _)) = tok.split_once('=') else {
+        return false;
+    };
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn split_shell_statements(cmd: &str) -> Vec<Vec<String>> {
+    let mut stmts = Vec::new();
+    let mut cur_stmt = Vec::new();
+    let mut cur_tok = String::new();
+    let mut in_tok = false;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = cmd.chars().peekable();
+
+    let flush_tok = |cur_tok: &mut String, in_tok: &mut bool, cur_stmt: &mut Vec<String>| {
+        if *in_tok {
+            cur_stmt.push(std::mem::take(cur_tok));
+            *in_tok = false;
+        }
+    };
+    let flush_stmt = |cur_stmt: &mut Vec<String>, stmts: &mut Vec<Vec<String>>| {
+        if !cur_stmt.is_empty() {
+            stmts.push(std::mem::take(cur_stmt));
+        }
+    };
+
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            } else {
+                cur_tok.push(c);
+            }
+            continue;
+        }
+        if in_double {
+            if c == '\\' {
+                match chars.peek().copied() {
+                    Some(next @ ('"' | '\\' | '$' | '`')) => {
+                        chars.next();
+                        cur_tok.push(next);
+                    }
+                    _ => cur_tok.push(c),
+                }
+            } else if c == '"' {
+                in_double = false;
+            } else {
+                cur_tok.push(c);
+            }
+            continue;
+        }
+        match c {
+            '#' if !in_tok => {
+                let _ = chars.find(|&ch| ch == '\n');
+                flush_stmt(&mut cur_stmt, &mut stmts);
+            }
+            '\'' => {
+                in_single = true;
+                in_tok = true;
+            }
+            '"' => {
+                in_double = true;
+                in_tok = true;
+            }
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    cur_tok.push(next);
+                    in_tok = true;
+                }
+            }
+            ' ' | '\t' | '\r' => {
+                flush_tok(&mut cur_tok, &mut in_tok, &mut cur_stmt);
+            }
+            ';' | '\n' | '|' | '&' | '(' | ')' | '{' | '}' => {
+                flush_tok(&mut cur_tok, &mut in_tok, &mut cur_stmt);
+                flush_stmt(&mut cur_stmt, &mut stmts);
+                if matches!(c, '|' | '&') && chars.peek() == Some(&c) {
+                    chars.next();
+                }
+            }
+            _ => {
+                cur_tok.push(c);
+                in_tok = true;
+            }
+        }
+    }
+    flush_tok(&mut cur_tok, &mut in_tok, &mut cur_stmt);
+    flush_stmt(&mut cur_stmt, &mut stmts);
+    stmts
+}
+
+fn matcher_weakened(kind: HawkHookKind, old_m: Option<&str>, new_m: Option<&str>) -> bool {
+    let is_wild = |m: Option<&str>| {
+        m.map(str::trim)
+            .is_none_or(|s| s.is_empty() || matches!(s, "*" | ".*" | ".+"))
+    };
+    if is_wild(new_m) {
+        return false;
+    }
+    if kind == HawkHookKind::HookStop {
+        return is_wild(old_m) || old_m != new_m;
+    }
+    let new_str = new_m.unwrap_or("").trim();
+    let matches_tool = |m: &str, tool: &str| -> bool {
+        if m.split('|').any(|alt| alt.trim().eq_ignore_ascii_case(tool)) {
+            return true;
+        }
+        regex::Regex::new(m).is_ok_and(|re| re.is_match(tool))
+    };
+    const SHELL_TOOLS: &[&str] = &["Bash", "run_terminal_command", "run_shell_command"];
+    if is_wild(old_m) {
+        return !SHELL_TOOLS.iter().any(|t| matches_tool(new_str, t));
+    }
+    let old_str = old_m.unwrap_or("").trim();
+    let old_covered_any = SHELL_TOOLS.iter().any(|t| matches_tool(old_str, t));
+    if !old_covered_any {
+        return false;
+    }
+    SHELL_TOOLS
+        .iter()
+        .any(|t| matches_tool(old_str, t) && !matches_tool(new_str, t))
+}
+
 fn file_runs_hawk(path: &str, content: &str) -> bool {
-    if is_hook_path(path) && content.contains("hawk") {
-        return true;
+    if is_hook_path(path) {
+        return !extract_hook_entries(path, content).is_empty();
     }
     HAWK_WORKFLOW_MARKERS
         .iter()
@@ -770,24 +1273,35 @@ fn is_hook_or_workflow_path(path: &str) -> bool {
     is_hook_path(path) || is_workflow_path(path)
 }
 
+fn is_claude_settings_path(path: &str) -> bool {
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    lower == ".claude/settings.json"
+        || lower.ends_with("/.claude/settings.json")
+        || lower == ".claude/settings.local.json"
+        || lower.ends_with("/.claude/settings.local.json")
+}
+
 fn is_hook_path(path: &str) -> bool {
-    let p = path.replace('\\', "/");
-    matches!(
-        p.as_str(),
-        ".agents/hooks.json"
-            | ".claude/settings.json"
-            | ".cursor/hooks.json"
-            | ".grok/hooks/hawk.json"
-            | ".codex/hooks.json"
-            | ".gemini/settings.json"
-            | ".github/hooks/hawk.json"
-    ) || p.ends_with("/.agents/hooks.json")
-        || p.ends_with("/.claude/settings.json")
-        || p.ends_with("/.cursor/hooks.json")
-        || p.ends_with("/.grok/hooks/hawk.json")
-        || p.ends_with("/.codex/hooks.json")
-        || p.ends_with("/.gemini/settings.json")
-        || p.ends_with("/.github/hooks/hawk.json")
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    const EXACT_PATHS: &[&str] = &[
+        ".agents/hooks.json",
+        ".claude/settings.json",
+        ".claude/settings.local.json",
+        ".cursor/hooks.json",
+        ".codex/hooks.json",
+        ".gemini/settings.json",
+    ];
+    if EXACT_PATHS
+        .iter()
+        .any(|ep| lower == *ep || lower.ends_with(&format!("/{ep}")))
+    {
+        return true;
+    }
+    lower.ends_with(".json")
+        && (lower.starts_with(".grok/hooks/")
+            || lower.contains("/.grok/hooks/")
+            || lower.starts_with(".github/hooks/")
+            || lower.contains("/.github/hooks/"))
 }
 
 fn is_workflow_path(path: &str) -> bool {
@@ -850,11 +1364,19 @@ fn collect_json_strings(value: &Value, out: &mut Vec<String>) {
 
 fn command_is_weakened(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
+    let trimmed = lower.trim_start();
     lower.contains("--skip")
         || lower.contains("--only")
         || lower.contains("|| true")
         || lower.contains("|| :")
         || lower.contains("|| exit 0")
+        || lower.contains("; true")
+        || lower.contains(";true")
+        || lower.contains("; :")
+        || lower.contains("; exit 0")
+        || lower.contains("false &&")
+        || trimmed.starts_with("exit 0;")
+        || trimmed.starts_with("exit 0 ")
         || lower.contains("fail-on-error: false")
         || lower.contains("fail-on-error:false")
         || (lower.contains("fail_on_error") && lower.contains("false"))
@@ -874,8 +1396,19 @@ fn newly_added_false_guard(old: &str, new: &str) -> bool {
     new_count > old_count && file_runs_hawk("", new)
 }
 
+fn default_rule_level(key: &str) -> RuleLevel {
+    if key == crate::agent_cfg::RULE_CODE || key == crate::agent_cfg::CHECK_NAME {
+        RuleLevel::Warn
+    } else {
+        RuleLevel::Error
+    }
+}
+
 fn lookup_level(rules: &BTreeMap<String, RuleLevel>, key: &str) -> RuleLevel {
-    rules.get(key).copied().unwrap_or(RuleLevel::Error)
+    rules
+        .get(key)
+        .copied()
+        .unwrap_or_else(|| default_rule_level(key))
 }
 
 fn stricter(a: RuleLevel, b: RuleLevel) -> RuleLevel {
@@ -899,7 +1432,9 @@ fn level_name(level: RuleLevel) -> &'static str {
 }
 
 fn override_downgrades(ov: &PolicyOverride) -> bool {
-    ov.rules.values().any(|lvl| *lvl != RuleLevel::Error)
+    ov.rules
+        .iter()
+        .any(|(rule, lvl)| rule_rank(*lvl) < rule_rank(default_rule_level(rule)))
 }
 
 fn find_matching_override<'a>(
@@ -920,7 +1455,7 @@ fn override_is_tightening_or_equal(base: &PolicyConfig, current: &PolicyOverride
 
 fn override_expanded(prev: &PolicyOverride, current: &PolicyOverride) -> bool {
     for (rule, level) in &current.rules {
-        let before = prev.rules.get(rule).copied().unwrap_or(RuleLevel::Error);
+        let before = lookup_level(&prev.rules, rule);
         if rule_rank(*level) < rule_rank(before) {
             return true;
         }
@@ -1273,5 +1808,162 @@ mod tests {
             ..prev.clone()
         };
         assert!(override_expanded(&prev, &next));
+    }
+
+    #[test]
+    fn deleting_stop_hook_while_keeping_pretool_fires_hawk010() {
+        let claude_old = r#"{
+          "hooks": {
+            "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }],
+            "PreToolUse": [{ "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude" }] }]
+          }
+        }"#;
+        let claude_new = r#"{
+          "hooks": {
+            "PreToolUse": [{ "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude" }] }]
+          }
+        }"#;
+        let findings = scan_runner_weakening(".claude/settings.json", claude_old, claude_new);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("hawk-runner-removed")),
+            "{findings:?}"
+        );
+
+        let cursor_old = r#"{
+          "version": 1,
+          "hooks": {
+            "stop": [{ "command": "hawk hook-stop --agent cursor" }],
+            "beforeShellExecution": [{ "command": "hawk hook-pretool --agent cursor" }]
+          }
+        }"#;
+        let cursor_new = r#"{
+          "version": 1,
+          "hooks": {
+            "beforeShellExecution": [{ "command": "hawk hook-pretool --agent cursor" }]
+          }
+        }"#;
+        let cursor_findings = scan_runner_weakening(".cursor/hooks.json", cursor_old, cursor_new);
+        assert!(
+            cursor_findings
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("hawk-runner-removed")),
+            "{cursor_findings:?}"
+        );
+
+        // Commenting out, echoing, or masking exit status of hawk must also be caught.
+        for neutered_cmd in [
+            "true # hawk hook-stop --agent claude",
+            "echo '{}' # hawk hook-stop --agent claude",
+            "hawk hook-stop --agent claude || true",
+        ] {
+            let claude_neutered = claude_old.replace("hawk hook-stop --agent claude", neutered_cmd);
+            let neutered_findings =
+                scan_runner_weakening(".claude/settings.json", claude_old, &claude_neutered);
+            assert!(
+                neutered_findings
+                    .iter()
+                    .any(|f| f.code == RULE_CODE && f.severity == Severity::Error),
+                "cmd={neutered_cmd}: {neutered_findings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn narrowing_matcher_dropping_fail_closed_and_disable_all_hooks_fire_hawk010() {
+        let grok_old = r#"{
+          "hooks": {
+            "PreToolUse": [{
+              "matcher": "Bash|run_terminal_command",
+              "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent grok", "failClosed": true }]
+            }],
+            "Stop": [{
+              "hooks": [{ "type": "command", "command": "hawk hook-stop --agent grok" }]
+            }]
+          }
+        }"#;
+
+        let bad_matcher = grok_old.replace("Bash|run_terminal_command", "NoSuchTool");
+        let matcher_findings =
+            scan_runner_weakening(".grok/hooks/hawk.json", grok_old, &bad_matcher);
+        assert!(
+            matcher_findings
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("hawk-runner-weakened")),
+            "{matcher_findings:?}"
+        );
+
+        let fail_open = grok_old.replace("\"failClosed\": true", "\"failClosed\": false");
+        let fail_open_findings =
+            scan_runner_weakening(".grok/hooks/hawk.json", grok_old, &fail_open);
+        assert!(
+            fail_open_findings
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("hawk-runner-weakened")),
+            "{fail_open_findings:?}"
+        );
+
+        let disabled = r#"{ "disableAllHooks": true }"#;
+        let local_mod = scan_runner_weakening(".claude/settings.local.json", "{}", disabled);
+        assert!(
+            local_mod
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("hooks-disabled")),
+            "{local_mod:?}"
+        );
+        let local_added = scan_added_runner(".claude/settings.local.json", disabled);
+        assert!(
+            local_added
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("hooks-disabled")),
+            "{local_added:?}"
+        );
+        assert!(is_hook_path(".claude/settings.local.json"));
+        assert!(is_hook_path(".grok/hooks/custom.json"));
+        assert!(is_hook_path(".github/hooks/custom.json"));
+    }
+
+    #[test]
+    fn inline_ignore_with_surrounding_comment_text_on_secret_fires_hawk010() {
+        let key = format!("{}9999888877776666", "AKIA");
+        let new = format!("const KEY = \"{key}\"; // ok hawk:ignore temp\n");
+        let findings = scan_new_suppressions("src/secret.rs", "", &new);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, RULE_CODE);
+        assert_eq!(findings[0].symbol.as_deref(), Some("suppress-sensitive"));
+        assert_eq!(findings[0].severity, Severity::Error);
+
+        let revealed = reveal_new_suppressions("", &new);
+        assert!(!secrets::has_inline_ignore(&revealed));
+    }
+
+    #[test]
+    fn setting_hawk012_warn_does_not_fire_policy_downgrade() {
+        let base = Config::default();
+        let current = cfg_from("[policy.rules]\nHAWK012 = \"warn\"\nagent-config = \"warn\"\n");
+        let findings = diff_config(&base, &current, ".hawk.toml");
+        assert!(findings.is_empty(), "{findings:?}");
+
+        let turned_off = cfg_from("[policy.rules]\nHAWK012 = \"off\"\n");
+        let off_findings = diff_config(&base, &turned_off, ".hawk.toml");
+        assert!(
+            off_findings
+                .iter()
+                .any(|f| f.symbol.as_deref() == Some("policy-downgrade:HAWK012")),
+            "{off_findings:?}"
+        );
     }
 }

@@ -1,7 +1,7 @@
 ---
 template: home.html
 title: Hawk — Sub-second Rust guardrails for AI coding agents
-description: Deterministic local guardrails HAWK001–HAWK018 + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP.
+description: Deterministic local guardrails HAWK001–HAWK018 + Agent Fix Prompts across 16 languages, builder secret/backend protections, destructive-command hooks, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP.
 hide:
   - toc
   - path
@@ -14,8 +14,8 @@ hide:
         <div class="hawk-kicker">MIT open source · Hawk 0.2.0 · ~4.7 MB Rust binary</div>
         <h1>Sub-second guardrails that keep <span>AI coding agents honest</span>.</h1>
         <p class="hawk-lead">
-          AI agents write code quickly and quietly cut corners when tests fail: deleting cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, weakening CI, or turning Hawk itself off.
-          Hawk catches those shortcuts locally in milliseconds and emits exact Agent Fix Prompts.
+          AI agents write code quickly and quietly cut corners when tests fail: deleting cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, exposing service-role keys, weakening CI, or turning Hawk itself off.
+          Hawk catches those shortcuts locally in milliseconds and emits exact Agent Fix Prompts, including builder protections and destructive-command guards.
         </p>
         <div class="hawk-cta">
           <a class="hawk-btn hawk-btn-primary" href="https://github.com/michaelbrewer/hawk">Star on GitHub</a>
@@ -32,7 +32,7 @@ hide:
       </div>
     </div>
     <div class="hawk-wrap hawk-kpis">
-      <div class="hawk-kpi"><strong>HAWK001–018</strong><span>Test integrity, secrets, CI, coverage, and tamper detection</span></div>
+      <div class="hawk-kpi"><strong>HAWK001–018</strong><span>Tests, secrets, backend exposure, CI, coverage, and tamper detection</span></div>
       <div class="hawk-kpi"><strong>16 languages</strong><span>Built-in frameworks and monorepo isolation</span></div>
       <div class="hawk-kpi"><strong>15 presets</strong><span>Parallel argv-only SARIF/JSON plugins</span></div>
       <div class="hawk-kpi"><strong>~100 ms</strong><span>Local scans with an incremental cache</span></div>
@@ -68,10 +68,13 @@ hide:
         <div class="hawk-card"><span class="hawk-badge">HAWK002 · HAWK003</span><h3>Block deleted and skipped tests</h3><p>Diff-aware checks stop agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>. Renamed or retitled tests are recognized; real deletions still fail.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK004 · HAWK005</span><h3>Real assertions</h3><p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code>. Follows assertion helpers across files, Cypress <code>.contains(</code>, AVA <code>t.is</code>, and Go <code>Example</code> tests.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK006</span><h3>Dead-code scan</h3><p>Parallel identifier scanning backed by <code>.hawk/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, React, Laravel, Rails, SwiftUI, public library exports, and MDX/template refs.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK007</span><h3>Secret detection</h3><p>Catches cloud keys, tokens, private keys, and DB URIs across code, <code>.env*</code>, YAML, JSON, and Dockerfiles. Output is redacted.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK007</span><h3>Secret detection</h3><p>Catches cloud keys, GitHub/GitLab/npm/HF tokens, Supabase <code>sb_secret_</code> keys, privileged <code>service_role</code> JWTs, Stripe <code>sk_live_</code>, Anthropic/OpenAI/Slack/SendGrid/Resend/Google keys, private keys, and DB URIs across code, <code>.env*</code>, YAML, JSON, Dockerfiles, and committed agent configs/transcripts (<code>.claude/</code>, <code>.cursor/</code>, <code>.vscode/mcp.json</code>, <code>.jsonl</code>). Output is redacted; public Supabase anon/publishable keys and Stripe test keys stay allowed.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK008</span><h3>CI, Docker, and K8s</h3><p>Flags unpinned GitHub Actions, <code>pull_request_target</code> head checkouts, expression injection, <code>curl | bash</code>, CI weakening, root Dockerfiles, and privileged Kubernetes manifests.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK009</span><h3>Diff line coverage</h3><p>Ingests LCOV, Cobertura XML, or JaCoCo XML to verify newly added lines actually executed.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK010</span><h3>Base-revision tamper detection</h3><p>Flags disabled checks, new ignores or waivers, same-diff baseline absorption, new <code>hawk:ignore</code> comments, and deleted or weakened Hawk hook/CI runners. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK010</span><h3>Base-revision tamper detection</h3><p>Flags disabled checks (including <code>HAWK011</code>–<code>HAWK013</code>), new ignores or waivers, same-diff baseline absorption, new <code>hawk:ignore</code> comments, <code>disableAllHooks: true</code>, and deleted or weakened Hawk hook/CI runners including <code>hawk hook-pretool</code>. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK011</span><h3>Backend exposure checks</h3><p>Catches secret-bearing <code>NEXT_PUBLIC_</code> / <code>VITE_</code> / <code>EXPO_PUBLIC_</code> / <code>REACT_APP_</code> env vars, Supabase service-role keys in client code, Supabase tables created without RLS, disabled RLS, and wide-open Firebase rules.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK012</span><h3>Agent config review</h3><p>Diff warnings for newly added or modified MCP servers, agent skills, and loosened permissions such as <code>bypassPermissions</code>, <code>disableAllHooks</code>, or <code>autoRun</code>.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">HAWK013</span><h3>Offline dependency review</h3><p>Errors on likely typosquats across <code>package.json</code>, <code>Cargo.toml</code>, <code>pyproject.toml</code>, <code>requirements.txt</code>, <code>go.mod</code>, <code>Gemfile</code>, and <code>composer.json</code>. Ordinary new packages stay quiet; no registry lookup.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK014 · HAWK015</span><h3>Python test integrity and settings</h3><p>Catches xfail/skipif/expectedFailure, <code>pytestmark</code>, lost parametrize cases, loosened pytest/coverage config, conftest collection hooks, and files that shadow pytest.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK016 · HAWK017 · HAWK018</span><h3>Special-casing, Ruff, and ty</h3><p>Flags production code that detects the test runner, reports only new Ruff/ty/pyright/mypy findings, and surfaces newly added <code># noqa</code> / <code># type: ignore</code> / <code># ty: ignore</code> suppressions.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK_PLUGIN</span><h3>SARIF / JSON plugins</h3><p>Runs opt-in external analyzers in parallel via argv only and normalizes findings into one report and offline HTML dashboard.</p></div>
@@ -128,7 +131,7 @@ hide:
       <h2>Built for AI agents, editors, and CI pipelines</h2>
       <p class="hawk-sub">One binary powers Stop hooks, Git pre-commit, read-only MCP, live IDE diagnostics, background issue queues, and PR SARIF gates. See <a href="integrations/">integrations</a>.</p>
       <div class="hawk-grid-3">
-        <div class="hawk-card"><span class="hawk-badge">Agent and Git hooks</span><h3>One-command install</h3><p><code>hawk hooks install --target all</code> wires Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, GitHub Copilot, and Git pre-commit. Grok Terminal UI loads rules from <code>.grok/rules/hawk.md</code>; Stop stdout is passive there, so Hawk denies failing <code>git commit</code>/<code>git push</code> on <code>PreToolUse</code>.</p></div>
+        <div class="hawk-card"><span class="hawk-badge">Agent and Git hooks</span><h3>One-command install</h3><p><code>hawk hooks install --target all</code> wires Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, GitHub Copilot, and Git pre-commit. Pre-tool guards (<code>hawk hook-pretool</code>) <strong>ask</strong> on Claude Code, Cursor, and Copilot, and <strong>deny</strong> on Grok CLI, Codex, and Gemini CLI for destructive shell commands (Antigravity uses Stop hooks only). Grok Terminal UI also denies failing <code>git commit</code>/<code>git push</code> on <code>PreToolUse</code>. Pattern matching is a guardrail, not a sandbox.</p></div>
         <div class="hawk-card"><span class="hawk-badge">Native MCP + LSP</span><h3>IDE and tool protocol</h3><p><code>hawk mcp</code> exposes read-only <code>hawk_check</code> and <code>hawk_languages</code>. <code>hawk lsp</code> plus <code>editors/vscode/</code> deliver live diagnostics and WorkspaceEdit quick-fixes.</p></div>
         <div class="hawk-card"><span class="hawk-badge">CI and issue queues</span><h3>PR gates and remediation</h3><p>Drop-in <code>action.yml</code>, GitLab CI template, and non-root Dockerfile emit SARIF 2.1.0 for GitHub Code Scanning. <code>hawk issues</code> files deduplicated GitHub and Linear cleanup tickets.</p></div>
       </div>

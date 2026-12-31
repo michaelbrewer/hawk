@@ -22,6 +22,9 @@ dead_code = true
 no_secrets = true
 ci_supply_chain = true
 tamper_detection = true
+backend_exposure = true
+agent_config = true
+dependency_review = true
 test_integrity = true
 test_settings = true
 test_special_casing = true
@@ -31,7 +34,7 @@ silenced_checks = true
 
 `HAWK017` invokes already-installed local analyzers and skips any tool that is not on `PATH`. It does not install Ruff or ty.
 
-On diff scans, `HAWK010` evaluates this file against the base revision. A working-tree edit that disables a check or adds an ignore is itself a finding, and the rest of the scan keeps the base policy.
+On diff scans, `HAWK010` evaluates this file against the base revision. A working-tree edit that disables a check (including `backend_exposure`, `agent_config`, or `dependency_review`) or adds an ignore is itself a finding, and the rest of the scan keeps the base policy.
 
 ## Policy, baselines, and waivers
 
@@ -41,6 +44,9 @@ baseline_file = ".hawk-baseline.json"
 
 [policy.rules]
 dead-code = "warn"
+HAWK011 = "error"
+HAWK012 = "warn"
+HAWK013 = "error"
 
 [[policy.overrides]]
 paths = ["legacy/**"]
@@ -50,7 +56,10 @@ expires = "2027-06-01"
 [policy.overrides.rules]
 require-tests = "warn"
 dead-code = "off"
+backend-exposure = "warn"
 ```
+
+Rules can be keyed by either rule code (`HAWK011`, `HAWK012`, `HAWK013`) or check name (`backend-exposure`, `agent-config`, `dependency-review`). By default, `HAWK012` (and Supabase missing-RLS / Firebase open-read `HAWK011` findings) emit `warn`, while `HAWK013` and critical `HAWK011` findings emit `error`. You can escalate `HAWK012 = "error"` in `[policy.rules]` or scope temporary waivers in `[[policy.overrides]]`.
 
 1. Run `hawk baseline` once to commit `.hawk-baseline.json`.
 2. On every PR, `hawk check --base origin/main` blocks only new violations.

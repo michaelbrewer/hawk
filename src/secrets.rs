@@ -6,6 +6,7 @@ struct SecretRule {
     name: &'static str,
     label: &'static str,
     regex: Regex,
+    trailing_token_boundary: bool,
 }
 
 const PLACEHOLDERS: &[&str] = &[
@@ -33,102 +34,151 @@ const PLACEHOLDERS: &[&str] = &[
 fn secret_rules() -> &'static [SecretRule] {
     static RULES: OnceLock<Vec<SecretRule>> = OnceLock::new();
     RULES.get_or_init(|| {
-        let defs: &[(&str, &str, &str)] = &[
+        let defs: &[(&str, &str, &str, bool)] = &[
             (
                 "aws-access-key",
                 "AWS Access Key ID",
                 r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+                false,
             ),
             (
                 "github-token",
                 "GitHub Token",
                 r"\b(?:gh[opsu]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b",
+                false,
             ),
             (
                 "gitlab-token",
                 "GitLab Token",
-                r"\bglpat-[A-Za-z0-9_-]{20,}\b",
+                r"\bglpat-[A-Za-z0-9_-]{20,}",
+                true,
             ),
             (
                 "npm-token",
                 "npm Token",
                 r"\bnpm_[A-Za-z0-9]{30,}\b",
+                false,
             ),
             (
                 "huggingface-token",
                 "HuggingFace Token",
                 r"\bhf_[A-Za-z0-9]{30,}\b",
+                false,
             ),
             (
                 "api-secret-key",
                 "API secret key",
-                r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,})\b",
+                r"\b(?:sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-or-v1-[A-Za-z0-9_-]{20,}|sk_live_[A-Za-z0-9]{20,}|rk_live_[A-Za-z0-9]{20,})",
+                true,
             ),
             (
                 "openai-legacy-key",
                 "OpenAI API key",
                 r"\bsk-[A-Za-z0-9]{32,}\b",
+                false,
             ),
             (
                 "xai-api-key",
                 "xAI API key",
                 r"\bxai-[A-Za-z0-9]{20,}\b",
+                false,
             ),
             (
                 "groq-api-key",
                 "Groq API key",
                 r"\bgsk_[A-Za-z0-9]{20,}\b",
+                false,
             ),
             (
                 "linear-api-key",
                 "Linear API key",
                 r"\blin_api_[A-Za-z0-9]{20,}\b",
+                false,
             ),
             (
                 "sendgrid-api-key",
                 "SendGrid API key",
-                r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\b",
+                r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}",
+                true,
             ),
             (
                 "supabase-secret-key",
                 "Supabase secret key",
-                r"\bsb_secret_[A-Za-z0-9_-]{16,}\b",
+                r"\bsb_secret_[A-Za-z0-9_-]{16,}",
+                true,
             ),
             (
                 "slack-token",
                 "Slack Token",
-                r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b",
+                r"\bxox[baprs]-[0-9A-Za-z-]{10,}",
+                true,
             ),
             (
                 "google-api-key",
                 "Google API Key",
-                r"\bAIza[0-9A-Za-z_-]{35}\b",
+                r"\bAIza[0-9A-Za-z_-]{35}",
+                true,
             ),
             (
                 "private-key",
                 "Private Key",
                 r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----",
+                false,
             ),
             (
                 "database-url",
                 "Database connection string",
                 r#"(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?|amqps?)://[^:\s/]*:[^@\s/]{6,}@[^\s/"'`(),;]+"#,
+                false,
             ),
             (
                 "hardcoded-secret",
                 "hardcoded secret",
-                r#"(?i)(?:^|[^A-Za-z0-9_])(?:api_key|secret_key|private_key|auth_token|access_token|db_password|service_role(?:_key)?|supabase_secret(?:_key)?)["']?\s*[:=]\s*["'][A-Za-z0-9_\-/+=]{16,}["']"#,
+                r#"(?i)\b[A-Za-z0-9_]*(?:api_?key|secret_?key|private_?key|auth_?token|access_?token|db_?password|service_?role(?:_?key)?|supabase_?secret(?:_?key)?)["']?\s*[:=]\s*["'][A-Za-z0-9_\-/+=]{16,}["']"#,
+                false,
             ),
         ];
 
         defs.iter()
-            .map(|(name, label, pattern)| SecretRule {
+            .map(|(name, label, pattern, trailing_token_boundary)| SecretRule {
                 name,
                 label,
                 regex: Regex::new(pattern).expect("built-in secret regex must compile"),
+                trailing_token_boundary: *trailing_token_boundary,
             })
             .collect()
     })
+}
+
+fn dotenv_secret_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r#"(?i)^\s*(?:export\s+)?[A-Za-z0-9_]*(?:api_?key|secret_?key|private_?key|auth_?token|access_?token|db_?password|service_?role(?:_?key)?|supabase_?secret(?:_?key)?)\s*=\s*["']?(?P<val>[A-Za-z0-9_\-/+=!@%^&*]{16,})["']?\s*(?:#.*)?$"#,
+        )
+        .expect("dotenv secret regex must compile")
+    })
+}
+
+fn has_token_boundary_after(line: &str, end: usize) -> bool {
+    line.as_bytes()
+        .get(end)
+        .is_none_or(|&b| !(b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+}
+
+fn is_ternary_branch(line: &str, match_start: usize, matched: &str) -> bool {
+    let before = &line[..match_start];
+    let Some(open_quote) = before.as_bytes().last().copied() else {
+        return false;
+    };
+    if !matches!(open_quote, b'\'' | b'"') {
+        return false;
+    }
+    let sep = matched.find([':', '=']).map(|i| matched.as_bytes()[i]);
+    if sep != Some(b':') {
+        return false;
+    }
+    before[..before.len() - 1].trim_end().ends_with('?')
 }
 
 fn has_placeholder(matched: &str) -> bool {
@@ -147,7 +197,7 @@ fn has_placeholder(matched: &str) -> bool {
 fn jwt_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
+        Regex::new(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
             .expect("jwt regex must compile")
     })
 }
@@ -193,17 +243,18 @@ fn decode_b64(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Privileged JWTs (`service_role` / `supabase_admin`) are secrets. Anon and
-/// authenticated user tokens are intentionally public or session-scoped.
-fn jwt_payload_compact(token: &str) -> Option<String> {
+/// Decode a JWT payload and strip ASCII/Unicode whitespace for compact matching.
+fn jwt_payload_json(token: &str) -> Option<String> {
     let payload = token.split('.').nth(1)?;
     let bytes = decode_b64url(payload)?;
     let text = std::str::from_utf8(&bytes).ok()?;
     Some(text.chars().filter(|c| !c.is_whitespace()).collect())
 }
 
+/// Privileged JWTs (`service_role` / `supabase_admin`) are secrets. Anon and
+/// authenticated user tokens are intentionally public or session-scoped.
 fn jwt_is_privileged_secret(token: &str) -> bool {
-    let Some(compact) = jwt_payload_compact(token) else {
+    let Some(compact) = jwt_payload_json(token) else {
         return false;
     };
     if compact.contains("supabase-demo") {
@@ -230,21 +281,146 @@ pub fn is_public_client_key(value: &str) -> bool {
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
                 .any(|part| {
                     part.starts_with("eyJ")
-                        && jwt_payload_role(part).is_some_and(|r| r == "anon" || r == "authenticated")
+                        && jwt_payload_role(part)
+                            .is_some_and(|r| r == "anon" || r == "authenticated")
                 }))
 }
 
-fn jwt_payload_role(token: &str) -> Option<String> {
-    let payload = token.split('.').nth(1)?;
-    let bytes = decode_b64url(payload)?;
-    let text = String::from_utf8(bytes).ok()?;
-    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    for role in ["service_role", "supabase_admin", "authenticated", "anon"] {
-        if compact.contains(&format!("\"role\":\"{role}\"")) {
-            return Some(role.to_string());
+fn jwt_payload_role(token: &str) -> Option<&'static str> {
+    let compact = jwt_payload_json(token)?;
+    ["service_role", "supabase_admin", "authenticated", "anon"]
+        .into_iter()
+        .find(|role| compact.contains(&format!("\"role\":\"{role}\"")))
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn contains_bounded_ignore_token(body: &str) -> bool {
+    const TOKEN: &str = "hawk:ignore";
+    let bytes = body.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = body[start..].find(TOKEN) {
+        let abs = start + pos;
+        let before_ok = abs == 0 || !is_ident_byte(bytes[abs - 1]);
+        let after = abs + TOKEN.len();
+        let after_ok = after == bytes.len() || !is_ident_byte(bytes[after]);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+fn is_rust_lifetime_quote(bytes: &[u8], i: usize) -> bool {
+    if i == 0 || !matches!(bytes[i - 1], b'&' | b'<') {
+        return false;
+    }
+    let mut j = i + 1;
+    if j >= bytes.len() || !(bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+        return false;
+    }
+    while j < bytes.len() && is_ident_byte(bytes[j]) {
+        j += 1;
+    }
+    bytes.get(j) != Some(&b'\'')
+}
+
+fn has_closing_single_quote(bytes: &[u8], start: usize) -> bool {
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'\'' => return true,
+            _ => i += 1,
         }
     }
-    None
+    false
+}
+
+/// True when `line` contains a token-bounded inline ignore directive inside a real comment
+/// (`//`, `#`, `--`, or `/* ... */`), ignoring string literals and URL schemes like `postgres://`.
+pub fn has_inline_ignore(line: &str) -> bool {
+    if !line.contains("hawk:ignore") {
+        return false;
+    }
+    let bytes = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+
+        match b {
+            b'"' | b'`' => {
+                quote = Some(b);
+                i += 1;
+            }
+            b'\'' => {
+                if !is_rust_lifetime_quote(bytes, i) && has_closing_single_quote(bytes, i + 1) {
+                    quote = Some(b'\'');
+                }
+                i += 1;
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'/' => {
+                if i > 0 && bytes[i - 1] == b':' {
+                    // URL scheme (`postgres://`, `https://`, `file:///`) is not a comment.
+                    while i < bytes.len() && bytes[i] == b'/' {
+                        i += 1;
+                    }
+                } else {
+                    return contains_bounded_ignore_token(&line[i + 2..]);
+                }
+            }
+            b'/' if i + 1 < bytes.len() && bytes[i + 1] == b'*' => {
+                if let Some(rel_end) = line[i + 2..].find("*/") {
+                    let body = &line[i + 2..i + 2 + rel_end];
+                    if contains_bounded_ignore_token(body) {
+                        return true;
+                    }
+                    i = i + 2 + rel_end + 2;
+                } else {
+                    return contains_bounded_ignore_token(&line[i + 2..]);
+                }
+            }
+            b'#' => {
+                let is_rust_attr = bytes.get(i + 1) == Some(&b'[')
+                    || (bytes.get(i + 1) == Some(&b'!') && bytes.get(i + 2) == Some(&b'['));
+                if is_rust_attr {
+                    i += 1;
+                } else {
+                    return contains_bounded_ignore_token(&line[i + 1..]);
+                }
+            }
+            b'-' if i + 1 < bytes.len()
+                && bytes[i + 1] == b'-'
+                && (i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b';')
+                && bytes.get(i + 2).is_some_and(|&next| {
+                    next.is_ascii_whitespace() || line[i + 2..].starts_with("hawk:ignore")
+                }) =>
+            {
+                return contains_bounded_ignore_token(&line[i + 2..]);
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    false
 }
 
 /// Agent settings, MCP configs, and committed chat/transcript logs that often
@@ -252,7 +428,8 @@ fn jwt_payload_role(token: &str) -> Option<String> {
 pub fn is_agent_secret_path(rel_path: &str) -> bool {
     let p = rel_path.replace('\\', "/");
     let lower = p.to_ascii_lowercase();
-    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    let lower = lower.trim_start_matches("./");
+    let base = lower.rsplit('/').next().unwrap_or(lower);
     if matches!(
         base,
         "mcp.json" | ".mcp.json" | "mcp_config.json" | "claude_desktop_config.json"
@@ -273,9 +450,14 @@ pub fn is_agent_secret_path(rel_path: &str) -> bool {
         || lower.contains("/.grok/")
         || lower.contains("/.agents/");
     if agent_dir
-        && (base.ends_with(".json")
+        && (base == ".env"
+            || base.starts_with(".env.")
+            || base.ends_with(".json")
             || base.ends_with(".jsonl")
             || base.ends_with(".toml")
+            || base.ends_with(".yml")
+            || base.ends_with(".yaml")
+            || base.ends_with(".sh")
             || base.ends_with(".md")
             || base.ends_with(".mdc")
             || base.ends_with(".txt"))
@@ -338,14 +520,32 @@ fn is_placeholder_private_key_line(line: &str) -> bool {
         || line.contains("regex")
 }
 
+fn is_dotenv_path(rel_path: &str) -> bool {
+    let base = rel_path
+        .replace('\\', "/")
+        .rsplit('/')
+        .next()
+        .unwrap_or(rel_path)
+        .to_ascii_lowercase();
+    base == ".env" || base.starts_with(".env.")
+}
+
 fn is_test_fixture_path(rel_path: &str) -> bool {
+    if is_dotenv_path(rel_path) {
+        return false;
+    }
     let p = rel_path.replace('\\', "/").to_ascii_lowercase();
+    let p = p.trim_start_matches("./");
     p.contains(".test.")
         || p.contains(".spec.")
-        || p.contains("/__tests__/")
-        || p.contains("/tests/")
-        || p.contains("/test/")
-        || p.contains("/fixtures/")
+        || p.rsplit_once('/').is_some_and(|(parent, _)| {
+            parent.split('/').any(|seg| {
+                matches!(
+                    seg,
+                    "__tests__" | "tests" | "test" | "fixtures" | "fixture" | "testdata"
+                )
+            })
+        })
 }
 
 fn is_local_or_placeholder_db_host(matched: &str) -> bool {
@@ -367,16 +567,19 @@ fn is_local_or_placeholder_db_host(matched: &str) -> bool {
     .any(|h| lower.contains(h))
 }
 
-fn is_env_var_name_value(matched: &str) -> bool {
-    let Some(value) = matched.rsplit([':', '=']).next() else {
-        return false;
-    };
-    let value = value.trim().trim_matches(['"', '\'']);
+fn is_all_caps_env_name(value: &str) -> bool {
     !value.is_empty()
         && value
             .chars()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         && value.contains('_')
+}
+
+fn is_env_var_name_value(matched: &str) -> bool {
+    let Some((_, value)) = matched.split_once([':', '=']) else {
+        return false;
+    };
+    is_all_caps_env_name(value.trim().trim_matches(['"', '\'']))
 }
 
 fn is_placeholder_pem_body(line: &str) -> bool {
@@ -396,24 +599,40 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
         return Vec::new();
     }
     let rules = secret_rules();
+    let dotenv_unquoted = is_dotenv_path(rel_path) && !is_example_or_template_path(rel_path);
     let mut findings = Vec::new();
 
     for (idx, line) in content.lines().enumerate() {
-        if line.is_empty() || line.contains("hawk:ignore") {
+        if line.is_empty() || has_inline_ignore(line) {
             continue;
         }
 
         let mut matched_this_line = false;
-        for rule in rules {
-            if let Some(m) = rule.regex.find(line) {
-                // Filter placeholders against only the matched secret, not surrounding comments/var names.
-                if has_placeholder(m.as_str())
-                    || is_public_client_key(m.as_str())
-                    || is_demo_supabase_secret(m.as_str())
-                    || is_env_var_name_value(m.as_str())
+        'rules: for rule in rules {
+            for m in rule.regex.find_iter(line) {
+                if rule.trailing_token_boundary && !has_token_boundary_after(line, m.end()) {
+                    continue;
+                }
+                let raw = m.as_str();
+                if rule.name == "hardcoded-secret" {
+                    if is_ternary_branch(line, m.start(), raw) || is_env_var_name_value(raw) {
+                        continue;
+                    }
+                    let val = raw
+                        .split_once([':', '='])
+                        .map_or(raw, |(_, v)| v.trim().trim_matches(['"', '\'']));
+                    if has_placeholder(val)
+                        || is_public_client_key(val)
+                        || is_demo_supabase_secret(val)
+                    {
+                        continue;
+                    }
+                } else if has_placeholder(raw)
+                    || is_public_client_key(raw)
+                    || is_demo_supabase_secret(raw)
                     || (rule.name == "database-url"
-                        && (is_placeholder_database_url(m.as_str())
-                            || is_local_or_placeholder_db_host(m.as_str())
+                        && (is_placeholder_database_url(raw)
+                            || is_local_or_placeholder_db_host(raw)
                             || is_example_or_template_path(rel_path)))
                 {
                     continue;
@@ -426,7 +645,7 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
                         || is_placeholder_private_key_line(line)
                         || is_placeholder_pem_body(line))
                 {
-                    break;
+                    continue;
                 }
 
                 findings.push(secret_finding(
@@ -435,16 +654,41 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
                     lang_id,
                     rule.name,
                     rule.label,
-                    m.as_str(),
+                    raw,
                 ));
                 matched_this_line = true;
-                break;
+                break 'rules;
             }
         }
         if matched_this_line {
             continue;
         }
-        if let Some(m) = jwt_regex().find(line) {
+        if dotenv_unquoted
+            && let Some(caps) = dotenv_secret_regex().captures(line)
+            && let Some(val_m) = caps.name("val")
+        {
+            let val = val_m.as_str();
+            if !has_placeholder(val)
+                && !is_public_client_key(val)
+                && !is_demo_supabase_secret(val)
+                && !is_all_caps_env_name(val)
+            {
+                let raw = caps.get(0).map_or(val, |m| m.as_str());
+                findings.push(secret_finding(
+                    rel_path,
+                    idx + 1,
+                    lang_id,
+                    "hardcoded-secret",
+                    "hardcoded secret",
+                    raw,
+                ));
+                continue;
+            }
+        }
+        for m in jwt_regex().find_iter(line) {
+            if !has_token_boundary_after(line, m.end()) {
+                continue;
+            }
             let token = m.as_str();
             if jwt_is_privileged_secret(token) {
                 findings.push(secret_finding(
@@ -455,6 +699,7 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
                     "privileged JWT (service_role)",
                     token,
                 ));
+                break;
             }
         }
     }
@@ -756,8 +1001,8 @@ mod tests {
             format!("const SG = \"{sendgrid}\";"),
             format!("const STRIPE_TEST = \"{stripe_test}\";"),
             format!("const STRIPE_DUMMY = \"{stripe_dummy}\";"),
-            "DATABASE_URL=postgresql://USER:PASSWORD@HOST:PORT/DATABASE".to_string(),
-            "const url = `postgresql://${user}:${pass}@${host}:5432/db`;".to_string(),
+            format!("DATABASE_URL={}://USER:PASSWORD@HOST:PORT/DATABASE", "postgresql"),
+            format!("const url = `{}://${{user}}:${{pass}}@${{host}}:5432/db`;", "postgresql"),
             format!("const SR = \"{service_jwt}\";"),
             format!("const ANON = \"{anon_jwt}\";"),
             format!("const USER = \"{user_jwt}\";"),
@@ -830,9 +1075,120 @@ mod tests {
         assert!(is_agent_secret_path(".cursor/mcp.json"));
         assert!(is_agent_secret_path("mcp.json"));
         assert!(is_agent_secret_path(".claude/settings.json"));
+        assert!(is_agent_secret_path(".claude/.env"));
+        assert!(is_agent_secret_path(".cursor/.env.local"));
+        assert!(is_agent_secret_path(".codex/config.yml"));
+        assert!(is_agent_secret_path(".gemini/setup.sh"));
         assert!(is_agent_secret_path(".agents/transcripts/session.jsonl"));
         assert!(is_agent_secret_path("logs/agent-chat.jsonl"));
         assert!(!is_agent_secret_path("src/main.rs"));
         assert!(!is_agent_secret_path("README.md"));
+    }
+
+    #[test]
+    fn inline_ignore_respects_strings_urls_block_comments_and_boundaries() {
+        let marker = concat!("hawk", ":ignore");
+        let sb = format!("sb_secret_{}", "abcdefghijklmnopqrstuv_12345678");
+        assert!(!has_inline_ignore(&format!(
+            r#"{{"_note": "{marker}", "KEY": "{sb}"}}"#
+        )));
+        assert!(!has_inline_ignore(&format!(
+            "const note = '{marker}'; const k = '{sb}';"
+        )));
+        assert!(!has_inline_ignore(&format!(
+            "const note = `{marker}`; const k = `{sb}`;"
+        )));
+        assert!(!has_inline_ignore(&format!(
+            "DATABASE_URL=https://example.com/{marker}"
+        )));
+        assert!(!has_inline_ignore(&format!(
+            "const k = \"{sb}\"; // my{marker}"
+        )));
+        assert!(!has_inline_ignore(&format!(
+            "const k = \"{sb}\"; // {marker}d"
+        )));
+
+        assert!(has_inline_ignore(&format!(
+            "DATABASE_URL=postgres://{}:{}@db.internal/app # {marker}",
+            "svc", "Pass99!"
+        )));
+        assert!(has_inline_ignore(&format!(
+            "/* x */ const k = \"{sb}\"; // {marker}: temporary waiver"
+        )));
+        assert!(has_inline_ignore(&format!(
+            "/* x */ /* ok {marker} temp */ const k = \"{sb}\";"
+        )));
+        assert!(has_inline_ignore(&format!(
+            "SELECT 1; -- {marker} reason"
+        )));
+        assert!(has_inline_ignore(&format!(
+            "pub fn token() -> &'static str {{ \"{sb}\" }} // {marker}"
+        )));
+
+        // JSON note containing the marker must not suppress a real secret on the same line.
+        let json_line = format!(r#"{{"_note": "{marker}", "KEY": "{sb}"}}"#);
+        let findings = scan_secrets(".cursor/mcp.json", &json_line, None);
+        assert_eq!(findings.len(), 1, "findings: {findings:?}");
+        assert_eq!(findings[0].symbol.as_deref(), Some("supabase-secret-key"));
+    }
+
+    #[test]
+    fn scans_second_jwt_query_param_db_url_hyphen_key_root_tests_and_prefixed_secrets() {
+        let anon_jwt = format!(
+            "{}.{}.{}",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFiY2RlZmdoaWprbG1ub3BxcnN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6MTkwMDAwMDAwMH0",
+            "sigvalue1234567890abcd"
+        );
+        let service_jwt = format!(
+            "{}.{}.{}",
+            "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+            "eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFiY2RlZmdoaWprbG1ub3BxcnN0Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTcwMDAwMDAwMCwiZXhwIjoxOTAwMDAwMDAwfQ",
+            "sigvalue1234567890abcd"
+        );
+        let jsonl = format!(r#"{{"anon":"{anon_jwt}","service":"{service_jwt}"}}"#);
+        let jwt_findings = scan_secrets(".agents/session.jsonl", &jsonl, None);
+        assert_eq!(jwt_findings.len(), 1, "{jwt_findings:?}");
+        assert_eq!(jwt_findings[0].symbol.as_deref(), Some("privileged-jwt"));
+
+        let db_with_query = format!(
+            "DATABASE_URL=postgres://{}:{}@db.prod.internal/app?application_name=MY_APP",
+            "svc", "Pass99!"
+        );
+        let db_findings = scan_secrets(".env", &db_with_query, None);
+        assert_eq!(db_findings.len(), 1, "{db_findings:?}");
+        assert_eq!(db_findings[0].symbol.as_deref(), Some("database-url"));
+
+        let google_hyphen = format!("AIza{}", "SyC8mN2pQ4rS6tU8vW0xY2zA4bC6dE8fG0-");
+        let google_findings = scan_secrets(
+            "src/maps.ts",
+            &format!("const KEY = \"{google_hyphen}\";"),
+            Some("typescript"),
+        );
+        assert_eq!(google_findings.len(), 1, "{google_findings:?}");
+        assert_eq!(google_findings[0].symbol.as_deref(), Some("google-api-key"));
+
+        // Root `tests/` code is skipped, but `.env` inside `tests/` is still scanned.
+        let aws = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
+        assert!(scan_secrets("tests/helpers.rs", &format!("const K = \"{aws}\";"), Some("rust")).is_empty());
+        let env_in_tests = scan_secrets("tests/.env", &format!("AWS_KEY={aws}"), None);
+        assert_eq!(env_in_tests.len(), 1, "{env_in_tests:?}");
+
+        // Prefixed and camelCase secrets + unquoted `.env` assignments are detected.
+        let secret_val = format!("{}{}", "Q7wE9rT1yU3i", "O5pA7sD9fG1h");
+        let prefixed = [
+            format!("const a = {{ PROD_DB_PASSWORD: \"{secret_val}\" }};"),
+            format!("const myApiKey = \"{secret_val}\";"),
+            "const name = cond ? 'SUPABASE_SECRET_KEY' : 'SomeLongNonUpperFallback123';".to_string(),
+        ]
+        .join("\n");
+        let prefixed_findings = scan_secrets("src/config.ts", &prefixed, Some("typescript"));
+        assert_eq!(prefixed_findings.len(), 2, "{prefixed_findings:?}");
+        assert_eq!(prefixed_findings[0].line, Some(1));
+        assert_eq!(prefixed_findings[1].line, Some(2));
+
+        let dotenv_findings = scan_secrets(".env", &format!("PROD_DB_PASSWORD={secret_val}"), None);
+        assert_eq!(dotenv_findings.len(), 1, "{dotenv_findings:?}");
+        assert_eq!(dotenv_findings[0].symbol.as_deref(), Some("hardcoded-secret"));
     }
 }

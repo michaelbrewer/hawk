@@ -5,8 +5,8 @@ use hawk::hooks::{self, HookTarget};
 use hawk::lang::LanguageRegistry;
 use hawk::report::{CheckReport, Severity};
 use hawk::{
-    dashboard, fix, issues, load_config_and_registry, lsp, mcp, plugins, policy, run_with_policy,
-    sarif, wizard,
+    dashboard, destructive, fix, issues, load_config_and_registry, lsp, mcp, plugins, policy,
+    run_with_policy, sarif, wizard,
 };
 use std::fs;
 use std::io::{self, Read};
@@ -686,6 +686,15 @@ fn main() -> ExitCode {
         Commands::HookPretool { agent, path } => {
             let mut stdin_buf = String::new();
             let _ = io::stdin().read_to_string(&mut stdin_buf);
+            let fallback_cwd = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            let effective_cwd = destructive::cwd_from_hook_payload(&stdin_buf)
+                .unwrap_or_else(|| fallback_cwd.clone());
+            if let Some(command) = destructive::command_from_hook_payload(&stdin_buf)
+                && let Some(hit) = destructive::classify_command(&command, Some(&effective_cwd))
+            {
+                println!("{}", hooks::format_destructive_decision(agent, &hit.reason));
+                return ExitCode::SUCCESS;
+            }
             let report = if agent == hooks::StopAgent::Grok
                 && hooks::grok_pretool_is_git_commit(&stdin_buf)
             {
@@ -697,7 +706,12 @@ fn main() -> ExitCode {
             };
             println!(
                 "{}",
-                hooks::format_pretool_response(agent, &stdin_buf, report.as_ref())
+                hooks::format_pretool_response(
+                    agent,
+                    &stdin_buf,
+                    report.as_ref(),
+                    Some(&fallback_cwd),
+                )
             );
             ExitCode::SUCCESS
         }
