@@ -176,6 +176,7 @@ struct CachedContext {
     baseline: Option<policy::BaselineFile>,
     base_baseline: Option<policy::BaselineFile>,
     base_policy: Option<policy::PolicyConfig>,
+    supabase_ctx: Option<crate::exposure::SupabaseContext>,
 }
 
 impl fmt::Debug for CachedContext {
@@ -416,13 +417,31 @@ impl LspServer {
             min_coverage: 80.0,
         };
         let outcome = (|| -> Result<policy::PolicyOutcome, String> {
-            let ctx = load_context(root)?;
+            let mut ctx = load_context(root)?;
             let mut report = crate::checks::run_checks(&opts, &ctx.current_cfg, &ctx.registry)?;
 
             if let Some(doc_path) = active_path {
                 let content_override = self.open_buffers.get(doc_path).map(String::as_str);
-                let mut file_findings =
-                    scan_single_file(root, &ctx.cfg, &ctx.registry, doc_path, content_override);
+                if let Some(override_text) = content_override
+                    && let Some(rel_path) = rel_path_in_root(root, doc_path)
+                    && fs::read_to_string(doc_path).ok().as_deref() != Some(override_text)
+                {
+                    report.findings.retain(|f| {
+                        !(f.file == rel_path
+                            && matches!(
+                                f.code.as_str(),
+                                "HAWK004" | "HAWK005" | "HAWK007" | "HAWK008" | "HAWK011"
+                            ))
+                    });
+                }
+                let mut file_findings = scan_single_file(
+                    root,
+                    &ctx.cfg,
+                    &ctx.registry,
+                    doc_path,
+                    content_override,
+                    &mut ctx.supabase_ctx,
+                );
                 file_findings.extend(cached_dead_code_findings(
                     root,
                     &ctx.cfg,
@@ -498,13 +517,14 @@ impl LspServer {
                 }
             }
         }
-        let ctx = self.cached_ctx.as_ref().expect("cached_ctx initialized");
+        let ctx = self.cached_ctx.as_mut().expect("cached_ctx initialized");
         let raw_findings = dedup_findings(scan_single_file(
             root,
             &ctx.cfg,
             &ctx.registry,
             doc_path,
             Some(text),
+            &mut ctx.supabase_ctx,
         ));
         let today = policy::current_date_ymd();
         let outcome = policy::apply_policy(
@@ -593,14 +613,8 @@ fn rel_path_in_root(root: &Path, path: &Path) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-fn is_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
+fn is_user_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
     let rel = rel_path.trim_start_matches("./");
-    if rel
-        .split('/')
-        .any(|seg| config::default_ignore_dirs().contains(&seg))
-    {
-        return true;
-    }
     user_ignores.iter().any(|raw| {
         let pat = raw.trim().replace('\\', "/");
         let pat = pat.trim_start_matches("./");
@@ -616,6 +630,17 @@ fn is_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
                 .split('/')
                 .any(|seg| policy::path_matches_glob(clean, seg))
     })
+}
+
+fn is_ignored_rel(rel_path: &str, user_ignores: &[String]) -> bool {
+    let rel = rel_path.trim_start_matches("./");
+    if rel
+        .split('/')
+        .any(|seg| config::default_ignore_dirs().contains(&seg))
+    {
+        return true;
+    }
+    is_user_ignored_rel(rel, user_ignores)
 }
 
 fn load_context(root: &Path) -> Result<CachedContext, String> {
@@ -635,6 +660,7 @@ fn load_context(root: &Path) -> Result<CachedContext, String> {
         baseline,
         base_baseline: snapshot.as_ref().and_then(|s| s.baseline.clone()),
         base_policy: snapshot.map(|s| s.config.policy),
+        supabase_ctx: None,
     })
 }
 
@@ -666,11 +692,15 @@ fn scan_single_file(
     registry: &LanguageRegistry,
     doc_path: &Path,
     content_override: Option<&str>,
+    supabase_ctx: &mut Option<crate::exposure::SupabaseContext>,
 ) -> Vec<Finding> {
     let Some(rel_path) = rel_path_in_root(root, doc_path) else {
         return Vec::new();
     };
-    if is_ignored_rel(&rel_path, &cfg.ignore) {
+    let is_agent_secret = crate::secrets::is_agent_secret_path(&rel_path);
+    if is_user_ignored_rel(&rel_path, &cfg.ignore)
+        || (!is_agent_secret && is_ignored_rel(&rel_path, &[]))
+    {
         return Vec::new();
     }
     let owned_content;
@@ -701,6 +731,24 @@ fn scan_single_file(
 
     if cfg.checks.ci_supply_chain && crate::ci_sec::is_ci_or_container_path(&rel_path) {
         findings.extend(crate::ci_sec::scan_ci_and_containers(&rel_path, content));
+    }
+
+    if cfg.checks.backend_exposure && crate::exposure::is_exposure_scan_path(&rel_path) {
+        // Only detect Supabase workspace metadata for SQL migrations; avoid disk walks on non-SQL keystrokes.
+        let (supabase_repo, exposed_schemas): (bool, &[String]) =
+            if crate::exposure::is_sql_path(&rel_path) {
+                let sb = supabase_ctx
+                    .get_or_insert_with(|| crate::exposure::detect_supabase_context(root));
+                (sb.is_supabase, sb.exposed_schemas.as_slice())
+            } else {
+                (false, &[])
+            };
+        findings.extend(crate::exposure::scan_exposure_with_schemas(
+            &rel_path,
+            content,
+            supabase_repo,
+            exposed_schemas,
+        ));
     }
 
     if cfg.checks.require_assertions
@@ -928,7 +976,10 @@ fn replace_yaml_bool_true(line: &str, key: &str) -> Option<(u64, u64, &'static s
     } else {
         (0, val)
     };
-    if unquoted.len() < 4 || !unquoted[..4].eq_ignore_ascii_case("true") {
+    if !unquoted
+        .get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("true"))
+    {
         return None;
     }
     let after_true = &unquoted[4..];
@@ -1817,5 +1868,156 @@ mod tests {
             .find(|m| m["params"]["uri"] == dead_uri)
             .expect("cleared lib.rs diagnostics");
         assert_eq!(cleared["params"]["diagnostics"], json!([]));
+    }
+
+    #[test]
+    fn did_open_strips_stale_disk_findings_scans_agent_secrets_and_handles_utf8_yaml() {
+        assert_eq!(replace_yaml_bool_true("privileged: abcé", "privileged"), None);
+
+        let repo = TempGitRepo::new("lsp_polish");
+        let secret_key = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
+        let claude_cfg = repo.write(
+            ".claude/settings.json",
+            &format!("{{ \"env\": {{ \"AWS_KEY\": \"{secret_key}\" }} }}\n"),
+        );
+        repo.commit("base");
+
+        // Write a new untracked test with a HAWK004 violation on disk, then open with a fixed buffer.
+        let py_test = repo.write("tests/test_buf.py", "def test_broken():\n    x = 1\n");
+
+        let mut server = LspServer::new();
+        let root_uri = path_to_uri(&repo.dir);
+        server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": root_uri }
+        }));
+
+        let py_uri = path_to_uri(&py_test);
+        let open_fixed = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": py_uri,
+                    "text": "def test_fixed():\n    assert 2 == 2\n"
+                }
+            }
+        }));
+        let py_diags: Vec<&Value> = open_fixed
+            .iter()
+            .filter(|m| m["params"]["uri"] == py_uri)
+            .flat_map(|m| m["params"]["diagnostics"].as_array().into_iter().flatten())
+            .collect();
+        assert!(py_diags.is_empty(), "stale disk HAWK004 leaked: {py_diags:?}");
+
+        // Opening `.claude/settings.json` must exempt agent secret paths from default_ignore_dirs.
+        let claude_uri = path_to_uri(&claude_cfg);
+        let open_claude = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": { "textDocument": { "uri": claude_uri } }
+        }));
+        let claude_notif = open_claude
+            .iter()
+            .find(|m| m["params"]["uri"] == claude_uri)
+            .expect("claude settings diagnostics");
+        assert!(
+            claude_notif["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "HAWK007"),
+            "{claude_notif:?}"
+        );
+    }
+
+    #[test]
+    fn did_change_publishes_hawk011_diagnostics_for_client_tsx_and_firestore_rules() {
+        let repo = TempGitRepo::new("hawk011_did_change");
+        let tsx = repo.write(
+            "src/components/Panel.tsx",
+            "export function Panel() { return <div>ok</div>; }\n",
+        );
+        let rules = repo.write(
+            "firestore.rules",
+            "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow read, write: if request.auth != null;\n    }\n  }\n}\n",
+        );
+        repo.commit("clean baseline");
+
+        let mut server = LspServer::new();
+        let root_uri = path_to_uri(&repo.dir);
+        server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "rootUri": root_uri }
+        }));
+
+        // Unsaved client .tsx buffer referencing service-role key publishes HAWK011 Error.
+        let tsx_uri = path_to_uri(&tsx);
+        let bad_tsx = "export function Panel() {\n  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n  return <div>{key}</div>;\n}\n";
+        let change_tsx = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": tsx_uri },
+                "contentChanges": [{ "text": bad_tsx }]
+            }
+        }));
+        assert_eq!(change_tsx.len(), 1, "{change_tsx:?}");
+        assert_eq!(change_tsx[0]["params"]["uri"], tsx_uri);
+        assert!(
+            change_tsx[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| {
+                    d["code"] == "HAWK011"
+                        && d["severity"] == 1
+                        && d["data"]["symbol"] == "service-role-in-client"
+                }),
+            "{change_tsx:?}"
+        );
+        assert!(
+            !fs::read_to_string(&tsx)
+                .unwrap()
+                .contains("SUPABASE_SERVICE_ROLE_KEY")
+        );
+        assert!(
+            server
+                .cached_ctx
+                .as_ref()
+                .is_some_and(|c| c.supabase_ctx.is_none()),
+            "non-SQL didChange must not walk workspace for Supabase context"
+        );
+
+        // Unsaved firestore.rules buffer with open write publishes HAWK011 Error.
+        let rules_uri = path_to_uri(&rules);
+        let bad_rules = "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow read, write: if true;\n    }\n  }\n}\n";
+        let change_rules = server.handle_message(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": rules_uri },
+                "contentChanges": [{ "text": bad_rules }]
+            }
+        }));
+        assert_eq!(change_rules.len(), 1, "{change_rules:?}");
+        assert_eq!(change_rules[0]["params"]["uri"], rules_uri);
+        assert!(
+            change_rules[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| {
+                    d["code"] == "HAWK011"
+                        && d["severity"] == 1
+                        && d["data"]["symbol"] == "firebase-open-write"
+                }),
+            "{change_rules:?}"
+        );
+        assert!(fs::read_to_string(&rules).unwrap().contains("request.auth != null"));
     }
 }

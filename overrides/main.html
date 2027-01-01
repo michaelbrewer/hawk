@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {% set preview = "https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" %}
+  {% set page_title = config.site_name %}
+  {% if page and page.meta and page.meta.title %}
+    {% set page_title = page.meta.title %}
+  {% elif page and page.title and page.url != "." %}
+    {% set page_title = page.title | striptags ~ " · " ~ config.site_name %}
+  {% elif page and page.url == "." %}
+    {% set page_title = page.meta.title | d(config.site_name, true) %}
+  {% endif %}
+  {% set page_description = config.site_description %}
+  {% if page and page.meta and page.meta.description %}
+    {% set page_description = page.meta.description %}
+  {% endif %}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Hawk">
+  <meta property="og:url" content="{{ page.canonical_url | d(config.site_url, true) }}">
+  <meta property="og:title" content="{{ page_title | e }}">
+  <meta property="og:description" content="{{ page_description | e }}">
+  <meta property="og:image" content="{{ preview }}">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ page_title | e }}">
+  <meta name="twitter:description" content="{{ page_description | e }}">
+  <meta name="twitter:image" content="{{ preview }}">
+{% endblock %}
+
+{% block htmltitle %}
+  {% if page and page.meta and page.meta.title and page.canonical_url == config.site_url %}
+    <title>{{ page.meta.title }}</title>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}

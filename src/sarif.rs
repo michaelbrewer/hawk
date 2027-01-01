@@ -105,6 +105,18 @@ fn rule_description(code: &str, check: &str) -> String {
         }
         "HAWK009" => "Diff line coverage below configured threshold".to_string(),
         "HAWK010" => "Hawk policy, baseline, suppression, or runner tampering detected".to_string(),
+        "HAWK011" => "Backend exposure risk such as public secret env vars, client service-role keys, missing RLS, or open Firebase rules".to_string(),
+        "HAWK012" => "Newly added MCP server, agent skill, or loosened agent permission detected".to_string(),
+        "HAWK013" => "Likely typosquat package detected".to_string(),
+        "HAWK014" => {
+            "Existing tests must not be weakened, xfailed, or lose parametrize cases".to_string()
+        }
+        "HAWK015" => {
+            "Pytest, coverage, or conftest settings must not hide existing tests".to_string()
+        }
+        "HAWK016" => "Production code must not special-case tests".to_string(),
+        "HAWK017" => "New Ruff, ty, or other Python analyzer findings".to_string(),
+        "HAWK018" => "New suppressions or weakened Python tool configuration".to_string(),
         "HAWK020" => {
             "Type-escape hatch added (as any, ts-ignore, eslint-disable, or equivalent)".to_string()
         }
@@ -290,6 +302,14 @@ mod tests {
         assert_eq!(
             results[2]["locations"][0]["physicalLocation"]["region"]["startLine"],
             7
+        );
+    }
+
+    #[test]
+    fn hawk013_rule_describes_typosquats_only() {
+        assert_eq!(
+            rule_description("HAWK013", "dependency-review"),
+            "Likely typosquat package detected"
         );
     }
 

@@ -3,6 +3,7 @@
 
 use crate::lang::{BlockStyle, CommentStyle, LanguageSpec};
 use std::collections::HashMap;
+use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub struct TestCase {
@@ -11,6 +12,8 @@ pub struct TestCase {
     pub skipped: bool,
     pub has_assertion: bool,
     pub tautological_only: bool,
+    /// Whitespace-normalized test body used to recognize renamed/retitled cases.
+    pub body: String,
 }
 
 #[derive(Debug, Clone)]
@@ -549,11 +552,26 @@ pub fn count_identifiers(stripped: &str, counts: &mut HashMap<String, usize>) {
 
 /// Extracts all test cases from a source file along with skip/assertion status.
 pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
+    extract_tests_with_helpers(src, lang, &[])
+}
+
+/// Like [`extract_tests`], but also treats calls to asserting helpers defined in
+/// other files as real assertions.
+pub fn extract_tests_with_helpers(
+    src: &str,
+    lang: &LanguageSpec,
+    extra_helpers: &[String],
+) -> Vec<TestCase> {
     let no_comments = strip_comments(src, lang.comment_style);
     let stripped = strip_comments_and_strings(src, lang.comment_style);
     let nc_lines: Vec<&str> = no_comments.lines().collect();
     let st_lines: Vec<&str> = stripped.lines().collect();
-    let asserting_helpers = find_asserting_helpers(&st_lines, lang);
+    let mut asserting_helpers = find_asserting_helpers(&st_lines, lang);
+    for helper in extra_helpers {
+        if !asserting_helpers.iter().any(|h| h == helper) {
+            asserting_helpers.push(helper.clone());
+        }
+    }
 
     let mut tests = Vec::new();
     let mut pending_annotations: Vec<String> = Vec::new();
@@ -650,7 +668,16 @@ pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
             let helper_asserts = !body_asserts
                 && !ann_asserts
                 && calls_any_helper(&body_st, &asserting_helpers);
-            let has_assertion = ann_asserts || body_asserts || helper_asserts;
+            let cypress_asserts = !body_asserts
+                && (lang.id == "javascript" || lang.id == "typescript")
+                && cypress_source(src)
+                && body_st.contains(".contains(");
+            let mut has_assertion = ann_asserts || body_asserts || helper_asserts || cypress_asserts;
+            // Go Example tests assert via `// Output:` comments, or are compile-only
+            // godoc samples. Neither form uses `t.Errorf`.
+            if lang.id == "go" && name.starts_with("Example") {
+                has_assertion = true;
+            }
 
             // Detect tests whose ONLY assertions are tautologies (e.g. `assert True`, `assert!(true)`)
             let tautological_only = if body_asserts && !ann_asserts {
@@ -669,12 +696,14 @@ pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
                 false
             };
 
+            let body = normalize_test_body(&body_st.replace(&name, ""));
             tests.push(TestCase {
                 name,
                 line: idx + 1,
                 skipped,
                 has_assertion,
                 tautological_only,
+                body,
             });
             pending_annotations.clear();
             annotation_paren_depth = 0;
@@ -692,7 +721,13 @@ pub fn extract_tests(src: &str, lang: &LanguageSpec) -> Vec<TestCase> {
 }
 
 /// Extracts declared functions/methods for dead-code analysis.
-pub fn extract_symbols(src: &str, lang: &LanguageSpec, rel_path: &str) -> Vec<DeclaredSymbol> {
+/// Extracts declared symbols and, when `root` is set, marks JS/TS framework and library exports.
+pub fn extract_symbols_in(
+    root: Option<&Path>,
+    src: &str,
+    lang: &LanguageSpec,
+    rel_path: &str,
+) -> Vec<DeclaredSymbol> {
     let raw_lines: Vec<&str> = src.lines().collect();
     let stripped = strip_for_references_lang(src, lang);
     let st_lines: Vec<&str> = stripped.lines().collect();
@@ -782,6 +817,9 @@ pub fn extract_symbols(src: &str, lang: &LanguageSpec, rel_path: &str) -> Vec<De
             if let Some(caps) = re.captures(line)
                 && let Some(m) = caps.get(1)
             {
+                if lang.id == "bash" && !bash_decl_looks_complete(&st_lines, idx, trimmed) {
+                    break;
+                }
                 let name = m.as_str().to_string();
                     if lang.keywords.contains(&name) {
                         break;
@@ -858,7 +896,166 @@ pub fn extract_symbols(src: &str, lang: &LanguageSpec, rel_path: &str) -> Vec<De
         annotation_paren_depth = 0;
     }
 
+    if let Some(root) = root {
+        apply_js_ts_entrypoints(root, rel_path, src, lang, &mut symbols);
+    }
+
     symbols
+}
+
+fn apply_js_ts_entrypoints(
+    root: &std::path::Path,
+    rel_path: &str,
+    src: &str,
+    lang: &LanguageSpec,
+    symbols: &mut [DeclaredSymbol],
+) {
+    if lang.id != "typescript" && lang.id != "javascript" {
+        return;
+    }
+    let next_file = is_next_special_file(rel_path);
+    let library_entry = is_library_entry_file(root, rel_path);
+    for sym in symbols.iter_mut() {
+        if sym.is_entrypoint {
+            continue;
+        }
+        if !file_exports_name(src, &sym.name) {
+            continue;
+        }
+        if next_file || library_entry || is_react_component_or_hook(rel_path, &sym.name) {
+            sym.is_entrypoint = true;
+        }
+    }
+}
+
+fn is_next_special_file(rel_path: &str) -> bool {
+    let lower = rel_path.replace('\\', "/").to_ascii_lowercase();
+    let file = lower.rsplit('/').next().unwrap_or(&lower);
+    matches!(
+        file,
+        "page.tsx"
+            | "page.ts"
+            | "page.jsx"
+            | "page.js"
+            | "layout.tsx"
+            | "layout.ts"
+            | "layout.jsx"
+            | "layout.js"
+            | "loading.tsx"
+            | "loading.jsx"
+            | "error.tsx"
+            | "error.jsx"
+            | "not-found.tsx"
+            | "template.tsx"
+            | "default.tsx"
+            | "route.ts"
+            | "route.js"
+            | "middleware.ts"
+            | "middleware.js"
+            | "instrumentation.ts"
+    ) || lower.contains("/pages/")
+        || lower.starts_with("pages/")
+}
+
+fn is_react_component_or_hook(rel_path: &str, name: &str) -> bool {
+    let lower = rel_path.to_ascii_lowercase();
+    let reactish = lower.ends_with(".tsx")
+        || lower.ends_with(".jsx")
+        || lower.contains("/components/")
+        || lower.contains("/hooks/");
+    if !reactish {
+        return false;
+    }
+    (name.starts_with("use") && name.chars().nth(3).is_some_and(|c| c.is_ascii_uppercase()))
+        || name.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+}
+
+fn file_exports_name(src: &str, name: &str) -> bool {
+    src.lines().any(|line| {
+        let t = line.trim();
+        t.starts_with("export ")
+            && (t.contains(&format!("function {name}"))
+                || t.contains(&format!("const {name}"))
+                || t.contains(&format!("let {name}"))
+                || t.contains(&format!("class {name}"))
+                || t.contains(&format!("{{ {name}"))
+                || t.contains(&format!("{{{name}"))
+                || t.contains(&format!(", {name}"))
+                || t.contains(&format!("{name} }}"))
+                || t.contains(&format!("{name},")))
+    }) || src.contains(&format!("export default {name}"))
+}
+
+fn is_library_entry_file(root: &std::path::Path, rel_path: &str) -> bool {
+    let file = rel_path.rsplit('/').next().unwrap_or(rel_path).to_ascii_lowercase();
+    let entry_name = matches!(
+        file.as_str(),
+        "index.ts" | "index.tsx" | "index.js" | "index.mjs" | "index.cjs"
+    );
+    if !entry_name && !package_main_matches(root, rel_path) {
+        return false;
+    }
+    is_library_package(root, rel_path)
+}
+
+fn package_main_matches(root: &std::path::Path, rel_path: &str) -> bool {
+    let mut cur = std::path::Path::new(rel_path).parent();
+    let mut pkg_dir = root.to_path_buf();
+    while let Some(dir) = cur {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        if root.join(dir).join("package.json").is_file() {
+            pkg_dir = root.join(dir);
+            break;
+        }
+        cur = dir.parent();
+    }
+    let Ok(raw) = std::fs::read_to_string(pkg_dir.join("package.json")) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    for key in ["main", "module", "types", "typings"] {
+        if let Some(main) = val.get(key).and_then(|v| v.as_str()) {
+            let main = main.trim_start_matches("./");
+            if rel_path.ends_with(main) || rel_path.ends_with(&format!("{main}.ts")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_library_package(root: &std::path::Path, rel_path: &str) -> bool {
+    let mut cur = std::path::Path::new(rel_path).parent();
+    let mut pkg_path = root.join("package.json");
+    while let Some(dir) = cur {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        let candidate = root.join(dir).join("package.json");
+        if candidate.is_file() {
+            pkg_path = candidate;
+            break;
+        }
+        cur = dir.parent();
+    }
+    let Ok(raw) = std::fs::read_to_string(pkg_path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    if val.get("private").and_then(|v| v.as_bool()) == Some(true) {
+        return false;
+    }
+    val.get("main").is_some()
+        || val.get("exports").is_some()
+        || val.get("module").is_some()
+        || val.get("types").is_some()
+        || val.get("typings").is_some()
 }
 
 /// Checks whether added lines contain real code (ignoring blanks, comments, and imports).
@@ -884,6 +1081,66 @@ pub fn has_substantive_code(lines: &[String], lang: &LanguageSpec) -> bool {
         return true;
     }
     false
+}
+
+/// Collect asserting helper names defined in `src`.
+pub fn asserting_helpers(src: &str, lang: &LanguageSpec) -> Vec<String> {
+    let stripped = strip_comments_and_strings(src, lang.comment_style);
+    let st_lines: Vec<&str> = stripped.lines().collect();
+    find_asserting_helpers(&st_lines, lang)
+}
+
+/// True when two test bodies are similar enough to treat a rename/retitle as the same case.
+pub fn tests_are_rename_equivalent(old_body: &str, new_body: &str) -> bool {
+    if old_body.is_empty() || new_body.is_empty() {
+        return false;
+    }
+    if old_body == new_body {
+        return true;
+    }
+    if old_body.len() < 24 || new_body.len() < 24 {
+        return false;
+    }
+    token_jaccard(old_body, new_body) >= 0.85
+}
+
+fn normalize_test_body(body: &str) -> String {
+    body.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn token_jaccard(a: &str, b: &str) -> f64 {
+    let left: HashMap<&str, usize> = token_counts(a);
+    let right: HashMap<&str, usize> = token_counts(b);
+    if left.is_empty() && right.is_empty() {
+        return 1.0;
+    }
+    let mut intersection = 0usize;
+    let mut union = 0usize;
+    let mut keys: Vec<&str> = left.keys().copied().chain(right.keys().copied()).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    for key in keys {
+        let l = left.get(key).copied().unwrap_or(0);
+        let r = right.get(key).copied().unwrap_or(0);
+        intersection += l.min(r);
+        union += l.max(r);
+    }
+    if union == 0 {
+        0.0
+    } else {
+        intersection as f64 / union as f64
+    }
+}
+
+fn token_counts(body: &str) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for tok in body.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+        if tok.is_empty() {
+            continue;
+        }
+        *counts.entry(tok).or_insert(0) += 1;
+    }
+    counts
 }
 
 fn find_asserting_helpers(st_lines: &[&str], lang: &LanguageSpec) -> Vec<String> {
@@ -930,15 +1187,44 @@ fn find_asserting_helpers(st_lines: &[&str], lang: &LanguageSpec) -> Vec<String>
     helpers
 }
 
+fn cypress_source(src: &str) -> bool {
+    let lower = src.to_ascii_lowercase();
+    lower.contains("cypress") || lower.contains("cy.")
+}
+
 fn calls_any_helper(body: &str, helpers: &[String]) -> bool {
     helpers.iter().any(|h| {
-        let needle = format!("{h}(");
+        // A local rebinding (`const expectEqual = 1`) is not a helper call.
+        if declares_local(body, h) {
+            return false;
+        }
+        identifier_referenced(body, h)
+    })
+}
+
+fn declares_local(body: &str, name: &str) -> bool {
+    ["const ", "let ", "var ", "function "].iter().any(|kw| {
+        let needle = format!("{kw}{name}");
         body.match_indices(&needle).any(|(pos, _)| {
-            pos == 0 || {
-                let prev = body.as_bytes()[pos - 1];
-                !(prev.is_ascii_alphanumeric() || prev == b'_')
-            }
+            let after = pos + needle.len();
+            after >= body.len()
+                || !body.as_bytes()[after].is_ascii_alphanumeric() && body.as_bytes()[after] != b'_'
         })
+    })
+}
+
+fn identifier_referenced(body: &str, name: &str) -> bool {
+    body.match_indices(name).any(|(pos, _)| {
+        let before_ok = pos == 0 || {
+            let prev = body.as_bytes()[pos - 1];
+            !(prev.is_ascii_alphanumeric() || prev == b'_')
+        };
+        let after = pos + name.len();
+        let after_ok = after >= body.len() || {
+            let next = body.as_bytes()[after];
+            !(next.is_ascii_alphanumeric() || next == b'_')
+        };
+        before_ok && after_ok
     })
 }
 
@@ -996,8 +1282,9 @@ fn extract_body(lines: &[&str], start_idx: usize, lang: &LanguageSpec) -> String
             out.push('\n');
             // Python signatures may wrap across lines (`def test_x(` ... `) -> None:`).
             // Keep consuming until the signature colon so the real body is visible.
-            let mut in_signature =
-                lang.id == "python" && !python_signature_complete(lines[start_idx]);
+            let mut sig_depth = 0i32;
+            let mut in_signature = lang.id == "python"
+                && !python_signature_complete(lines[start_idx], &mut sig_depth);
             for &line in &lines[(start_idx + 1)..] {
                 if line.trim().is_empty() {
                     out.push('\n');
@@ -1006,7 +1293,7 @@ fn extract_body(lines: &[&str], start_idx: usize, lang: &LanguageSpec) -> String
                 if in_signature {
                     out.push_str(line);
                     out.push('\n');
-                    if python_signature_complete(line) {
+                    if python_signature_complete(line, &mut sig_depth) {
                         in_signature = false;
                     }
                     continue;
@@ -1118,13 +1405,14 @@ fn paren_delta(line: &str) -> i32 {
     depth
 }
 
-fn python_signature_complete(line: &str) -> bool {
-    let mut depth = 0i32;
+fn python_signature_complete(line: &str, depth: &mut i32) -> bool {
     for b in line.bytes() {
         match b {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            b':' if depth <= 0 => return true,
+            b'(' => *depth += 1,
+            b')' => *depth -= 1,
+            // Parameter annotations (`app: Flask`) contain `:` while the
+            // signature paren depth is still open; only a colon at depth 0 ends it.
+            b':' if *depth <= 0 => return true,
             _ => {}
         }
     }
@@ -1145,6 +1433,18 @@ fn is_extracted_test_helper_name(name: &str, lang: &LanguageSpec) -> bool {
         "java" | "csharp" | "kotlin" => false,
         _ => name.starts_with("test") || name.starts_with("Test"),
     }
+}
+
+fn bash_decl_looks_complete(st_lines: &[&str], idx: usize, trimmed: &str) -> bool {
+    if trimmed.contains('{') || trimmed.starts_with("function ") {
+        return true;
+    }
+    st_lines
+        .iter()
+        .skip(idx + 1)
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .is_some_and(|next| next.starts_with('{'))
 }
 
 fn python_clean_method(line: &str, name: &str) -> bool {

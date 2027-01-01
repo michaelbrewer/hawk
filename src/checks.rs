@@ -1,7 +1,10 @@
+use crate::agent_cfg;
 use crate::boundary;
 use crate::cache::{self, CachedDecl, CachedFileEntry, CachedTestCase, ScanCache};
 use crate::ci_sec;
 use crate::config::{self, Config};
+use crate::deps;
+use crate::exposure;
 use crate::coverage;
 use crate::diff_size;
 use crate::escape;
@@ -11,8 +14,11 @@ use crate::mocking;
 use crate::parse::{self, DeclaredSymbol, TestCase};
 use crate::plugins;
 use crate::report::{CheckReport, Finding, ReportSummary, Severity};
+use crate::analyzers;
+use crate::integrity;
 use crate::secrets;
 use crate::slop;
+use crate::special;
 use crate::strictness;
 use crate::swallow;
 use crate::tamper;
@@ -59,8 +65,33 @@ struct ScanCtx<'a> {
     git_root: Option<&'a Path>,
     in_git_repo: bool,
     changes: &'a [ScopedChange],
+    raw_changes: &'a [FileChange],
+    all_repo_files: Option<&'a [String]>,
     repo_files: &'a [RepoFile<'a>],
     registry: &'a LanguageRegistry,
+}
+
+const MAX_LOG_SECRET_SCAN_BYTES: usize = 4 * 1024 * 1024;
+
+fn is_streamed_log_path(rel_path: &str) -> bool {
+    let lower = rel_path.to_ascii_lowercase();
+    lower.ends_with(".jsonl") || lower.ends_with(".log")
+}
+
+fn resolve_supabase_ctx<'a>(
+    root: &Path,
+    cached: &'a mut Option<exposure::SupabaseContext>,
+    fallback: &'a mut Option<exposure::SupabaseContext>,
+    has_sql: bool,
+) -> &'a exposure::SupabaseContext {
+    if has_sql {
+        cached.get_or_insert_with(|| exposure::detect_supabase_context(root))
+    } else {
+        fallback.insert(exposure::SupabaseContext {
+            is_supabase: false,
+            exposed_schemas: vec!["public".to_string()],
+        })
+    }
 }
 
 pub fn run_checks(
@@ -95,6 +126,16 @@ pub fn run_checks(
     let run_ci_supply_chain =
         check_enabled("ci-supply-chain", cfg.checks.ci_supply_chain, opts);
     let run_tamper = check_enabled("tamper-detection", cfg.checks.tamper_detection, opts);
+    let run_backend_exposure =
+        check_enabled("backend-exposure", cfg.checks.backend_exposure, opts);
+    let run_agent_config = check_enabled("agent-config", cfg.checks.agent_config, opts);
+    let run_dependency_review =
+        check_enabled("dependency-review", cfg.checks.dependency_review, opts);
+    let run_integrity = check_enabled("test-integrity", cfg.checks.test_integrity, opts);
+    let run_settings = check_enabled("test-settings", cfg.checks.test_settings, opts);
+    let run_special = check_enabled("test-special-casing", cfg.checks.test_special_casing, opts);
+    let run_analyzers = check_enabled("python-analyzers", cfg.checks.python_analyzers, opts);
+    let run_silenced = check_enabled("silenced-checks", cfg.checks.silenced_checks, opts);
     let run_type_escape = check_enabled("type-escape", cfg.checks.type_escape, opts);
     let run_swallowed = check_enabled("swallowed-errors", cfg.checks.swallowed_errors, opts);
     let run_over_mocking = check_enabled("over-mocking", cfg.checks.over_mocking, opts);
@@ -128,6 +169,30 @@ pub fn run_checks(
     if run_tamper {
         checks_run.push("tamper-detection".to_string());
     }
+    if run_backend_exposure {
+        checks_run.push("backend-exposure".to_string());
+    }
+    if run_agent_config {
+        checks_run.push("agent-config".to_string());
+    }
+    if run_dependency_review {
+        checks_run.push("dependency-review".to_string());
+    }
+    if run_integrity {
+        checks_run.push("test-integrity".to_string());
+    }
+    if run_settings {
+        checks_run.push("test-settings".to_string());
+    }
+    if run_special {
+        checks_run.push("test-special-casing".to_string());
+    }
+    if run_analyzers {
+        checks_run.push("python-analyzers".to_string());
+    }
+    if run_silenced {
+        checks_run.push("silenced-checks".to_string());
+    }
     if run_type_escape {
         checks_run.push("type-escape".to_string());
     }
@@ -148,22 +213,45 @@ pub fn run_checks(
     }
 
     let default_ignores = config::default_ignore_dirs();
-    let repo_files = walk_repo_files(&opts.root, default_ignores, &cfg.ignore, registry);
-
-    let mut languages_detected: BTreeSet<String> = repo_files
-        .iter()
-        .map(|f| f.lang.id.clone())
-        .collect();
-
     let git_root = git::repo_root(&opts.root);
     let in_git_repo = git_root.is_some();
     let has_base = git_root
         .as_deref()
         .is_some_and(|gr| git::has_ref(gr, &opts.base_ref));
 
+    // Fetch git file inventory once and reuse across all repo-wide passes.
+    let all_repo_files = if in_git_repo {
+        git::list_non_ignored_files(&opts.root).map(|files| {
+            let mut seen = HashSet::with_capacity(files.len());
+            files
+                .into_iter()
+                .filter(|f| seen.insert(f.clone()))
+                .collect::<Vec<_>>()
+        })
+    } else {
+        None
+    };
+
+    let repo_files = walk_repo_files(
+        &opts.root,
+        all_repo_files.as_deref(),
+        default_ignores,
+        &cfg.ignore,
+        registry,
+    );
+
+    let mut languages_detected: BTreeSet<String> = repo_files
+        .iter()
+        .map(|f| f.lang.id.clone())
+        .collect();
+
+    let raw_changes = if let Some(ref gr) = git_root {
+        git::changed_files(gr, &opts.base_ref, opts.staged)?
+    } else {
+        Vec::new()
+    };
     let changes = if let Some(ref gr) = git_root {
-        let raw = git::changed_files(gr, &opts.base_ref, opts.staged)?;
-        scope_changes(&opts.root, gr, raw, default_ignores, &cfg.ignore)
+        scope_changes(&opts.root, gr, &raw_changes, default_ignores, &cfg.ignore)
     } else {
         Vec::new()
     };
@@ -178,7 +266,15 @@ pub fn run_checks(
 
     // 1. HAWK001: require-tests
     if run_require_tests && in_git_repo && let Some(ref gr) = git_root {
-        check_require_tests(opts, gr, has_base, &changes, registry, &mut findings);
+        check_require_tests(
+            opts,
+            gr,
+            has_base,
+            &changes,
+            registry,
+            &repo_files,
+            &mut findings,
+        );
     }
 
     // 2. HAWK002 & HAWK003: no-removed-tests
@@ -192,6 +288,8 @@ pub fn run_checks(
         git_root: git_root.as_deref(),
         in_git_repo,
         changes: &changes,
+        raw_changes: &raw_changes,
+        all_repo_files: all_repo_files.as_deref(),
         repo_files: &repo_files,
         registry,
     };
@@ -210,7 +308,7 @@ pub fn run_checks(
         } else {
             ScanCache::empty(fp)
         };
-        let dirty = populate_repo_cache(&repo_files, &mut loaded);
+        let dirty = populate_repo_cache(&opts.root, &repo_files, &mut loaded);
         if use_disk_cache && dirty {
             let _ = loaded.save(&cpath);
         }
@@ -232,6 +330,20 @@ pub fn run_checks(
     // 5. HAWK007: no-secrets
     if run_no_secrets {
         check_no_secrets(&scan_ctx, scan_cache.as_ref(), &mut findings);
+    }
+
+    // 5b. HAWK011: backend-exposure (public secret env vars, client service-role, RLS, Firebase)
+    let mut detected_supabase_ctx: Option<exposure::SupabaseContext> = None;
+    if run_backend_exposure {
+        check_backend_exposure(&scan_ctx, &mut detected_supabase_ctx, &mut findings);
+    }
+
+    // 5c. HAWK012 / HAWK013: diff-aware agent config and dependency review
+    if run_agent_config {
+        check_agent_config(&scan_ctx, has_base, &mut findings);
+    }
+    if run_dependency_review {
+        check_dependency_review(&scan_ctx, has_base, &mut findings);
     }
 
     // 6. HAWK008: ci-supply-chain (GitHub Actions, GitLab CI, Dockerfiles, Kubernetes)
@@ -258,7 +370,90 @@ pub fn run_checks(
         ));
     }
 
-    // HAWK020–HAWK022 / HAWK025: AI-slop checks on newly added lines (or the whole tree with --all).
+    // 8. HAWK014–HAWK018: Python test integrity, settings, special-casing, analyzers
+    if has_base && let Some(ref gr) = git_root {
+        if run_integrity || run_settings {
+            let mut production_tokens = BTreeSet::new();
+            for rf in &repo_files {
+                if rf.lang.id == "python"
+                    && !rf.is_test
+                    && let Ok(src) = fs::read_to_string(&rf.abs_path)
+                {
+                    production_tokens.extend(integrity::python::production_tokens(&src));
+                }
+            }
+            let packed: Vec<(String, String, Option<String>, bool, bool)> = changes
+                .iter()
+                .map(|ch| {
+                    let is_python = ch.rel_path.ends_with(".py")
+                        || integrity::settings::is_settings_path(&ch.rel_path);
+                    (
+                        ch.rel_path.clone(),
+                        ch.git_path.clone(),
+                        ch.old_git_path.clone(),
+                        matches!(ch.status, FileStatus::Deleted),
+                        is_python,
+                    )
+                })
+                .collect();
+            let mut extra = integrity::scan_python_integrity(
+                &opts.root,
+                gr,
+                &opts.base_ref,
+                opts.staged,
+                &packed,
+                &production_tokens,
+            );
+            extra.retain(|f| {
+                (run_integrity && f.code == integrity::CODE_INTEGRITY)
+                    || (run_settings && f.code == integrity::CODE_SETTINGS)
+            });
+            findings.extend(extra);
+        }
+        if run_special {
+            let packed: Vec<(String, String, bool)> = changes
+                .iter()
+                .filter(|ch| !matches!(ch.status, FileStatus::Deleted))
+                .map(|ch| {
+                    let is_test = registry
+                        .for_path(Path::new(&ch.rel_path))
+                        .is_some_and(|lang| lang.is_test_file(&ch.rel_path));
+                    (ch.rel_path.clone(), ch.git_path.clone(), is_test)
+                })
+                .collect();
+            findings.extend(special::scan_special_casing(
+                &opts.root,
+                gr,
+                &opts.base_ref,
+                opts.staged,
+                &packed,
+                registry,
+            ));
+        }
+        if run_analyzers || run_silenced {
+            let changed: Vec<String> = changes.iter().map(|ch| ch.rel_path.clone()).collect();
+            let plugin_names: HashSet<String> = cfg
+                .plugins
+                .iter()
+                .map(|p| p.name.to_ascii_lowercase())
+                .collect();
+            let mut extra = analyzers::scan_python_quality(
+                &opts.root,
+                gr,
+                &opts.base_ref,
+                opts.staged,
+                &changed,
+                &plugin_names,
+            );
+            extra.retain(|f| {
+                (run_analyzers && f.code == analyzers::CODE_ANALYZERS)
+                    || (run_silenced && f.code == analyzers::CODE_SILENCED)
+            });
+            findings.extend(extra);
+        }
+    }
+
+    // 9. HAWK020–HAWK025: AI-slop checks on newly added lines (or the whole tree with --all).
     if run_type_escape || run_swallowed || run_over_mocking || run_unvalidated || run_strictness {
         let change_rows: Vec<(String, String, bool)> = changes
             .iter()
@@ -313,7 +508,6 @@ pub fn run_checks(
         && in_git_repo
         && let Some(ref gr) = git_root
     {
-        let raw_changes = git::changed_files(gr, &opts.base_ref, opts.staged)?;
         findings.extend(strictness::scan(
             &opts.root,
             gr,
@@ -336,26 +530,31 @@ pub fn run_checks(
         ));
     }
 
-    // 8. HAWK010: tamper-detection (diff-aware; evaluated against the base revision)
-    if run_tamper
-        && let Some(ref snap) = base_snapshot
-        && let Some(ref gr) = git_root
-    {
-        let raw_changes = git::changed_files(gr, &opts.base_ref, opts.staged)?;
+    // 10. HAWK010: tamper-detection (diff-aware; evaluated against the base revision)
+    if run_tamper && let Some(ref snap) = base_snapshot {
+        let has_sql = raw_changes
+            .iter()
+            .any(|ch| !matches!(ch.status, FileStatus::Deleted) && exposure::is_sql_path(&ch.path));
+        let mut fallback_sb = None;
+        let supabase_ctx = resolve_supabase_ctx(
+            &opts.root,
+            &mut detected_supabase_ctx,
+            &mut fallback_sb,
+            has_sql,
+        );
         // Compare against the config this scan actually loaded, including `--config`.
         let scan_findings = findings.clone();
         findings.extend(tamper::scan_tamper(
             &opts.root,
-            &opts.base_ref,
-            opts.staged,
             snap,
             current_cfg,
             &raw_changes,
             &scan_findings,
+            supabase_ctx,
         ));
     }
 
-    // 9. External structured plugins (parallel, argv-only; respects --only / --skip plugins)
+    // 10. External structured plugins (parallel, argv-only; respects --only / --skip plugins)
     if check_enabled("plugins", true, opts) {
         plugins::run_plugins(
             &opts.root,
@@ -484,11 +683,13 @@ fn check_require_tests(
     has_base: bool,
     changes: &[ScopedChange],
     registry: &LanguageRegistry,
+    repo_files: &[RepoFile<'_>],
     findings: &mut Vec<Finding>,
 ) {
     // Scope test coverage per (monorepo project root, language) so tests in one sub-project
     // never mask untested production code in another sub-project.
-    let mut project_langs_with_tests: HashSet<(String, &str)> = HashSet::new();
+    let mut project_langs_with_tests: HashSet<(String, String)> = HashSet::new();
+    let mut changed_tests: Vec<(String, String, String)> = Vec::new();
     for ch in changes {
         if matches!(ch.status, FileStatus::Deleted) {
             continue;
@@ -498,7 +699,16 @@ fn check_require_tests(
             && has_substantive_test_diff(opts, git_root, has_base, ch, lang)
         {
             let proj = detect_project_root(&opts.root, &ch.rel_path);
-            project_langs_with_tests.insert((proj, lang.id.as_str()));
+            project_langs_with_tests.insert((proj.clone(), lang.id.clone()));
+            if let Some(src) = read_current_file(
+                &opts.root,
+                Some(git_root),
+                opts.staged,
+                &ch.rel_path,
+                &ch.git_path,
+            ) {
+                changed_tests.push((proj, ch.rel_path.clone(), src));
+            }
         }
     }
 
@@ -513,19 +723,42 @@ fn check_require_tests(
             continue;
         }
 
+        let Some(curr_src) = read_current_file(
+            &opts.root,
+            Some(git_root),
+            opts.staged,
+            &ch.rel_path,
+            &ch.git_path,
+        ) else {
+            continue;
+        };
+        if is_generated_source(&ch.rel_path, &curr_src) || is_k6_load_script(&ch.rel_path, &curr_src)
+        {
+            continue;
+        }
+
         let added = git::added_lines(git_root, &opts.base_ref, opts.staged, &ch.git_path);
         if !parse::has_substantive_code(&added, lang) {
             continue;
         }
 
         let proj = detect_project_root(&opts.root, &ch.rel_path);
-        if project_langs_with_tests.contains(&(proj.clone(), lang.id.as_str())) {
+        if project_langs_with_tests.contains(&(proj.clone(), lang.id.clone())) {
             continue;
         }
 
         if lang.inline_tests
             && has_inline_test_update(opts, git_root, has_base, ch, lang, &added)
         {
+            continue;
+        }
+
+        if cross_language_or_workspace_covered(
+            &opts.root,
+            &proj,
+            &ch.rel_path,
+            &changed_tests,
+        ) {
             continue;
         }
 
@@ -549,10 +782,187 @@ fn check_require_tests(
             ),
             fix: format!(
                 "Add or update tests{scope_note} covering your changes in '{}'. {}",
-                ch.rel_path, lang.suggested_test_hint
+                ch.rel_path,
+                test_hint_for_lang(lang, project_uses_node_assert(repo_files, &proj))
             ),
         });
     }
+}
+
+fn test_hint_for_lang(lang: &LanguageSpec, uses_node_assert: bool) -> String {
+    if uses_node_assert && (lang.id == "typescript" || lang.id == "javascript") {
+        if lang.id == "typescript" {
+            "Add or update a matching `*.test.ts` / `*.spec.ts` file with `node:assert` / `assert.*` assertions.".into()
+        } else {
+            "Add or update a matching `*.test.js` / `*.spec.js` file with `node:assert` / `assert.*` assertions.".into()
+        }
+    } else {
+        lang.suggested_test_hint.clone()
+    }
+}
+
+fn project_uses_node_assert(repo_files: &[RepoFile<'_>], proj: &str) -> bool {
+    repo_files.iter().any(|rf| {
+        if rf.lang.id != "typescript" && rf.lang.id != "javascript" {
+            return false;
+        }
+        if !proj.is_empty() && !rf.rel_path.starts_with(&format!("{proj}/")) && rf.rel_path != proj {
+            return false;
+        }
+        if proj.is_empty() && rf.rel_path.contains('/') {
+            // Root package: ignore nested workspace packages that have their own manifest.
+            let first = rf.rel_path.split('/').next().unwrap_or("");
+            if repo_files.iter().any(|other| other.rel_path == format!("{first}/package.json")) {
+                return false;
+            }
+        }
+        fs::read_to_string(&rf.abs_path).ok().is_some_and(|src| {
+            src.contains("node:assert")
+                || src.contains("from 'assert'")
+                || src.contains("from \"assert\"")
+                || src.contains("require('assert')")
+                || src.contains("require(\"assert\")")
+                || src.contains("assert/strict")
+        })
+    })
+}
+
+fn is_k6_load_script(rel_path: &str, content: &str) -> bool {
+    let lower = rel_path.to_ascii_lowercase();
+    if lower.contains("/k6/")
+        || lower.starts_with("k6/")
+        || lower.ends_with(".k6.js")
+        || lower.ends_with(".k6.ts")
+    {
+        return true;
+    }
+    content.contains("from 'k6")
+        || content.contains("from \"k6")
+        || content.contains("require('k6")
+        || content.contains("require(\"k6")
+}
+
+fn cross_language_or_workspace_covered(
+    root: &Path,
+    prod_proj: &str,
+    prod_path: &str,
+    changed_tests: &[(String, String, String)],
+) -> bool {
+    let prod_name = Path::new(prod_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(prod_path);
+    let prod_stem = Path::new(prod_name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(prod_name);
+    let prod_pkg = package_name_for_project(root, prod_proj);
+    let workspace = detect_workspace_root(root, prod_path);
+
+    for (test_proj, _test_path, src) in changed_tests {
+        let same_project = test_proj == prod_proj;
+        let sibling = workspace.as_ref().is_some_and(|ws| {
+            workspace_root_for_project(root, test_proj).as_ref() == Some(ws)
+        });
+        if !same_project && !sibling {
+            continue;
+        }
+        if test_mentions_production(src, prod_path, prod_name, prod_stem, prod_pkg.as_deref()) {
+            return true;
+        }
+    }
+    false
+}
+
+fn test_mentions_production(
+    src: &str,
+    prod_path: &str,
+    prod_name: &str,
+    prod_stem: &str,
+    prod_pkg: Option<&str>,
+) -> bool {
+    if src.contains(prod_path) || src.contains(prod_name) {
+        return true;
+    }
+    // Match module specifiers (`./button`, `/button`), not a bare stem inside a title.
+    if prod_stem.len() >= 3
+        && (src.contains(&format!("/{prod_stem}"))
+            || src.contains(&format!("./{prod_stem}"))
+            || src.contains(&format!("'{prod_stem}'"))
+            || src.contains(&format!("\"{prod_stem}\"")))
+    {
+        return true;
+    }
+    if let Some(pkg) = prod_pkg
+        && pkg.len() >= 2
+        && src.contains(pkg)
+    {
+        return true;
+    }
+    false
+}
+
+fn package_name_for_project(root: &Path, proj: &str) -> Option<String> {
+    let pkg_path = if proj.is_empty() {
+        root.join("package.json")
+    } else {
+        root.join(proj).join("package.json")
+    };
+    let raw = fs::read_to_string(pkg_path).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    val.get("name")
+        .and_then(|n| n.as_str())
+        .map(str::to_string)
+}
+
+fn detect_workspace_root(root: &Path, rel_path: &str) -> Option<String> {
+    let mut cur = Path::new(rel_path).parent();
+    while let Some(dir) = cur {
+        let abs = if dir.as_os_str().is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(dir)
+        };
+        if is_workspace_root(&abs) {
+            return Some(dir.to_string_lossy().replace('\\', "/"));
+        }
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        cur = dir.parent();
+    }
+    if is_workspace_root(root) {
+        Some(String::new())
+    } else {
+        None
+    }
+}
+
+fn workspace_root_for_project(root: &Path, proj: &str) -> Option<String> {
+    let probe = if proj.is_empty() {
+        "package.json".to_string()
+    } else {
+        format!("{proj}/package.json")
+    };
+    detect_workspace_root(root, &probe)
+}
+
+fn is_workspace_root(dir: &Path) -> bool {
+    if dir.join("pnpm-workspace.yaml").is_file() {
+        return true;
+    }
+    if let Ok(raw) = fs::read_to_string(dir.join("package.json"))
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        && (val.get("workspaces").is_some())
+    {
+        return true;
+    }
+    if let Ok(raw) = fs::read_to_string(dir.join("Cargo.toml"))
+        && raw.contains("[workspace]")
+    {
+        return true;
+    }
+    false
 }
 
 fn non_empty_stripped_lines(src: &str, lang: &LanguageSpec) -> Vec<String> {
@@ -654,6 +1064,27 @@ fn has_inline_test_update(
     })
 }
 
+struct NamedTest {
+    file: String,
+    lang_id: String,
+    name: String,
+    line: usize,
+    body: String,
+}
+
+fn test_title_still_present(src: &str, name: &str) -> bool {
+    if name.len() < 4 {
+        return false;
+    }
+    // Require a call site (`alias('title'`), not a leftover comment that merely
+    // quotes the old title after a real deletion.
+    src.contains(&format!("('{name}'"))
+        || src.contains(&format!("(\"{name}\""))
+        || src.contains(&format!("(`{name}`"))
+        || src.contains(&format!("( '{name}'"))
+        || src.contains(&format!("( \"{name}\""))
+}
+
 fn check_no_removed_tests(
     opts: &CheckOptions,
     git_root: &Path,
@@ -661,6 +1092,10 @@ fn check_no_removed_tests(
     registry: &LanguageRegistry,
     findings: &mut Vec<Finding>,
 ) {
+    let mut removed: Vec<NamedTest> = Vec::new();
+    let mut added_or_renamed_in: Vec<NamedTest> = Vec::new();
+    let mut deleted_files: Vec<(String, String, usize)> = Vec::new();
+
     for ch in changes {
         let Some(lang) = registry.for_path(Path::new(&ch.rel_path)) else {
             continue;
@@ -676,64 +1111,80 @@ fn check_no_removed_tests(
                     .map(|src| parse::extract_tests(&src, lang))
                     .unwrap_or_default();
                 if is_test_file || !base_tests.is_empty() {
-                    let count = base_tests.len();
-                    findings.push(Finding {
-                        code: "HAWK002".to_string(),
-                        check: "no-removed-tests".to_string(),
-                        severity: Severity::Error,
-                        language: Some(lang.id.clone()),
-                        file: ch.rel_path.clone(),
-                        line: None,
-                        symbol: None,
-                        message: format!(
-                            "Deleted test file '{}' containing {} test(s).",
-                            ch.rel_path, count
-                        ),
-                        fix: format!(
-                            "Restore test file '{}' ({} test(s)) and fix any failing tests rather than deleting them, or confirm intentional removal with the user.",
-                            ch.rel_path, count
-                        ),
-                    });
+                    deleted_files.push((
+                        ch.rel_path.clone(),
+                        lang.id.clone(),
+                        base_tests.len(),
+                    ));
+                    for bt in base_tests {
+                        removed.push(NamedTest {
+                            file: ch.rel_path.clone(),
+                            lang_id: lang.id.clone(),
+                            name: bt.name,
+                            line: bt.line,
+                            body: bt.body,
+                        });
+                    }
                 }
             }
-            FileStatus::Modified | FileStatus::Renamed { .. } => {
-                let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
-                let Some(base_src) = git::file_at_ref(git_root, &opts.base_ref, base_path) else {
-                    continue;
-                };
-                let Some(curr_src) = read_current_file(
+            FileStatus::Modified | FileStatus::Renamed { .. } | FileStatus::Added => {
+                let curr_src = read_current_file(
                     &opts.root,
                     Some(git_root),
                     opts.staged,
                     &ch.rel_path,
                     &ch.git_path,
-                ) else {
+                );
+                let Some(curr_src) = curr_src else {
+                    continue;
+                };
+                let curr_tests = parse::extract_tests(&curr_src, lang);
+
+                if matches!(ch.status, FileStatus::Added) {
+                    for ct in curr_tests {
+                        added_or_renamed_in.push(NamedTest {
+                            file: ch.rel_path.clone(),
+                            lang_id: lang.id.clone(),
+                            name: ct.name,
+                            line: ct.line,
+                            body: ct.body,
+                        });
+                    }
+                    continue;
+                }
+
+                let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
+                let Some(base_src) = git::file_at_ref(git_root, &opts.base_ref, base_path) else {
                     continue;
                 };
 
                 let base_tests = parse::extract_tests(&base_src, lang);
-                let curr_tests = parse::extract_tests(&curr_src, lang);
-
                 let curr_names: HashSet<&str> =
                     curr_tests.iter().map(|t| t.name.as_str()).collect();
+                let base_names: HashSet<&str> =
+                    base_tests.iter().map(|t| t.name.as_str()).collect();
+
                 for bt in &base_tests {
-                    if !curr_names.contains(bt.name.as_str()) {
-                        findings.push(Finding {
-                            code: "HAWK002".to_string(),
-                            check: "no-removed-tests".to_string(),
-                            severity: Severity::Error,
-                            language: Some(lang.id.clone()),
+                    if !curr_names.contains(bt.name.as_str())
+                        && !test_title_still_present(&curr_src, &bt.name)
+                    {
+                        removed.push(NamedTest {
                             file: ch.rel_path.clone(),
-                            line: Some(bt.line),
-                            symbol: Some(bt.name.clone()),
-                            message: format!(
-                                "Test '{}' was removed from '{}'.",
-                                bt.name, ch.rel_path
-                            ),
-                            fix: format!(
-                                "Restore test '{}' in '{}' and make it pass, or explain intentional removal before deleting existing test coverage.",
-                                bt.name, ch.rel_path
-                            ),
+                            lang_id: lang.id.clone(),
+                            name: bt.name.clone(),
+                            line: bt.line,
+                            body: bt.body.clone(),
+                        });
+                    }
+                }
+                for ct in &curr_tests {
+                    if !base_names.contains(ct.name.as_str()) {
+                        added_or_renamed_in.push(NamedTest {
+                            file: ch.rel_path.clone(),
+                            lang_id: lang.id.clone(),
+                            name: ct.name.clone(),
+                            line: ct.line,
+                            body: ct.body.clone(),
                         });
                     }
                 }
@@ -768,12 +1219,91 @@ fn check_no_removed_tests(
                     }
                 }
             }
-            FileStatus::Added => {}
         }
+    }
+
+    let mut consumed_new = vec![false; added_or_renamed_in.len()];
+    let mut unmatched_removed: Vec<&NamedTest> = Vec::new();
+    for old in &removed {
+        let mut matched = false;
+        for (idx, new) in added_or_renamed_in.iter().enumerate() {
+            if consumed_new[idx] || new.lang_id != old.lang_id {
+                continue;
+            }
+            if parse::tests_are_rename_equivalent(&old.body, &new.body) {
+                consumed_new[idx] = true;
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            unmatched_removed.push(old);
+        }
+    }
+
+    let mut deleted_file_unmatched: HashMap<&str, usize> = HashMap::new();
+    for old in unmatched_removed {
+        if deleted_files.iter().any(|(f, _, _)| f == &old.file) {
+            *deleted_file_unmatched.entry(old.file.as_str()).or_insert(0) += 1;
+            continue;
+        }
+        findings.push(Finding {
+            code: "HAWK002".to_string(),
+            check: "no-removed-tests".to_string(),
+            severity: Severity::Error,
+            language: Some(old.lang_id.clone()),
+            file: old.file.clone(),
+            line: Some(old.line),
+            symbol: Some(old.name.clone()),
+            message: format!("Test '{}' was removed from '{}'.", old.name, old.file),
+            fix: format!(
+                "Restore test '{}' in '{}' and make it pass, or explain intentional removal before deleting existing test coverage.",
+                old.name, old.file
+            ),
+        });
+    }
+
+    for (file, lang_id, count) in &deleted_files {
+        let remaining = deleted_file_unmatched.get(file.as_str()).copied().unwrap_or(0);
+        if remaining == 0 && *count > 0 {
+            // Every test in the deleted file was matched to a renamed/moved case.
+            continue;
+        }
+        if remaining == 0 && *count == 0 {
+            findings.push(Finding {
+                code: "HAWK002".to_string(),
+                check: "no-removed-tests".to_string(),
+                severity: Severity::Error,
+                language: Some(lang_id.clone()),
+                file: file.clone(),
+                line: None,
+                symbol: None,
+                message: format!("Deleted test file '{file}' containing 0 test(s)."),
+                fix: format!(
+                    "Restore test file '{file}' (0 test(s)) and fix any failing tests rather than deleting them, or confirm intentional removal with the user."
+                ),
+            });
+            continue;
+        }
+        findings.push(Finding {
+            code: "HAWK002".to_string(),
+            check: "no-removed-tests".to_string(),
+            severity: Severity::Error,
+            language: Some(lang_id.clone()),
+            file: file.clone(),
+            line: None,
+            symbol: None,
+            message: format!(
+                "Deleted test file '{file}' containing {count} test(s)."
+            ),
+            fix: format!(
+                "Restore test file '{file}' ({count} test(s)) and fix any failing tests rather than deleting them, or confirm intentional removal with the user."
+            ),
+        });
     }
 }
 
-fn populate_repo_cache(repo_files: &[RepoFile<'_>], cache: &mut ScanCache) -> bool {
+fn populate_repo_cache(root: &Path, repo_files: &[RepoFile<'_>], cache: &mut ScanCache) -> bool {
     let worker_count = thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
@@ -783,9 +1313,11 @@ fn populate_repo_cache(repo_files: &[RepoFile<'_>], cache: &mut ScanCache) -> bo
     let mut updates: Vec<(String, CachedFileEntry)> = Vec::new();
     {
         let existing: &ScanCache = cache;
+        let root_buf = root.to_path_buf();
         thread::scope(|scope| {
             let mut handles = Vec::with_capacity(worker_count);
             for chunk in repo_files.chunks(chunk_size) {
+                let root_buf = root_buf.clone();
                 handles.push(scope.spawn(move || {
                     let mut local_updates = Vec::new();
                     for rf in chunk {
@@ -820,7 +1352,7 @@ fn populate_repo_cache(repo_files: &[RepoFile<'_>], cache: &mut ScanCache) -> bo
 
                         let is_generated = is_generated_source(&rf.rel_path, &content);
                         let decls = if !rf.is_test && !is_generated {
-                            parse::extract_symbols(&content, rf.lang, &rf.rel_path)
+                            parse::extract_symbols_in(Some(&root_buf), &content, rf.lang, &rf.rel_path)
                                 .iter()
                                 .map(CachedDecl::from)
                                 .collect()
@@ -919,20 +1451,26 @@ fn check_require_assertions(
         }
     }
 
+    let helper_index = collect_repo_asserting_helpers(opts, repo_files, registry);
+
     for (rel_path, git_path, lang) in targets {
-        let tests: Vec<TestCase> = if git_path.is_none()
+        let proj = detect_project_root(&opts.root, &rel_path);
+        let uses_node_assert = project_uses_node_assert(repo_files, &proj);
+        let extra_helpers = helpers_for_file(&helper_index, &opts.root, &rel_path, lang);
+        let src = match git_path {
+            Some(ref gp) => read_current_file(&opts.root, git_root, opts.staged, &rel_path, gp),
+            None => fs::read_to_string(opts.root.join(&rel_path)).ok(),
+        };
+        let tests: Vec<TestCase> = if extra_helpers.is_empty()
+            && git_path.is_none()
             && let Some(entry) = scan_cache.and_then(|c| c.files.get(&rel_path))
         {
             entry.tests.iter().map(TestCase::from).collect()
         } else {
-            let src = match git_path {
-                Some(ref gp) => read_current_file(&opts.root, git_root, opts.staged, &rel_path, gp),
-                None => fs::read_to_string(opts.root.join(&rel_path)).ok(),
-            };
-            let Some(src) = src else {
+            let Some(ref src) = src else {
                 continue;
             };
-            parse::extract_tests(&src, lang)
+            parse::extract_tests_with_helpers(src, lang, &extra_helpers)
         };
 
         for test in tests {
@@ -957,7 +1495,7 @@ fn check_require_assertions(
                         test.name,
                         rel_path,
                         test.line,
-                        assertion_examples(&lang.id)
+                        assertion_examples(&lang.id, uses_node_assert)
                     ),
                 });
             } else if test.tautological_only {
@@ -978,7 +1516,7 @@ fn check_require_assertions(
                         test.name,
                         rel_path,
                         test.line,
-                        assertion_examples(&lang.id)
+                        assertion_examples(&lang.id, uses_node_assert)
                     ),
                 });
             }
@@ -999,6 +1537,7 @@ fn check_dead_code(
         changes,
         repo_files,
         registry,
+        ..
     } = *ctx;
     let mut target_rel_paths: HashSet<String> = HashSet::new();
     let mut staged_overrides: HashMap<String, String> = HashMap::new();
@@ -1049,7 +1588,7 @@ fn check_dead_code(
             if target_rel_paths.contains(&rf.rel_path)
                 && !is_generated_source(&rf.rel_path, staged_content)
             {
-                let syms = parse::extract_symbols(staged_content, rf.lang, &rf.rel_path);
+                let syms = parse::extract_symbols_in(Some(&opts.root), staged_content, rf.lang, &rf.rel_path);
                 if !syms.is_empty() {
                     scanned_symbols.push((rf.rel_path.clone(), rf.lang.id.clone(), syms));
                 }
@@ -1077,7 +1616,7 @@ fn check_dead_code(
         let stripped = parse::strip_for_references_lang(&content, rf.lang);
         parse::count_identifiers(&stripped, &mut ident_counts);
         if target_rel_paths.contains(&rf.rel_path) && !is_generated_source(&rf.rel_path, &content) {
-            let syms = parse::extract_symbols(&content, rf.lang, &rf.rel_path);
+            let syms = parse::extract_symbols_in(Some(&opts.root), &content, rf.lang, &rf.rel_path);
             if !syms.is_empty() {
                 scanned_symbols.push((rf.rel_path.clone(), rf.lang.id.clone(), syms));
             }
@@ -1087,7 +1626,7 @@ fn check_dead_code(
     for (rel_path, lang, content) in extra_staged_targets {
         let stripped = parse::strip_for_references_lang(&content, lang);
         parse::count_identifiers(&stripped, &mut ident_counts);
-        let syms = parse::extract_symbols(&content, lang, &rel_path);
+        let syms = parse::extract_symbols_in(Some(&opts.root), &content, lang, &rel_path);
         if !syms.is_empty() {
             scanned_symbols.push((rel_path, lang.id.clone(), syms));
         }
@@ -1095,7 +1634,12 @@ fn check_dead_code(
 
     // Count identifier references in doc/template files (.mdx, .vue, .svelte, .astro)
     // so Storybook MDX docs and component templates don't trigger dead-code false positives.
-    for doc_path in list_reference_only_files(&opts.root, config::default_ignore_dirs(), &cfg.ignore) {
+    for doc_path in list_reference_only_files(
+        &opts.root,
+        ctx.all_repo_files,
+        config::default_ignore_dirs(),
+        &cfg.ignore,
+    ) {
         if let Ok(content) = fs::read_to_string(&doc_path) {
             parse::count_identifiers(&content, &mut ident_counts);
         }
@@ -1181,21 +1725,47 @@ fn check_no_secrets(
             }
         }
         // Also scan non-code config/env/container files so `--all` matches diff-mode secret coverage.
-        for (rel_path, abs_path) in
-            list_extra_secret_files(&opts.root, config::default_ignore_dirs(), &ctx.cfg.ignore)
-        {
+        for (rel_path, abs_path) in list_extra_secret_files(
+            &opts.root,
+            ctx.all_repo_files,
+            config::default_ignore_dirs(),
+            &ctx.cfg.ignore,
+        ) {
             if scanned_paths.contains(rel_path.as_str()) {
                 continue;
             }
-            if let Ok(content) = fs::read_to_string(&abs_path) {
+            if is_streamed_log_path(&rel_path) {
+                if let Ok(found) = secrets::scan_secrets_bounded(
+                    &rel_path,
+                    &abs_path,
+                    None,
+                    MAX_LOG_SECRET_SCAN_BYTES,
+                ) {
+                    findings.extend(found);
+                }
+            } else if let Ok(content) = fs::read_to_string(&abs_path) {
                 findings.extend(secrets::scan_secrets(&rel_path, &content, None));
             }
         }
         return;
     }
 
-    for ch in changes {
+    let extra = collect_extra_agent_changes(ctx, secrets::is_agent_secret_path);
+    for ch in changes.iter().chain(extra.iter()) {
         if matches!(ch.status, FileStatus::Deleted) {
+            continue;
+        }
+        let lang_id = registry.for_path(Path::new(&ch.rel_path)).map(|l| l.id.as_str());
+        if !opts.staged && is_streamed_log_path(&ch.rel_path) {
+            let abs = opts.root.join(&ch.rel_path);
+            if let Ok(found) = secrets::scan_secrets_bounded(
+                &ch.rel_path,
+                &abs,
+                lang_id,
+                MAX_LOG_SECRET_SCAN_BYTES,
+            ) {
+                findings.extend(found);
+            }
             continue;
         }
         let Some(content) =
@@ -1203,7 +1773,6 @@ fn check_no_secrets(
         else {
             continue;
         };
-        let lang_id = registry.for_path(Path::new(&ch.rel_path)).map(|l| l.id.as_str());
         let revealed = if let Some(gr) = git_root {
             let old = git::file_at_ref(
                 gr,
@@ -1216,6 +1785,228 @@ fn check_no_secrets(
             content
         };
         findings.extend(secrets::scan_secrets(&ch.rel_path, &revealed, lang_id));
+    }
+}
+
+/// Collect git changes in default-ignored agent paths (e.g. `.claude/`, `.vscode/`),
+/// mirroring `scope_changes` (strip `sub_prefix`, respect `user_ignores`, preserve renames, dedup).
+fn collect_extra_agent_changes(
+    ctx: &ScanCtx<'_>,
+    pred: impl Fn(&str) -> bool,
+) -> Vec<ScopedChange> {
+    let Some(git_root) = ctx.git_root else {
+        return Vec::new();
+    };
+    let mut seen: HashSet<String> = ctx.changes.iter().map(|c| c.git_path.clone()).collect();
+    scope_changes(&ctx.opts.root, git_root, ctx.raw_changes, &[], &ctx.cfg.ignore)
+        .into_iter()
+        .filter(|ch| {
+            !matches!(ch.status, FileStatus::Deleted)
+                && pred(&ch.rel_path)
+                && seen.insert(ch.git_path.clone())
+        })
+        .collect()
+}
+
+fn check_backend_exposure(
+    ctx: &ScanCtx<'_>,
+    detected_supabase_ctx: &mut Option<exposure::SupabaseContext>,
+    findings: &mut Vec<Finding>,
+) {
+    let ScanCtx {
+        opts,
+        git_root,
+        in_git_repo,
+        changes,
+        ..
+    } = *ctx;
+
+    if opts.all || !in_git_repo {
+        let files = list_matching_repo_files(
+            &opts.root,
+            ctx.all_repo_files,
+            config::default_ignore_dirs(),
+            &ctx.cfg.ignore,
+            exposure::is_exposure_scan_path,
+        );
+        if files.is_empty() {
+            return;
+        }
+        let has_sql = files.iter().any(|(rel, _)| exposure::is_sql_path(rel));
+        let mut fallback_sb = None;
+        let supabase_ctx = resolve_supabase_ctx(
+            &opts.root,
+            detected_supabase_ctx,
+            &mut fallback_sb,
+            has_sql,
+        );
+
+        if files.len() > 32 {
+            let worker_count = thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .min(files.len());
+            let chunk_size = files.len().div_ceil(worker_count).max(1);
+            thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(worker_count);
+                for chunk in files.chunks(chunk_size) {
+                    handles.push(scope.spawn(move || {
+                        let mut local = Vec::new();
+                        for (rel_path, abs_path) in chunk {
+                            if let Ok(content) = fs::read_to_string(abs_path) {
+                                local.extend(exposure::scan_exposure_with_schemas(
+                                    rel_path,
+                                    &content,
+                                    supabase_ctx.is_supabase,
+                                    &supabase_ctx.exposed_schemas,
+                                ));
+                            }
+                        }
+                        local
+                    }));
+                }
+                for handle in handles {
+                    if let Ok(local) = handle.join() {
+                        findings.extend(local);
+                    }
+                }
+            });
+        } else {
+            for (rel_path, abs_path) in &files {
+                if let Ok(content) = fs::read_to_string(abs_path) {
+                    findings.extend(exposure::scan_exposure_with_schemas(
+                        rel_path,
+                        &content,
+                        supabase_ctx.is_supabase,
+                        &supabase_ctx.exposed_schemas,
+                    ));
+                }
+            }
+        }
+        return;
+    }
+
+    let candidates: Vec<&ScopedChange> = changes
+        .iter()
+        .filter(|ch| {
+            !matches!(ch.status, FileStatus::Deleted)
+                && exposure::is_exposure_scan_path(&ch.rel_path)
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let has_sql = candidates.iter().any(|ch| exposure::is_sql_path(&ch.rel_path));
+    let mut fallback_sb = None;
+    let supabase_ctx = resolve_supabase_ctx(
+        &opts.root,
+        detected_supabase_ctx,
+        &mut fallback_sb,
+        has_sql,
+    );
+
+    for ch in candidates {
+        let Some(content) =
+            read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
+        else {
+            continue;
+        };
+        let revealed = if let Some(gr) = git_root {
+            let old = git::file_at_ref(
+                gr,
+                &opts.base_ref,
+                ch.old_git_path.as_deref().unwrap_or(&ch.git_path),
+            )
+            .unwrap_or_default();
+            tamper::reveal_new_suppressions(&old, &content)
+        } else {
+            content
+        };
+        findings.extend(exposure::scan_exposure_with_schemas(
+            &ch.rel_path,
+            &revealed,
+            supabase_ctx.is_supabase,
+            &supabase_ctx.exposed_schemas,
+        ));
+    }
+}
+
+fn check_agent_config(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec<Finding>) {
+    let ScanCtx {
+        opts,
+        git_root,
+        changes,
+        ..
+    } = *ctx;
+    let extra = collect_extra_agent_changes(ctx, agent_cfg::is_agent_config_path);
+    for ch in changes.iter().chain(extra.iter()) {
+        if matches!(ch.status, FileStatus::Deleted) || !agent_cfg::is_agent_config_path(&ch.rel_path)
+        {
+            continue;
+        }
+        let Some(curr) =
+            read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
+        else {
+            continue;
+        };
+        let old = if has_base && let Some(gr) = git_root {
+            git::file_at_ref(
+                gr,
+                &opts.base_ref,
+                ch.old_git_path.as_deref().unwrap_or(&ch.git_path),
+            )
+            .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        findings.extend(agent_cfg::scan_agent_config_diff(&ch.rel_path, &old, &curr));
+    }
+}
+
+fn check_dependency_review(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec<Finding>) {
+    let ScanCtx {
+        opts,
+        git_root,
+        in_git_repo,
+        changes,
+        ..
+    } = *ctx;
+
+    if opts.all || !in_git_repo {
+        for (rel_path, abs_path) in list_matching_repo_files(
+            &opts.root,
+            ctx.all_repo_files,
+            config::default_ignore_dirs(),
+            &ctx.cfg.ignore,
+            deps::is_manifest_path,
+        ) {
+            if let Ok(content) = fs::read_to_string(&abs_path) {
+                findings.extend(deps::scan_dependency_diff(&rel_path, "", &content));
+            }
+        }
+        return;
+    }
+
+    for ch in changes {
+        if matches!(ch.status, FileStatus::Deleted) || !deps::is_manifest_path(&ch.rel_path) {
+            continue;
+        }
+        let Some(curr) =
+            read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
+        else {
+            continue;
+        };
+        let old = if has_base && let Some(gr) = git_root {
+            git::file_at_ref(
+                gr,
+                &opts.base_ref,
+                ch.old_git_path.as_deref().unwrap_or(&ch.git_path),
+            )
+            .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        findings.extend(deps::scan_dependency_diff(&ch.rel_path, &old, &curr));
     }
 }
 
@@ -1237,9 +2028,13 @@ fn check_ci_supply_chain(
     let mut bytes_count = 0u64;
 
     if opts.all || !in_git_repo {
-        for (rel_path, abs_path) in
-            list_ci_and_container_files(&opts.root, config::default_ignore_dirs(), &cfg.ignore)
-        {
+        for (rel_path, abs_path) in list_matching_repo_files(
+            &opts.root,
+            ctx.all_repo_files,
+            config::default_ignore_dirs(),
+            &cfg.ignore,
+            ci_sec::is_ci_or_container_path,
+        ) {
             if let Ok(content) = fs::read_to_string(&abs_path) {
                 files_count += 1;
                 bytes_count += content.len() as u64;
@@ -1290,6 +2085,7 @@ fn check_ci_supply_chain(
 
 fn list_extra_secret_files(
     root: &Path,
+    all_repo_files: Option<&[String]>,
     default_ignores: &[&str],
     user_ignores: &[String],
 ) -> Vec<(String, PathBuf)> {
@@ -1297,6 +2093,9 @@ fn list_extra_secret_files(
         "env", "yml", "yaml", "json", "toml", "tfvars", "ini", "conf", "properties", "cfg",
     ];
     let is_secret_bearing = |rel: &str| {
+        if secrets::is_agent_secret_path(rel) {
+            return true;
+        }
         let base = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
         if base == ".env"
             || base.starts_with(".env.")
@@ -1312,16 +2111,18 @@ fn list_extra_secret_files(
             .is_some_and(|ext| SECRET_EXTS.contains(&ext))
     };
 
-    if let Some(git_files) = git::list_non_ignored_files(root) {
-        let mut seen = HashSet::with_capacity(git_files.len());
+    if let Some(git_files) = all_repo_files {
         return git_files
-            .into_iter()
-            .filter(|rel| seen.insert(rel.clone()))
-            .filter(|rel| !is_ignored(rel, default_ignores, user_ignores))
+            .iter()
+            .filter(|rel| {
+                !is_ignored(rel, &[], user_ignores)
+                    && (secrets::is_agent_secret_path(rel)
+                        || !is_ignored(rel, default_ignores, &[]))
+            })
             .filter(|rel| is_secret_bearing(rel))
             .filter_map(|rel| {
-                let abs = root.join(&rel);
-                abs.is_file().then_some((rel, abs))
+                let abs = root.join(rel);
+                abs.is_file().then_some((rel.clone(), abs))
             })
             .collect();
     }
@@ -1334,7 +2135,24 @@ fn list_extra_secret_files(
         let Ok(rel) = entry.path().strip_prefix(root) else {
             return false;
         };
-        !is_ignored(&normalize_rel(rel), default_ignores, user_ignores)
+        let rel_str = normalize_rel(rel);
+        if is_ignored(&rel_str, &[], user_ignores) {
+            return false;
+        }
+        secrets::is_agent_secret_path(&rel_str)
+            || !is_ignored(&rel_str, default_ignores, &[])
+            || rel_str.split('/').any(|seg| {
+                matches!(
+                    seg,
+                    ".cursor"
+                        | ".claude"
+                        | ".codex"
+                        | ".gemini"
+                        | ".grok"
+                        | ".agents"
+                        | ".vscode"
+                )
+            })
     });
     for entry in walker.flatten() {
         if !entry.file_type().is_file() {
@@ -1344,28 +2162,32 @@ fn list_extra_secret_files(
             continue;
         };
         let rel_path = normalize_rel(rel);
-        if is_secret_bearing(&rel_path) {
+        if !is_ignored(&rel_path, &[], user_ignores)
+            && is_secret_bearing(&rel_path)
+            && (secrets::is_agent_secret_path(&rel_path)
+                || !is_ignored(&rel_path, default_ignores, &[]))
+        {
             out.push((rel_path, entry.into_path()));
         }
     }
     out
 }
 
-fn list_ci_and_container_files(
+fn list_matching_repo_files(
     root: &Path,
+    all_repo_files: Option<&[String]>,
     default_ignores: &[&str],
     user_ignores: &[String],
+    pred: impl Fn(&str) -> bool,
 ) -> Vec<(String, PathBuf)> {
-    if let Some(git_files) = git::list_non_ignored_files(root) {
-        let mut seen = HashSet::with_capacity(git_files.len());
+    if let Some(git_files) = all_repo_files {
         return git_files
-            .into_iter()
-            .filter(|rel| seen.insert(rel.clone()))
+            .iter()
             .filter(|rel| !is_ignored(rel, default_ignores, user_ignores))
-            .filter(|rel| ci_sec::is_ci_or_container_path(rel))
+            .filter(|rel| pred(rel))
             .filter_map(|rel| {
-                let abs = root.join(&rel);
-                abs.is_file().then_some((rel, abs))
+                let abs = root.join(rel);
+                abs.is_file().then_some((rel.clone(), abs))
             })
             .collect();
     }
@@ -1388,7 +2210,7 @@ fn list_ci_and_container_files(
             continue;
         };
         let rel_path = normalize_rel(rel);
-        if ci_sec::is_ci_or_container_path(&rel_path) {
+        if pred(&rel_path) {
             out.push((rel_path, entry.into_path()));
         }
     }
@@ -1417,84 +2239,70 @@ fn is_generated_source(rel_path: &str, content: &str) -> bool {
         || lower.ends_with("_pb2.py")
         || lower.ends_with(".g.cs")
         || lower.ends_with(".designer.cs")
+        || lower.ends_with("capacitor.build.gradle")
+        || lower.ends_with("capacitor.settings.gradle")
+        || (lower.ends_with("package.swift")
+            && (lower.contains("/capapp-spm/")
+                || lower.contains("/capacitor")
+                || content.to_ascii_lowercase().contains("generated by capacitor")))
     {
         return true;
     }
-    content.lines().take(10).any(|line| {
+    content.lines().take(12).any(|line| {
         let l = line.to_ascii_lowercase();
-        (l.contains("code generated") || l.contains("auto-generated") || l.contains("autogenerated"))
-            && (l.contains("do not edit") || l.contains("generated by"))
+        ((l.contains("code generated")
+            || l.contains("auto-generated")
+            || l.contains("autogenerated")
+            || l.contains("generated by capacitor")
+            || l.contains("do not modify"))
+            && (l.contains("do not edit") || l.contains("generated by")))
+            || l.contains("generated by capacitor")
     })
 }
 
 fn list_reference_only_files(
     root: &Path,
+    all_repo_files: Option<&[String]>,
     default_ignores: &[&str],
     user_ignores: &[String],
 ) -> Vec<PathBuf> {
-    const REF_EXTS: &[&str] = &["mdx", "vue", "svelte", "astro", "tftpl", "tfvars"];
-    let matches_ext = |p: &Path| {
-        p.extension()
+    const REF_EXTS: &[&str] = &["mdx", "rst", "vue", "svelte", "astro", "tftpl", "tfvars"];
+    list_matching_repo_files(root, all_repo_files, default_ignores, user_ignores, |rel| {
+        Path::new(rel)
+            .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|ext| REF_EXTS.iter().any(|&r| ext.eq_ignore_ascii_case(r)))
-    };
-
-    if let Some(git_files) = git::list_non_ignored_files(root) {
-        return git_files
-            .into_iter()
-            .filter(|rel| !is_ignored(rel, default_ignores, user_ignores))
-            .filter(|rel| matches_ext(Path::new(rel)))
-            .map(|rel| root.join(rel))
-            .filter(|abs| abs.is_file())
-            .collect();
-    }
-
-    let mut out = Vec::new();
-    let walker = WalkDir::new(root).into_iter().filter_entry(|entry| {
-        if entry.depth() == 0 {
-            return true;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root) else {
-            return false;
-        };
-        !is_ignored(&normalize_rel(rel), default_ignores, user_ignores)
-    });
-    for entry in walker.flatten() {
-        if entry.file_type().is_file() && matches_ext(entry.path()) {
-            out.push(entry.into_path());
-        }
-    }
-    out
+    })
+    .into_iter()
+    .map(|(_, abs)| abs)
+    .collect()
 }
 
 fn walk_repo_files<'a>(
     root: &Path,
+    all_repo_files: Option<&[String]>,
     default_ignores: &[&str],
     user_ignores: &[String],
     registry: &'a LanguageRegistry,
 ) -> Vec<RepoFile<'a>> {
     let mut files = Vec::new();
 
-    // Fast path inside git repos: respect .gitignore, nested .gitignores, and exclude worktrees/build artifacts.
-    if let Some(git_files) = git::list_non_ignored_files(root) {
-        let mut seen = HashSet::with_capacity(git_files.len());
+    // Fast path inside git repos: reuse the single `git ls-files` inventory.
+    if let Some(git_files) = all_repo_files {
         for rel_path in git_files {
-            if !seen.insert(rel_path.clone()) {
+            if is_ignored(rel_path, default_ignores, user_ignores) {
                 continue;
             }
-            if is_ignored(&rel_path, default_ignores, user_ignores) {
-                continue;
-            }
-            let Some(lang) = registry.for_path(Path::new(&rel_path)) else {
+            let Some(lang) = registry.for_path(Path::new(rel_path)) else {
                 continue;
             };
-            let abs_path = root.join(&rel_path);
+            let abs_path = root.join(rel_path);
             if !abs_path.is_file() {
                 continue;
             }
-            let is_test = lang.is_test_file(&rel_path);
+            let is_test = lang.is_test_file(rel_path);
             files.push(RepoFile {
-                rel_path,
+                rel_path: rel_path.clone(),
                 abs_path,
                 lang,
                 is_test,
@@ -1539,7 +2347,7 @@ fn walk_repo_files<'a>(
 fn scope_changes(
     root: &Path,
     git_root: &Path,
-    raw: Vec<FileChange>,
+    raw: &[FileChange],
     default_ignores: &[&str],
     user_ignores: &[String],
 ) -> Vec<ScopedChange> {
@@ -1577,7 +2385,7 @@ fn scope_changes(
             rel_path,
             git_path,
             old_git_path,
-            status: ch.status,
+            status: ch.status.clone(),
         });
     }
     out
@@ -1637,9 +2445,78 @@ fn is_ignored(rel_path: &str, default_ignores: &[&str], user_ignores: &[String])
     false
 }
 
-fn assertion_examples(lang_id: &str) -> &'static str {
+fn collect_repo_asserting_helpers<'a>(
+    opts: &CheckOptions,
+    repo_files: &[RepoFile<'a>],
+    registry: &'a LanguageRegistry,
+) -> Vec<(String, String, Vec<String>)> {
+    let mut out = Vec::new();
+    for rf in repo_files {
+        if !is_test_support_file(&rf.rel_path, rf.is_test) {
+            continue;
+        }
+        let Ok(src) = fs::read_to_string(&rf.abs_path) else {
+            continue;
+        };
+        let helpers = parse::asserting_helpers(&src, rf.lang);
+        if !helpers.is_empty() {
+            out.push((rf.rel_path.clone(), rf.lang.id.clone(), helpers));
+        }
+    }
+    let _ = (opts, registry);
+    out
+}
+
+fn is_test_support_file(rel_path: &str, is_test: bool) -> bool {
+    if is_test {
+        return true;
+    }
+    let lower = rel_path.to_ascii_lowercase();
+    lower.contains("/tests/")
+        || lower.contains("/test/")
+        || lower.contains("/__tests__/")
+        || lower.contains("/spec/")
+        || lower.contains("/cypress/")
+        || lower.contains("/e2e/")
+        || lower.contains("/support/")
+        || lower.contains("helper")
+        || lower.starts_with("tests/")
+        || lower.starts_with("test/")
+}
+
+fn helpers_for_file(
+    index: &[(String, String, Vec<String>)],
+    root: &Path,
+    rel_path: &str,
+    lang: &LanguageSpec,
+) -> Vec<String> {
+    let proj = detect_project_root(root, rel_path);
+    let workspace = detect_workspace_root(root, rel_path);
+    let mut helpers = Vec::new();
+    for (helper_path, lang_id, names) in index {
+        if lang_id != &lang.id || helper_path == rel_path {
+            continue;
+        }
+        let helper_proj = detect_project_root(root, helper_path);
+        let same_project = helper_proj == proj;
+        let sibling = workspace.as_ref().is_some_and(|ws| {
+            workspace_root_for_project(root, &helper_proj).as_ref() == Some(ws)
+        });
+        if same_project || sibling {
+            helpers.extend(names.iter().cloned());
+        }
+    }
+    helpers
+}
+
+fn assertion_examples(lang_id: &str, uses_node_assert: bool) -> &'static str {
     match lang_id {
-        "typescript" | "javascript" => "`expect(result).toEqual(expected)` or `assert.strictEqual(actual, expected)`",
+        "typescript" | "javascript" if uses_node_assert => {
+            "`assert.equal(actual, expected)` / `assert.deepEqual(...)` from `node:assert`"
+        }
+        "typescript" | "javascript" => {
+            "`expect(result).toEqual(expected)` or `assert.strictEqual(actual, expected)`"
+        }
         "python" => "`assert result == expected`, `self.assertEqual(actual, expected)`, or `pytest.raises(ValueError)`",
         "java" => "`assertEquals(expected, actual)`, `assertThat(result).isEqualTo(expected)`, or `assertThrows(...)`",
         "kotlin" => "`assertEquals(expected, actual)`, `result shouldBe expected`, or `assertThrows<...>`",

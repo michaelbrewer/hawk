@@ -55,8 +55,9 @@ pub fn build_issue_drafts(report: &CheckReport, max_issues: usize) -> Vec<IssueD
         let mut labels = vec!["hawk".to_string(), "agent-ready".to_string()];
         let check_label = match check.as_str() {
             "dead-code" => "dead-code",
-            "no-secrets" => "security",
-            "require-tests" | "no-removed-tests" | "require-assertions" => "testing",
+            "no-secrets" | "backend-exposure" | "agent-config" | "dependency-review" => "security",
+            "require-tests" | "no-removed-tests" | "require-assertions" | "test-integrity"
+            | "test-settings" | "test-special-casing" => "testing",
             _ => "guardrail",
         };
         labels.push(check_label.to_string());
