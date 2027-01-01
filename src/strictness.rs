@@ -519,6 +519,7 @@ fn finding(file: &str, line: Option<usize>, symbol: &str, message: &str, fix: &s
         symbol: Some(symbol.to_string()),
         message: message.to_string(),
         fix: fix.to_string(),
+        docs_url: None,
     }
 }
 

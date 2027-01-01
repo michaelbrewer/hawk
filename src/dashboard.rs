@@ -1,4 +1,5 @@
 use crate::report::CheckReport;
+use std::borrow::Cow;
 use std::fs;
 use std::path::Path;
 
@@ -7,8 +8,23 @@ const TITLE_PLACEHOLDER: &str = "__KEENRULE_TITLE__";
 
 /// Renders a self-contained, offline-capable HTML5 dashboard for a [`CheckReport`].
 pub fn render_html(report: &CheckReport) -> Result<String, String> {
-    let safe_json = serialize_safe_json(report)?;
-    let title = format!("Keenrule Report — {}", escape_html(&report.repo_name));
+    let prepared: Cow<'_, CheckReport> = if report
+        .findings
+        .iter()
+        .any(|f| f.docs_url.as_deref().is_none_or(str::is_empty))
+    {
+        let mut cloned = report.clone();
+        for f in &mut cloned.findings {
+            if f.docs_url.as_deref().is_none_or(str::is_empty) {
+                f.docs_url = Some(f.resolved_docs_url().into_owned());
+            }
+        }
+        Cow::Owned(cloned)
+    } else {
+        Cow::Borrowed(report)
+    };
+    let safe_json = serialize_safe_json(&prepared)?;
+    let title = format!("Keenrule Report — {}", escape_html(&prepared.repo_name));
 
     Ok(DASHBOARD_TEMPLATE
         .replace(TITLE_PLACEHOLDER, &title)
@@ -94,6 +110,7 @@ mod tests {
                 symbol: Some("charges card </script>".into()),
                 message: "Test has no assertion".into(),
                 fix: "Add expect(result).toBe(true) inside the test.".into(),
+                docs_url: None,
             }],
         }
         .finalize()
@@ -106,6 +123,13 @@ mod tests {
         assert!(html.contains("<title>Keenrule Report — acme/&lt;script&gt;repo</title>"));
         assert!(html.contains("#060d1c") && html.contains("#0ed2dc") && html.contains("#f25422"));
         assert!(html.contains(r"<\/script>"));
+        assert!(html.contains(
+            "Do not delete/skip tests, weaken CI/config strictness, or add suppressions to bypass findings."
+        ));
+        assert!(html.contains("Rule docs:"));
+        assert!(html.contains(
+            "https://michaelbrewer.github.io/keenrule/rules/#keen004-and-keen005-require-assertions"
+        ));
         // Only the two intentional closing script tags should exist in the entire document.
         assert_eq!(html.matches("</script>").count(), 2);
     }
@@ -118,5 +142,15 @@ mod tests {
         let content = fs::read_to_string(&path).expect("file should be readable");
         assert!(content.contains("KEEN004"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn render_html_populates_docs_url_for_unfinalized_findings() {
+        let mut report = sample_report();
+        report.findings[0].docs_url = None;
+        let html = render_html(&report).expect("render should succeed");
+        assert!(html.contains(
+            r#""docs_url":"https://michaelbrewer.github.io/keenrule/rules/#keen004-and-keen005-require-assertions""#
+        ));
     }
 }

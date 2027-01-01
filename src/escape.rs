@@ -63,6 +63,7 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
                     hit.symbol, file.rel_path
                 ),
                 fix: hit.fix.to_string(),
+                docs_url: None,
             });
         }
     }
@@ -133,7 +134,7 @@ fn match_js(raw: &str, code: &str, style: CommentStyle) -> Option<EscapeHit> {
         {
             return Some(EscapeHit {
                 symbol: "@ts-ignore",
-                fix: "Remove `@ts-ignore` and fix the underlying type error, or use a typed adapter.",
+                fix: "Remove `@ts-ignore` and fix the underlying type error, use a typed adapter, or document why inline with `@ts-ignore: <reason>`.",
             });
         }
         if ts_nocheck().is_match(comment) {
@@ -149,7 +150,7 @@ fn match_js(raw: &str, code: &str, style: CommentStyle) -> Option<EscapeHit> {
             {
                 return Some(EscapeHit {
                     symbol: "eslint-disable",
-                    fix: "Remove the `eslint-disable` directive and fix the lint finding, or document a reviewed waiver.",
+                    fix: "Remove the `eslint-disable` directive and fix the lint finding, or scope it inline with `eslint-disable-next-line <rule> -- <reason>`.",
                 });
             }
         }
@@ -219,7 +220,7 @@ fn match_go(raw_lines: &[&str], line_no: usize, raw: &str) -> Option<EscapeHit> 
     }
     Some(EscapeHit {
         symbol: "//nolint",
-        fix: "Remove `//nolint` and fix the linter finding, or name the specific linter with a reviewed reason.",
+        fix: "Remove `//nolint` and fix the linter finding, or name the specific linter with an inline reason (`//nolint:<linter> // <reason>`).",
     })
 }
 
@@ -371,6 +372,21 @@ mod tests {
         assert!(symbols.contains(&"@ts-ignore"));
         assert!(symbols.contains(&"as unknown as"));
         assert!(symbols.contains(&"eslint-disable"));
+        let ts_fix = &findings
+            .iter()
+            .find(|f| f.symbol.as_deref() == Some("@ts-ignore"))
+            .unwrap()
+            .fix;
+        assert!(ts_fix.contains("@ts-ignore: <reason>"), "{ts_fix}");
+        let eslint_fix = &findings
+            .iter()
+            .find(|f| f.symbol.as_deref() == Some("eslint-disable"))
+            .unwrap()
+            .fix;
+        assert!(
+            eslint_fix.contains("eslint-disable-next-line <rule> -- <reason>"),
+            "{eslint_fix}"
+        );
 
         let named = scan_files(&[file(
             &registry,
@@ -521,6 +537,19 @@ mod tests {
             None,
         )]);
         assert_eq!(go[0].symbol.as_deref(), Some("//nolint"));
+        assert!(
+            go[0].fix.contains("//nolint:<linter> // <reason>"),
+            "{}",
+            go[0].fix
+        );
+
+        let go_inline_reason = scan_files(&[file(
+            &registry,
+            "a.go",
+            "package a\nfunc f() { _ = g() } //nolint:gosec // intentional deterministic test seed\n",
+            None,
+        )]);
+        assert!(go_inline_reason.is_empty(), "{go_inline_reason:?}");
 
         let go_explained = scan_files(&[file(
             &registry,

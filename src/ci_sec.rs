@@ -323,6 +323,7 @@ fn finding(
         symbol: Some(symbol.to_string()),
         message,
         fix,
+        docs_url: None,
     }
 }
 
@@ -1976,8 +1977,8 @@ fn emit_tf_findings(
                     hit.tool, hit.line
                 ),
                 format!(
-                    "Add a protected deployment `environment:` with required reviewers to this job, or gate `{} apply` behind an explicit plan approval step.",
-                    hit.tool
+                    "Add a protected `environment:` gate (GitHub/GitLab/Azure), or drop `-auto-approve` and apply a saved plan (`{} plan -out=tfplan` then `{} apply tfplan`).",
+                    hit.tool, hit.tool
                 ),
             );
             f.severity = Severity::Warning;
@@ -4133,6 +4134,13 @@ jobs:
             Some("ci-terraform-auto-approve-ungated")
         );
         assert_eq!(ungated_findings[0].line, Some(16));
+        assert!(
+            ungated_findings[0].fix.contains("(GitHub/GitLab/Azure)")
+                && ungated_findings[0].fix.contains("terraform plan -out=tfplan")
+                && ungated_findings[0].fix.contains("terraform apply tfplan"),
+            "{}",
+            ungated_findings[0].fix
+        );
 
         // Non-PR push workflow WITH job-level `environment:` (scalar or map, even after steps) -> Clean.
         let gated_push = r#"

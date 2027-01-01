@@ -430,6 +430,7 @@ fn integrity_finding(
         symbol: Some(symbol.to_string()),
         message,
         fix,
+        docs_url: None,
     }
 }
 
@@ -450,6 +451,7 @@ pub fn settings_finding(
         symbol: Some(symbol.to_string()),
         message,
         fix,
+        docs_url: None,
     }
 }
 

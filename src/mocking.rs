@@ -62,6 +62,7 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
                     fix: format!(
                         "Exercise `{subject}` directly and mock collaborators or I/O boundaries instead of the unit under test."
                     ),
+                    docs_url: None,
                 });
             }
         }
@@ -103,6 +104,7 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
                 file.rel_path
             ),
             fix: "Assert observable behavior and reduce internal mocks. Keep mocks at integration boundaries.".to_string(),
+            docs_url: None,
         });
     }
 }

@@ -56,6 +56,7 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
                 file.rel_path
             ),
             fix: "Validate the parsed value with a schema (for example Zod/Valibot `parse`) before treating it as a domain type.".to_string(),
+            docs_url: None,
         });
     }
 }

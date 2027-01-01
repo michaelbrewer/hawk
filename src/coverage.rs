@@ -200,8 +200,9 @@ pub fn evaluate_file_diff_coverage(
             "diff coverage {covered}/{total} ({pct:.1}%) is below threshold {min_pct:.0}%; uncovered lines: {lines_display}"
         ),
         fix: format!(
-            "Add tests that execute uncovered line(s) {lines_display} in `{rel_path}`, regenerate the coverage report, and re-run `keenrule check --coverage`."
+            "Add tests that execute uncovered line(s) {lines_display} in `{rel_path}`, regenerate the coverage report, and re-run `keenrule check --coverage <path>`."
         ),
+        docs_url: None,
     })
 }
 
@@ -805,6 +806,7 @@ end_of_record
         assert!(finding.message.contains("4/6 (66.7%)"));
         assert!(finding.message.contains("5, 6"));
         assert!(finding.fix.contains("5, 6"));
+        assert!(finding.fix.contains("keenrule check --coverage <path>"));
 
         let many_lcov = (1..=12)
             .map(|n| format!("DA:{n},0"))

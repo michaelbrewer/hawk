@@ -490,6 +490,7 @@ fn new_findings(tool: &str, head: &[ToolHit], base: &[ToolHit]) -> Vec<Finding> 
                 "Fix the new `{tool}` finding `{}` in `{}` rather than suppressing it.",
                 hit.rule, hit.file
             ),
+            docs_url: None,
         });
     }
     out
@@ -547,6 +548,7 @@ fn scan_new_suppressions(
                         fix: format!(
                             "Remove `{marker}` from '{file}' and fix the underlying lint or type error."
                         ),
+                        docs_url: None,
                     });
                 }
             }
@@ -612,6 +614,7 @@ fn diff_tool_config(file: &str, base: &str, head: &str) -> Vec<Finding> {
             symbol: Some("ruff-ignore".into()),
             message: format!("'{file}' weakened tool config: ruff/flake8 ignore list grew."),
             fix: format!("Restore the previous ruff ignore settings in '{file}'."),
+            docs_url: None,
         });
     }
     for (needle, label) in checks {
@@ -636,6 +639,7 @@ fn diff_tool_config(file: &str, base: &str, head: &str) -> Vec<Finding> {
                 symbol: Some((*needle).to_string()),
                 message: format!("'{file}' weakened tool config: {label}."),
                 fix: format!("Restore the previous `{needle}` settings in '{file}'."),
+                docs_url: None,
             });
         }
     }
@@ -653,6 +657,7 @@ fn diff_tool_config(file: &str, base: &str, head: &str) -> Vec<Finding> {
             symbol: Some("mypy-strict".into()),
             message: format!("'{file}' turned off mypy strict mode."),
             fix: format!("Re-enable `strict = true` under `[tool.mypy]` in '{file}'."),
+            docs_url: None,
         });
     }
     findings

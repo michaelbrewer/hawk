@@ -1182,7 +1182,7 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
                         old_e.event_key
                     ),
                     format!(
-                        "Restore the original shell-matching `matcher` under `{}` in `{rel_path}`.",
+                        "Restore the original `matcher` (or remove the narrowed `matcher`) under `{}` in `{rel_path}`.",
                         old_e.event_key
                     ),
                     Severity::Error,
@@ -1809,6 +1809,7 @@ fn finding(
         symbol: Some(symbol.to_string()),
         message,
         fix,
+        docs_url: None,
     }
 }
 
@@ -2034,6 +2035,7 @@ mod tests {
             symbol: Some("aws-access-key".into()),
             message: "secret".into(),
             fix: "fix".into(),
+            docs_url: None,
         };
         let changed = HashSet::from(["src/secret.rs".to_string()]);
         let enforced = enforcement_baseline(None, Some(&current), &changed, &[finding]).unwrap();
@@ -2137,11 +2139,12 @@ mod tests {
         let matcher_findings =
             scan_runner_weakening(".grok/hooks/keenrule.json", grok_old, &bad_matcher);
         assert!(
-            matcher_findings
-                .iter()
-                .any(|f| f.code == RULE_CODE
-                    && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("keenrule-runner-weakened")),
+            matcher_findings.iter().any(|f| f.code == RULE_CODE
+                && f.severity == Severity::Error
+                && f.symbol.as_deref() == Some("keenrule-runner-weakened")
+                && f.fix.contains(
+                    "Restore the original `matcher` (or remove the narrowed `matcher`)"
+                )),
             "{matcher_findings:?}"
         );
 

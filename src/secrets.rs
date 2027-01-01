@@ -1072,6 +1072,7 @@ fn terraform_state_finding(rel_path: &str, lang_id: Option<&str>) -> Finding {
         fix: format!(
             "Remove `{rel_path}` from git (`git rm --cached {rel_path}`), add `*.tfstate*` to `.gitignore`, configure an encrypted remote state backend with locking, and rotate any credentials stored in state."
         ),
+        docs_url: None,
     }
 }
 
@@ -1096,6 +1097,7 @@ fn secret_finding(
         fix: format!(
             "Remove hardcoded {label} at {rel_path}:{line_num}, rotate the credential if exposed, and load it from an environment variable or secret manager instead."
         ),
+        docs_url: None,
     }
 }
 

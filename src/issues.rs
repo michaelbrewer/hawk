@@ -370,6 +370,7 @@ mod tests {
                     symbol: Some("defaultBrandTheme".into()),
                     message: "Symbol 'defaultBrandTheme' appears to be dead code.".into(),
                     fix: "Remove or wire up defaultBrandTheme.".into(),
+                    docs_url: None,
                 },
                 Finding {
                     code: "KEEN004".into(),
@@ -381,6 +382,7 @@ mod tests {
                     symbol: Some("setup gathering".into()),
                     message: "Test has no assertions.".into(),
                     fix: "Add assertions or convert to before().".into(),
+                    docs_url: None,
                 },
             ],
         }

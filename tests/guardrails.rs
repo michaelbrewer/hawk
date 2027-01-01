@@ -3537,3 +3537,65 @@ struct AppEntry {
     }
     assert_eq!(flagged.len(), 6, "unexpected KEEN006 findings: {findings:?}");
 }
+
+#[test]
+fn canonical_docs_urls_sarif_help_uri_and_anti_bypass_fix_hints() {
+    let repo = TempRepo::new("docs_url_and_fix_hints");
+    repo.write("src/lib.rs", "pub fn live() -> i32 { 1 }\n");
+    repo.commit("init");
+
+    repo.write(
+        "src/lib.rs",
+        "pub fn live() -> i32 { 1 }\nfn dead_helper() -> i32 { 2 }\n",
+    );
+
+    let (code, report) = run_keenrule(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(code, 1, "expected KEEN001 and KEEN006: {report}");
+    let findings = report["findings"].as_array().unwrap();
+    let keen001 = findings
+        .iter()
+        .find(|f| f["code"] == "KEEN001")
+        .expect("expected KEEN001 finding");
+    assert_eq!(
+        keen001["docs_url"],
+        "https://michaelbrewer.github.io/keenrule/rules/#keen001-require-tests"
+    );
+
+    let keen006 = findings
+        .iter()
+        .find(|f| f["code"] == "KEEN006")
+        .expect("expected KEEN006 finding");
+    assert_eq!(
+        keen006["docs_url"],
+        "https://michaelbrewer.github.io/keenrule/rules/#keen006-dead-code"
+    );
+    let fix006 = keen006["fix"].as_str().unwrap();
+    assert!(
+        fix006.starts_with("Delete unused symbol 'dead_helper' or wire it into production code"),
+        "KEEN006 fix must lead with delete/wire: {fix006}"
+    );
+    assert!(
+        fix006.contains("separate reviewed PR"),
+        "KEEN006 fix must warn against in-PR .keenrule.toml edits: {fix006}"
+    );
+
+    // Verify SARIF 2.1.0 includes canonical helpUri on each rule.
+    let sarif_out = Command::new(keenrule_bin())
+        .args(["check", "--base", "HEAD", "--no-cache", "--format", "sarif"])
+        .current_dir(&repo.dir)
+        .output()
+        .expect("run keenrule sarif");
+    assert_eq!(sarif_out.status.code(), Some(1));
+    let sarif: serde_json::Value = serde_json::from_slice(&sarif_out.stdout).expect("valid SARIF JSON");
+    let rules = sarif["runs"][0]["tool"]["driver"]["rules"]
+        .as_array()
+        .expect("sarif rules array");
+    assert!(rules.iter().any(|r| {
+        r["id"] == "KEEN001"
+            && r["helpUri"] == "https://michaelbrewer.github.io/keenrule/rules/#keen001-require-tests"
+    }));
+    assert!(rules.iter().any(|r| {
+        r["id"] == "KEEN006"
+            && r["helpUri"] == "https://michaelbrewer.github.io/keenrule/rules/#keen006-dead-code"
+    }));
+}
