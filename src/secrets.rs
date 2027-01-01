@@ -563,10 +563,24 @@ fn is_dotenv_path(rel_path: &str) -> bool {
     base == ".env" || base.starts_with(".env.")
 }
 
+/// True when `rel_path` is a Terraform/OpenTofu state file (`*.tfstate`,
+/// `*.tfstate.backup`, or `*.tfstate.<suffix>`), excluding `.example`/`.sample`/`.template`.
+pub fn is_terraform_state_path(rel_path: &str) -> bool {
+    let base = rel_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(rel_path)
+        .to_ascii_lowercase();
+    if base.ends_with(".example") || base.ends_with(".sample") || base.ends_with(".template") {
+        return false;
+    }
+    base.ends_with(".tfstate") || base.contains(".tfstate.")
+}
+
 /// True when `rel_path` is a test or fixture file rather than production code.
-/// `.env` files are never treated as test fixtures even inside test directories.
+/// `.env` and Terraform state files are never treated as test fixtures even inside test directories.
 pub fn is_test_fixture_path(rel_path: &str) -> bool {
-    if is_dotenv_path(rel_path) {
+    if is_dotenv_path(rel_path) || is_terraform_state_path(rel_path) {
         return false;
     }
     let p = rel_path.replace('\\', "/").to_ascii_lowercase();
@@ -953,7 +967,7 @@ fn scan_secret_line<S: AsRef<str>>(
 /// Scan source text for hardcoded secrets and credentials (HAWK007).
 pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec<Finding> {
     // Test fixtures in framework repos commonly commit synthetic keys and connection strings.
-    // Skipping those paths keeps `--all` usable; production and `.env` files are still scanned.
+    // Skipping those paths keeps `--all` usable; production, `.env`, and `.tfstate` files are still scanned.
     if is_test_fixture_path(rel_path) {
         return Vec::new();
     }
@@ -965,6 +979,13 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
     };
     let lines: Vec<&str> = content.lines().collect();
     let mut findings = Vec::new();
+
+    if is_terraform_state_path(rel_path) {
+        let first_line = lines.first().copied().unwrap_or("");
+        if !has_inline_ignore(first_line) {
+            findings.push(terraform_state_finding(rel_path, lang_id));
+        }
+    }
 
     for (idx, line) in lines.iter().enumerate() {
         scan_secret_line(&ctx, idx + 1, line, &lines[idx + 1..], &mut findings);
@@ -990,6 +1011,8 @@ pub fn scan_secrets_bounded(
         rules: secret_rules(),
         dotenv_unquoted: is_dotenv_path(rel_path) && !is_example_or_template_path(rel_path),
     };
+    let is_tfstate = is_terraform_state_path(rel_path);
+    let mut checked_tfstate = false;
     let mut reader = BufReader::new(File::open(abs_path)?);
     let mut window: VecDeque<String> = VecDeque::with_capacity(PEM_LOOKAHEAD_LINES + 1);
     let mut findings = Vec::new();
@@ -1009,6 +1032,12 @@ pub fn scan_secrets_bounded(
                 buf.pop();
             }
         }
+        if is_tfstate && !checked_tfstate {
+            checked_tfstate = true;
+            if !has_inline_ignore(&buf) {
+                findings.push(terraform_state_finding(rel_path, lang_id));
+            }
+        }
         window.push_back(buf);
         if window.len() > PEM_LOOKAHEAD_LINES {
             line_num += 1;
@@ -1021,7 +1050,29 @@ pub fn scan_secrets_bounded(
         scan_secret_line(&ctx, line_num, &line, window.make_contiguous(), &mut findings);
     }
 
+    if is_tfstate && !checked_tfstate {
+        findings.push(terraform_state_finding(rel_path, lang_id));
+    }
+
     Ok(findings)
+}
+
+fn terraform_state_finding(rel_path: &str, lang_id: Option<&str>) -> Finding {
+    Finding {
+        code: "HAWK007".to_string(),
+        check: "no-secrets".to_string(),
+        severity: Severity::Error,
+        language: lang_id.map(str::to_string),
+        file: rel_path.to_string(),
+        line: Some(1),
+        symbol: Some("terraform-state-file".to_string()),
+        message: format!(
+            "Tracked Terraform/OpenTofu state file detected at {rel_path} (state files store infrastructure secrets in plaintext)"
+        ),
+        fix: format!(
+            "Remove `{rel_path}` from git (`git rm --cached {rel_path}`), add `*.tfstate*` to `.gitignore`, configure an encrypted remote state backend with locking, and rotate any credentials stored in state."
+        ),
+    }
 }
 
 fn secret_finding(
@@ -1802,5 +1853,103 @@ mod tests {
         assert!(has_placeholder(&placeholder_sk));
         assert!(!has_placeholder(&real_sb));
         assert!(!has_placeholder(&real_sk));
+    }
+
+    #[test]
+    fn detects_terraform_state_files_and_skips_templates() {
+        for matched in [
+            "terraform.tfstate",
+            "infra/prod.tfstate",
+            "INFRA/PROD.TFSTATE",
+            "terraform.tfstate.backup",
+            "terraform.tfstate.123456.backup",
+            "infra/staging.tfstate.bak",
+            ".tfstate",
+            ".tfstate.backup",
+            "tests/terraform.tfstate",
+        ] {
+            assert!(
+                is_terraform_state_path(matched),
+                "expected `{matched}` to be classified as a Terraform state file"
+            );
+            assert!(
+                !is_test_fixture_path(matched),
+                "Terraform state file `{matched}` must not be skipped as a test fixture"
+            );
+        }
+
+        for skipped in [
+            "terraform.tfstate.example",
+            "prod.tfstate.sample",
+            "infra/prod.tfstate.template",
+            "terraform.tfstate.backup.example",
+            "TERRAFORM.TFSTATE.EXAMPLE",
+            "main.tf",
+            "terraform.tfvars",
+            "src/tfstate.rs",
+            "docs/tfstate.md",
+        ] {
+            assert!(
+                !is_terraform_state_path(skipped),
+                "expected `{skipped}` not to be classified as a Terraform state file"
+            );
+        }
+
+        let state = r#"{"version": 4, "resources": []}"#;
+        let findings = scan_secrets("infra/terraform.tfstate", state, None);
+        assert_eq!(findings.len(), 1, "findings: {findings:?}");
+        assert_eq!(findings[0].code, "HAWK007");
+        assert_eq!(findings[0].check, "no-secrets");
+        assert_eq!(findings[0].severity, Severity::Error);
+        assert_eq!(findings[0].file, "infra/terraform.tfstate");
+        assert_eq!(findings[0].line, Some(1));
+        assert_eq!(findings[0].symbol.as_deref(), Some("terraform-state-file"));
+        assert!(findings[0].fix.contains("git rm --cached infra/terraform.tfstate"));
+        assert!(findings[0].fix.contains("*.tfstate*"));
+        assert!(findings[0].fix.contains(".gitignore"));
+        assert!(findings[0].fix.contains("remote state backend"));
+        assert!(findings[0].fix.contains("rotate"));
+
+        // Empty 0-byte tracked state file is still flagged.
+        let empty_findings = scan_secrets("terraform.tfstate.backup", "", None);
+        assert_eq!(empty_findings.len(), 1);
+        assert_eq!(empty_findings[0].symbol.as_deref(), Some("terraform-state-file"));
+        assert_eq!(empty_findings[0].line, Some(1));
+
+        // Example/template files stay clean.
+        assert!(scan_secrets("terraform.tfstate.example", state, None).is_empty());
+        assert!(scan_secrets("prod.tfstate.sample", state, None).is_empty());
+        assert!(scan_secrets("prod.tfstate.template", state, None).is_empty());
+
+        // Inline suppression comment on line 1 suppresses locally (same-PR ignores are still caught by HAWK010).
+        let ignored_marker = concat!("// hawk", ":ignore");
+        let ignored = format!("{ignored_marker}\n{state}");
+        assert!(scan_secrets("terraform.tfstate", &ignored, None).is_empty());
+
+        // Bounded disk scanner handles non-empty, empty 0-byte, and line-1-ignored state files.
+        let pid = std::process::id();
+        let non_empty_path = std::env::temp_dir().join(format!("hawk_tfstate_nonempty_{pid}.tfstate"));
+        let empty_path = std::env::temp_dir().join(format!("hawk_tfstate_empty_{pid}.tfstate"));
+        let ignored_path = std::env::temp_dir().join(format!("hawk_tfstate_ignored_{pid}.tfstate"));
+        std::fs::write(&non_empty_path, state).unwrap();
+        std::fs::write(&empty_path, "").unwrap();
+        std::fs::write(&ignored_path, &ignored).unwrap();
+
+        let b_non_empty = scan_secrets_bounded("infra/terraform.tfstate", &non_empty_path, None, 4096).unwrap();
+        assert_eq!(b_non_empty.len(), 1, "{b_non_empty:?}");
+        assert_eq!(b_non_empty[0].symbol.as_deref(), Some("terraform-state-file"));
+        assert_eq!(b_non_empty[0].line, Some(1));
+
+        let b_empty = scan_secrets_bounded("infra/empty.tfstate", &empty_path, None, 4096).unwrap();
+        assert_eq!(b_empty.len(), 1, "{b_empty:?}");
+        assert_eq!(b_empty[0].symbol.as_deref(), Some("terraform-state-file"));
+        assert_eq!(b_empty[0].line, Some(1));
+
+        let b_ignored = scan_secrets_bounded("infra/ignored.tfstate", &ignored_path, None, 4096).unwrap();
+        assert!(b_ignored.is_empty(), "{b_ignored:?}");
+
+        let _ = std::fs::remove_file(&non_empty_path);
+        let _ = std::fs::remove_file(&empty_path);
+        let _ = std::fs::remove_file(&ignored_path);
     }
 }

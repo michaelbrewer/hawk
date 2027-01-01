@@ -133,15 +133,23 @@ pub fn is_ci_or_container_path(rel_path: &str) -> bool {
 /// Scan a CI workflow, Dockerfile, or Kubernetes manifest for supply-chain and
 /// privilege-escalation issues (`HAWK008`).
 pub fn scan_ci_and_containers(rel_path: &str, content: &str) -> Vec<Finding> {
-    match classify_path(rel_path) {
-        Some(FileKind::GitHubActions) => scan_github_actions(rel_path, content),
-        Some(FileKind::GitLabCi) => scan_shell_ci("gitlab-ci", rel_path, content, true),
-        Some(FileKind::CircleCi) => scan_shell_ci("circleci", rel_path, content, false),
-        Some(FileKind::AzurePipelines) => scan_shell_ci("azure-pipelines", rel_path, content, false),
-        Some(FileKind::Dockerfile) => scan_dockerfile(rel_path, content),
-        Some(FileKind::Yaml) if has_k8s_markers(content) => scan_kubernetes(rel_path, content),
-        Some(FileKind::Yaml) | None => Vec::new(),
-    }
+    let Some(kind) = classify_path(rel_path) else {
+        return Vec::new();
+    };
+    let (lang, mut findings) = match kind {
+        FileKind::GitHubActions => ("github-actions", scan_github_actions(rel_path, content)),
+        FileKind::GitLabCi => ("gitlab-ci", scan_shell_ci("gitlab-ci", rel_path, content, true)),
+        FileKind::CircleCi => ("circleci", scan_shell_ci("circleci", rel_path, content, false)),
+        FileKind::AzurePipelines => (
+            "azure-pipelines",
+            scan_shell_ci("azure-pipelines", rel_path, content, false),
+        ),
+        FileKind::Dockerfile => return scan_dockerfile(rel_path, content),
+        FileKind::Yaml if has_k8s_markers(content) => return scan_kubernetes(rel_path, content),
+        FileKind::Yaml => return Vec::new(),
+    };
+    findings.extend(scan_terraform_auto_approve(kind, lang, rel_path, content));
+    findings
 }
 
 /// Diff-aware anti-weakening check for CI files (`HAWK008`): flags newly added
@@ -1609,6 +1617,1608 @@ fn count_commented_hawk_checks(content: &str, hawk_check: &Regex) -> usize {
     commented_hawk_check_lines(content, hawk_check).len()
 }
 
+struct TfRegexes {
+    gha_pr: Regex,
+    gha_pr_target: Regex,
+    gha_event_eq: Regex,
+    gha_event_neq: Regex,
+    gitlab_mr_event: Regex,
+    gitlab_merge_requests: Regex,
+    inline_when_never: Regex,
+}
+
+fn tf_regexes() -> &'static TfRegexes {
+    static RE: OnceLock<TfRegexes> = OnceLock::new();
+    RE.get_or_init(|| {
+        let compile = |p: &str| Regex::new(p).expect("built-in terraform ci_sec regex must compile");
+        TfRegexes {
+            gha_pr: compile(r"\bpull_request\b"),
+            gha_pr_target: compile(r"\bpull_request_target\b"),
+            gha_event_eq: compile(
+                r#"(?i)^(?:github\.event_name\s*==\s*['"]([a-z0-9_]+)['"]|['"]([a-z0-9_]+)['"]\s*==\s*github\.event_name)$"#,
+            ),
+            gha_event_neq: compile(
+                r#"(?i)^(?:github\.event_name\s*!=\s*['"]([a-z0-9_]+)['"]|['"]([a-z0-9_]+)['"]\s*!=\s*github\.event_name)$"#,
+            ),
+            gitlab_mr_event: compile(r"\bmerge_request_event\b"),
+            gitlab_merge_requests: compile(r"\bmerge_requests\b"),
+            inline_when_never: compile(r#"(?i)(?:^|[^\w])when\s*:\s*['"]?never['"]?(?:\s*[,}]|$)"#),
+        }
+    })
+}
+
+#[derive(Default)]
+struct TfJobState {
+    has_environment: bool,
+    has_pr_trigger: bool,
+    has_own_rules_or_only: bool,
+    if_expr: Option<String>,
+}
+
+struct TfApplyHit {
+    line: usize,
+    tool: &'static str,
+    job_idx: Option<usize>,
+    step_idx: Option<usize>,
+}
+
+struct YamlMapping<'a> {
+    is_list: bool,
+    key_col: usize,
+    key: &'a str,
+    rhs: &'a str,
+}
+
+struct GitLabRuleItem {
+    target_job: Option<usize>,
+    prop_col: Option<usize>,
+    is_mr: bool,
+    is_when_never: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScalarMode {
+    Literal,
+    Folded,
+    PlainScalar,
+}
+
+struct BlockScalarState {
+    indent: usize,
+    mode: ScalarMode,
+    header_ignored: bool,
+    job_idx: Option<usize>,
+    step_idx: Option<usize>,
+    buf: String,
+    start_line: usize,
+    ignored: bool,
+    heredoc_end: Option<String>,
+    open_quote: Option<char>,
+}
+
+impl BlockScalarState {
+    fn new(
+        indent: usize,
+        mode: ScalarMode,
+        header_ignored: bool,
+        job_idx: Option<usize>,
+        step_idx: Option<usize>,
+    ) -> Self {
+        Self {
+            indent,
+            mode,
+            header_ignored,
+            job_idx,
+            step_idx,
+            buf: String::new(),
+            start_line: 0,
+            ignored: false,
+            heredoc_end: None,
+            open_quote: None,
+        }
+    }
+
+    fn start(
+        line_num: usize,
+        indent: usize,
+        rhs: &str,
+        ignored: bool,
+        allow_empty_plain: bool,
+        job_idx: Option<usize>,
+        step_idx: Option<usize>,
+    ) -> Option<Self> {
+        if rhs.is_empty() {
+            return allow_empty_plain
+                .then(|| Self::new(indent, ScalarMode::PlainScalar, ignored, job_idx, step_idx));
+        }
+        if is_yaml_block_scalar(rhs) {
+            let mode = if rhs.starts_with('>') {
+                ScalarMode::Folded
+            } else {
+                ScalarMode::Literal
+            };
+            return Some(Self::new(indent, mode, ignored, job_idx, step_idx));
+        }
+        let mut st = Self::new(indent, ScalarMode::PlainScalar, false, job_idx, step_idx);
+        st.start_line = line_num;
+        st.ignored = ignored;
+        let first = if rhs.starts_with(['"', '\'']) {
+            st.open_quote = open_yaml_quote(rhs);
+            rhs
+        } else {
+            rhs.strip_suffix('\\').unwrap_or(rhs).trim_end()
+        };
+        st.buf.push_str(first);
+        Some(st)
+    }
+
+    fn push_line(&mut self, line_num: usize, raw: &str, ignored: bool, hits: &mut Vec<TfApplyHit>) {
+        if self.mode == ScalarMode::Literal
+            && let Some(ref delim) = self.heredoc_end
+        {
+            if raw.trim() == delim {
+                self.heredoc_end = None;
+            }
+            return;
+        }
+
+        if self.mode == ScalarMode::PlainScalar
+            && let Some(q) = self.open_quote
+        {
+            if raw.trim().is_empty() {
+                self.buf.push('\n');
+                return;
+            }
+            self.ignored |= ignored;
+            let trimmed = raw.trim();
+            let (next_q, piece) = close_yaml_quote_and_strip_comment(q, trimmed);
+            self.open_quote = next_q;
+            if next_q.is_some() && piece.starts_with('#') {
+                return;
+            }
+            if !self.buf.is_empty() {
+                self.buf.push(' ');
+            }
+            self.buf.push_str(piece);
+            return;
+        }
+
+        let effective = if self.mode == ScalarMode::PlainScalar {
+            strip_yaml_comment(raw)
+        } else {
+            raw
+        };
+        let trimmed = effective.trim();
+        if trimmed.is_empty() {
+            if self.open_quote.is_some() {
+                self.buf.push('\n');
+            } else {
+                self.flush(hits);
+            }
+            return;
+        }
+        if self.mode != ScalarMode::PlainScalar && self.open_quote.is_none() && trimmed.starts_with('#')
+        {
+            return;
+        }
+        if self.buf.is_empty() {
+            self.start_line = line_num;
+            self.ignored = self.header_ignored || ignored;
+            if self.mode == ScalarMode::PlainScalar && trimmed.starts_with(['"', '\'']) {
+                self.open_quote = open_yaml_quote(trimmed);
+            }
+        } else {
+            self.ignored |= ignored;
+        }
+
+        match self.mode {
+            ScalarMode::Folded | ScalarMode::PlainScalar => {
+                let piece = if self.mode == ScalarMode::PlainScalar && self.buf.starts_with(['"', '\'']) {
+                    trimmed
+                } else {
+                    trimmed.strip_suffix('\\').unwrap_or(trimmed).trim_end()
+                };
+                if !self.buf.is_empty() {
+                    self.buf.push(' ');
+                }
+                self.buf.push_str(piece);
+            }
+            ScalarMode::Literal => {
+                let was_quoted = self.open_quote.is_some();
+                self.open_quote = update_open_quote(self.open_quote, trimmed);
+                if self.open_quote.is_some() {
+                    if !self.buf.is_empty() {
+                        self.buf.push('\n');
+                    }
+                    self.buf.push_str(trimmed);
+                } else if let Some(before_slash) = trimmed.strip_suffix('\\') {
+                    if !self.buf.is_empty() {
+                        self.buf.push(if was_quoted { '\n' } else { ' ' });
+                    }
+                    self.buf.push_str(before_slash.trim_end());
+                } else {
+                    if !self.buf.is_empty() {
+                        self.buf.push(if was_quoted { '\n' } else { ' ' });
+                    }
+                    self.buf.push_str(trimmed);
+                    let heredoc = non_shell_heredoc_delimiter(&self.buf);
+                    self.flush(hits);
+                    self.heredoc_end = heredoc;
+                }
+            }
+        }
+    }
+
+    fn flush(&mut self, hits: &mut Vec<TfApplyHit>) {
+        if self.buf.is_empty() {
+            return;
+        }
+        let cmd: Cow<'_, str> = if self.mode == ScalarMode::PlainScalar {
+            strip_yaml_scalar_quotes(&self.buf)
+        } else {
+            Cow::Borrowed(self.buf.as_str())
+        };
+        if !self.ignored
+            && let Some(tool) = terraform_auto_approve_tool(&cmd)
+        {
+            hits.push(TfApplyHit {
+                line: self.start_line,
+                tool,
+                job_idx: self.job_idx,
+                step_idx: self.step_idx,
+            });
+        }
+        self.buf.clear();
+        self.start_line = 0;
+        self.ignored = false;
+        self.open_quote = None;
+    }
+}
+
+fn step_block(
+    block: &mut Option<BlockScalarState>,
+    line_num: usize,
+    raw: &str,
+    indent: usize,
+    ignored: bool,
+    hits: &mut Vec<TfApplyHit>,
+) -> bool {
+    if let Some(b) = block.as_mut() {
+        if raw.trim().is_empty() || indent > b.indent {
+            b.push_line(line_num, raw, ignored, hits);
+            return true;
+        }
+        b.flush(hits);
+        *block = None;
+    }
+    false
+}
+
+fn emit_tf_findings(
+    lang: &str,
+    rel_path: &str,
+    workflow_pr_trigger: bool,
+    gha_triggers: Option<(bool, bool)>,
+    jobs: &[TfJobState],
+    step_ifs: &[Option<String>],
+    hits: &[TfApplyHit],
+) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for hit in hits {
+        let job_pr = hit.job_idx.is_some_and(|id| jobs[id].has_pr_trigger);
+        let job_env = hit.job_idx.is_some_and(|id| jobs[id].has_environment);
+        let job_overrides_workflow = hit.job_idx.is_some_and(|id| jobs[id].has_own_rules_or_only);
+        let guarded_non_pr = gha_triggers.is_some_and(|(has_pr, has_pr_target)| {
+            let job_ok = hit
+                .job_idx
+                .and_then(|id| jobs[id].if_expr.as_deref())
+                .is_some_and(|e| gha_expr_excludes_pr(e, has_pr, has_pr_target));
+            let step_ok = hit
+                .step_idx
+                .and_then(|id| step_ifs[id].as_deref())
+                .is_some_and(|e| gha_expr_excludes_pr(e, has_pr, has_pr_target));
+            job_ok || step_ok
+        });
+
+        if (workflow_pr_trigger && !guarded_non_pr && !job_overrides_workflow) || job_pr {
+            findings.push(finding(
+                lang,
+                rel_path,
+                hit.line,
+                "ci-terraform-auto-approve-pr",
+                format!(
+                    "CI workflow runs `{} apply -auto-approve` on a pull/merge request trigger at {rel_path}:{}",
+                    hit.tool, hit.line
+                ),
+                format!(
+                    "Replace `{} apply -auto-approve` with `{} plan` on pull/merge request triggers, and run apply only on protected default-branch deployments with an `environment:` gate.",
+                    hit.tool, hit.tool
+                ),
+            ));
+        } else if !job_env {
+            let mut f = finding(
+                lang,
+                rel_path,
+                hit.line,
+                "ci-terraform-auto-approve-ungated",
+                format!(
+                    "CI job runs `{} apply -auto-approve` without a protected `environment:` gate at {rel_path}:{}",
+                    hit.tool, hit.line
+                ),
+                format!(
+                    "Add a protected deployment `environment:` with required reviewers to this job, or gate `{} apply` behind an explicit plan approval step.",
+                    hit.tool
+                ),
+            );
+            f.severity = Severity::Warning;
+            findings.push(f);
+        }
+    }
+    findings
+}
+
+fn scan_terraform_auto_approve(
+    kind: FileKind,
+    lang: &str,
+    rel_path: &str,
+    content: &str,
+) -> Vec<Finding> {
+    if !content.contains("auto-approve") {
+        return Vec::new();
+    }
+    match kind {
+        FileKind::GitHubActions => scan_gha_tf_auto_approve(lang, rel_path, content),
+        FileKind::GitLabCi => scan_gitlab_tf_auto_approve(lang, rel_path, content),
+        FileKind::CircleCi => scan_circleci_tf_auto_approve(lang, rel_path, content),
+        FileKind::AzurePipelines => scan_azure_tf_auto_approve(lang, rel_path, content),
+        FileKind::Dockerfile | FileKind::Yaml => Vec::new(),
+    }
+}
+
+enum GhaIfTarget {
+    Job(usize),
+    Step(usize),
+}
+
+struct PendingGhaIf {
+    indent: usize,
+    target: GhaIfTarget,
+    buf: String,
+}
+
+impl PendingGhaIf {
+    fn flush(self, jobs: &mut [TfJobState], step_ifs: &mut [Option<String>]) {
+        let expr = self.buf.trim();
+        if expr.is_empty() {
+            return;
+        }
+        match self.target {
+            GhaIfTarget::Job(jid) => jobs[jid].if_expr = Some(expr.to_string()),
+            GhaIfTarget::Step(sid) => step_ifs[sid] = Some(expr.to_string()),
+        }
+    }
+}
+
+fn scan_gha_tf_auto_approve(lang: &str, rel_path: &str, content: &str) -> Vec<Finding> {
+    let re = tf_regexes();
+    let mut on_pr = false;
+    let mut on_pr_target = false;
+    let mut in_on = false;
+    let mut in_jobs = false;
+    let mut job_indent: Option<usize> = None;
+    let mut job_prop_indent: Option<usize> = None;
+    let mut pending_env: Option<(usize, usize)> = None;
+    let mut pending_if: Option<PendingGhaIf> = None;
+    let mut steps_indent: Option<usize> = None;
+    let mut step_item_indent: Option<usize> = None;
+    let mut step_prop_col: Option<usize> = None;
+    let mut jobs: Vec<TfJobState> = Vec::new();
+    let mut current_job: Option<usize> = None;
+    let mut step_ifs: Vec<Option<String>> = Vec::new();
+    let mut current_step: Option<usize> = None;
+    let mut block: Option<BlockScalarState> = None;
+    let mut hits: Vec<TfApplyHit> = Vec::new();
+
+    for (idx, raw) in content.lines().enumerate() {
+        let line_num = idx + 1;
+        let ignored = crate::secrets::has_inline_ignore(raw);
+        let indent = leading_spaces(raw);
+
+        if step_block(&mut block, line_num, raw, indent, ignored, &mut hits) {
+            continue;
+        }
+        if let Some(ref mut pif) = pending_if {
+            if raw.trim().is_empty() {
+                continue;
+            }
+            if indent > pif.indent {
+                let piece = strip_yaml_comment(raw).trim();
+                if !piece.is_empty() {
+                    if !pif.buf.is_empty() {
+                        pif.buf.push(' ');
+                    }
+                    pif.buf.push_str(piece);
+                }
+                continue;
+            }
+            pending_if.take().unwrap().flush(&mut jobs, &mut step_ifs);
+        }
+
+        let code = strip_yaml_comment(raw);
+        let trimmed = code.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if let Some((env_indent, jid)) = pending_env {
+            if indent > env_indent {
+                if let Some(m) = parse_yaml_mapping(raw, code, indent)
+                    && !m.rhs.is_empty()
+                    && is_non_empty_environment_rhs(m.rhs)
+                {
+                    jobs[jid].has_environment = true;
+                    pending_env = None;
+                }
+                continue;
+            }
+            pending_env = None;
+        }
+
+        if indent == 0 && !trimmed.starts_with('-') {
+            in_on = false;
+            in_jobs = false;
+            job_indent = None;
+            job_prop_indent = None;
+            steps_indent = None;
+            step_item_indent = None;
+            step_prop_col = None;
+            current_job = None;
+            current_step = None;
+        }
+        if steps_indent.is_some_and(|si| indent < si || (indent == si && !trimmed.starts_with('-')))
+        {
+            steps_indent = None;
+            step_item_indent = None;
+            step_prop_col = None;
+            current_step = None;
+        }
+
+        let Some(m) = parse_yaml_mapping(raw, code, indent) else {
+            if in_on {
+                on_pr |= re.gha_pr.is_match(trimmed);
+                on_pr_target |= re.gha_pr_target.is_match(trimmed);
+            } else if steps_indent.is_some() && trimmed == "-" {
+                let item_indent = *step_item_indent.get_or_insert(indent);
+                if indent == item_indent {
+                    step_ifs.push(None);
+                    current_step = Some(step_ifs.len() - 1);
+                    step_prop_col = None;
+                }
+            }
+            continue;
+        };
+
+        if indent == 0 && !m.is_list {
+            if m.key == "on" {
+                if m.rhs.is_empty() {
+                    in_on = true;
+                } else {
+                    on_pr |= re.gha_pr.is_match(m.rhs);
+                    on_pr_target |= re.gha_pr_target.is_match(m.rhs);
+                }
+                continue;
+            }
+            if m.key == "jobs" {
+                in_jobs = true;
+                continue;
+            }
+        }
+        if in_on {
+            on_pr |= re.gha_pr.is_match(trimmed);
+            on_pr_target |= re.gha_pr_target.is_match(trimmed);
+            continue;
+        }
+        if in_jobs && !m.is_list {
+            if job_indent.is_none() && indent > 0 {
+                job_indent = Some(indent);
+            }
+            if job_indent == Some(indent) {
+                jobs.push(TfJobState::default());
+                current_job = Some(jobs.len() - 1);
+                job_prop_indent = None;
+                steps_indent = None;
+                step_item_indent = None;
+                step_prop_col = None;
+                current_step = None;
+                continue;
+            }
+            if let Some(jid) = current_job
+                && job_indent.is_some_and(|ji| indent > ji)
+            {
+                if job_prop_indent.is_none() {
+                    job_prop_indent = Some(indent);
+                }
+                if job_prop_indent == Some(indent) {
+                    match m.key {
+                        "environment" if m.rhs.is_empty() => {
+                            pending_env = Some((indent, jid));
+                        }
+                        "environment" if is_non_empty_environment_rhs(m.rhs) => {
+                            jobs[jid].has_environment = true;
+                        }
+                        "if" => {
+                            let init = if m.rhs.is_empty() || is_yaml_block_scalar(m.rhs) {
+                                String::new()
+                            } else {
+                                m.rhs.to_string()
+                            };
+                            pending_if = Some(PendingGhaIf {
+                                indent: m.key_col,
+                                target: GhaIfTarget::Job(jid),
+                                buf: init,
+                            });
+                        }
+                        "steps" => {
+                            steps_indent = Some(indent);
+                            step_item_indent = None;
+                            step_prop_col = None;
+                            current_step = None;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+            }
+        }
+
+        if steps_indent.is_some() {
+            if m.is_list && step_item_indent.is_none() {
+                step_item_indent = Some(indent);
+            }
+            if m.is_list && step_item_indent == Some(indent) {
+                step_ifs.push(None);
+                current_step = Some(step_ifs.len() - 1);
+                step_prop_col = Some(m.key_col);
+            } else if current_step.is_some()
+                && step_prop_col.is_none()
+                && step_item_indent.is_some_and(|si| indent > si)
+            {
+                step_prop_col = Some(m.key_col);
+            }
+            if let Some(sid) = current_step
+                && step_prop_col == Some(m.key_col)
+                && m.key == "if"
+            {
+                let init = if m.rhs.is_empty() || is_yaml_block_scalar(m.rhs) {
+                    String::new()
+                } else {
+                    m.rhs.to_string()
+                };
+                pending_if = Some(PendingGhaIf {
+                    indent: m.key_col,
+                    target: GhaIfTarget::Step(sid),
+                    buf: init,
+                });
+                continue;
+            }
+        }
+
+        if m.key == "run" {
+            block = BlockScalarState::start(
+                line_num,
+                m.key_col,
+                m.rhs,
+                ignored,
+                true,
+                current_job,
+                current_step,
+            );
+        }
+    }
+
+    if let Some(ref mut b) = block {
+        b.flush(&mut hits);
+    }
+    if let Some(pif) = pending_if {
+        pif.flush(&mut jobs, &mut step_ifs);
+    }
+    emit_tf_findings(
+        lang,
+        rel_path,
+        on_pr || on_pr_target,
+        Some((on_pr, on_pr_target)),
+        &jobs,
+        &step_ifs,
+        &hits,
+    )
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum GitLabSection {
+    #[default]
+    None,
+    Script(usize),
+    Rules,
+    Only,
+}
+
+#[derive(Default)]
+struct GitLabScan {
+    workflow_pr: bool,
+    section: GitLabSection,
+    rule_list_indent: Option<usize>,
+    pending_rule: Option<GitLabRuleItem>,
+    jobs: Vec<TfJobState>,
+    block: Option<BlockScalarState>,
+    hits: Vec<TfApplyHit>,
+}
+
+impl GitLabScan {
+    fn flush_rule(&mut self) {
+        if let Some(rule) = self.pending_rule.take()
+            && rule.is_mr
+            && !rule.is_when_never
+        {
+            match rule.target_job {
+                Some(jid) => self.jobs[jid].has_pr_trigger = true,
+                None => self.workflow_pr = true,
+            }
+        }
+    }
+
+    fn process_rule_line(
+        &mut self,
+        raw: &str,
+        code: &str,
+        indent: usize,
+        target_job: Option<usize>,
+    ) {
+        let trimmed = code.trim();
+        if strip_yaml_list_marker(trimmed).is_some() {
+            let top_indent = *self.rule_list_indent.get_or_insert(indent);
+            if indent > top_indent {
+                // Nested list item (e.g. `changes:` / `exists:`) inside the active rule.
+                return;
+            }
+            if indent == top_indent {
+                self.flush_rule();
+                self.pending_rule = Some(GitLabRuleItem {
+                    target_job,
+                    prop_col: None,
+                    is_mr: false,
+                    is_when_never: false,
+                });
+            }
+        }
+        let Some(rule) = self.pending_rule.as_mut() else {
+            return;
+        };
+        if let Some(m) = parse_yaml_mapping(raw, code, indent) {
+            let prop_col = *rule.prop_col.get_or_insert(m.key_col);
+            if m.key_col != prop_col {
+                return;
+            }
+            if m.key == "when" {
+                if strip_quotes(m.rhs).eq_ignore_ascii_case("never") {
+                    rule.is_when_never = true;
+                }
+            } else if m.key == "if" && is_gitlab_mr_trigger_text(m.rhs) {
+                rule.is_mr = true;
+            }
+            return;
+        }
+        if tf_regexes().inline_when_never.is_match(trimmed) {
+            rule.is_when_never = true;
+        }
+        if is_gitlab_mr_trigger_text(trimmed) {
+            rule.is_mr = true;
+        }
+    }
+
+    fn start_script(
+        &mut self,
+        line_num: usize,
+        indent: usize,
+        rhs: &str,
+        ignored: bool,
+        job_idx: Option<usize>,
+    ) {
+        if rhs.is_empty() {
+            self.section = GitLabSection::Script(indent);
+        } else if let Some(inner) = rhs.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            if !ignored {
+                for item in split_yaml_flow_list(inner) {
+                    let cmd = strip_yaml_scalar_quotes(item);
+                    if let Some(tool) = terraform_auto_approve_tool(&cmd) {
+                        self.hits.push(TfApplyHit {
+                            line: line_num,
+                            tool,
+                            job_idx,
+                            step_idx: None,
+                        });
+                    }
+                }
+            }
+        } else {
+            self.block = BlockScalarState::start(line_num, indent, rhs, ignored, false, job_idx, None);
+        }
+    }
+}
+
+fn scan_gitlab_tf_auto_approve(lang: &str, rel_path: &str, content: &str) -> Vec<Finding> {
+    let mut st = GitLabScan::default();
+    let mut in_workflow = false;
+    let mut in_default = false;
+    let mut job_prop_indent: Option<usize> = None;
+    let mut current_job: Option<usize> = None;
+
+    for (idx, raw) in content.lines().enumerate() {
+        let line_num = idx + 1;
+        let ignored = crate::secrets::has_inline_ignore(raw);
+        let indent = leading_spaces(raw);
+
+        if step_block(&mut st.block, line_num, raw, indent, ignored, &mut st.hits) {
+            continue;
+        }
+        let code = strip_yaml_comment(raw);
+        let trimmed = code.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if indent == 0 && !trimmed.starts_with('-') {
+            st.flush_rule();
+            in_workflow = false;
+            in_default = false;
+            st.section = GitLabSection::None;
+            st.rule_list_indent = None;
+            current_job = None;
+            job_prop_indent = None;
+            if let Some(m) = parse_yaml_mapping(raw, code, indent) {
+                if m.key == "workflow" {
+                    in_workflow = true;
+                } else if m.key == "default" {
+                    in_default = true;
+                } else if matches!(m.key, "before_script" | "after_script") {
+                    st.start_script(line_num, indent, m.rhs, ignored, None);
+                } else if !is_gitlab_global_keyword(m.key) {
+                    st.jobs.push(TfJobState::default());
+                    current_job = Some(st.jobs.len() - 1);
+                }
+            }
+            continue;
+        }
+
+        if in_workflow {
+            st.process_rule_line(raw, code, indent, None);
+            continue;
+        }
+
+        if let GitLabSection::Script(script_indent) = st.section {
+            if indent >= script_indent
+                && let Some(item) = strip_yaml_list_marker(trimmed)
+            {
+                st.block = BlockScalarState::start(
+                    line_num,
+                    indent,
+                    item,
+                    ignored,
+                    true,
+                    current_job,
+                    None,
+                );
+                continue;
+            }
+            if indent <= script_indent {
+                st.section = GitLabSection::None;
+            }
+        }
+
+        if in_default {
+            if !trimmed.starts_with('-')
+                && let Some(m) = parse_yaml_mapping(raw, code, indent)
+                && matches!(m.key, "before_script" | "after_script")
+            {
+                st.start_script(line_num, indent, m.rhs, ignored, None);
+            }
+            continue;
+        }
+
+        if let Some(jid) = current_job {
+            if job_prop_indent.is_none() && indent > 0 && !trimmed.starts_with('-') {
+                job_prop_indent = Some(indent);
+            }
+            if job_prop_indent == Some(indent)
+                && !trimmed.starts_with('-')
+                && let Some(m) = parse_yaml_mapping(raw, code, indent)
+            {
+                st.flush_rule();
+                st.section = GitLabSection::None;
+                st.rule_list_indent = None;
+                match m.key {
+                    "environment" if is_non_empty_environment_rhs(m.rhs) => {
+                        st.jobs[jid].has_environment = true;
+                    }
+                    "script" | "before_script" | "after_script" => {
+                        st.start_script(line_num, indent, m.rhs, ignored, Some(jid));
+                    }
+                    "rules" => {
+                        st.jobs[jid].has_own_rules_or_only = true;
+                        st.section = GitLabSection::Rules;
+                    }
+                    "only" => {
+                        st.jobs[jid].has_own_rules_or_only = true;
+                        st.section = GitLabSection::Only;
+                        if is_gitlab_mr_trigger_text(m.rhs) {
+                            st.jobs[jid].has_pr_trigger = true;
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            match st.section {
+                GitLabSection::Rules => st.process_rule_line(raw, code, indent, Some(jid)),
+                GitLabSection::Only if is_gitlab_mr_trigger_text(trimmed) => {
+                    st.jobs[jid].has_pr_trigger = true;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(ref mut b) = st.block {
+        b.flush(&mut st.hits);
+    }
+    st.flush_rule();
+    emit_tf_findings(lang, rel_path, st.workflow_pr, None, &st.jobs, &[], &st.hits)
+}
+
+fn scan_circleci_tf_auto_approve(lang: &str, rel_path: &str, content: &str) -> Vec<Finding> {
+    let mut block: Option<BlockScalarState> = None;
+    let mut hits: Vec<TfApplyHit> = Vec::new();
+
+    for (idx, raw) in content.lines().enumerate() {
+        let line_num = idx + 1;
+        let ignored = crate::secrets::has_inline_ignore(raw);
+        let indent = leading_spaces(raw);
+
+        if step_block(&mut block, line_num, raw, indent, ignored, &mut hits) {
+            continue;
+        }
+        let code = strip_yaml_comment(raw);
+        if code.trim().is_empty() {
+            continue;
+        }
+        if let Some(m) = parse_yaml_mapping(raw, code, indent)
+            && matches!(m.key, "run" | "command")
+        {
+            // CircleCI `run:` with empty RHS opens a mapping (`name:`/`command:`); `command:` is scalar-only.
+            block = BlockScalarState::start(
+                line_num,
+                m.key_col,
+                m.rhs,
+                ignored,
+                m.key == "command",
+                None,
+                None,
+            );
+        }
+    }
+
+    if let Some(ref mut b) = block {
+        b.flush(&mut hits);
+    }
+    emit_tf_findings(lang, rel_path, false, None, &[], &[], &hits)
+}
+
+fn scan_azure_tf_auto_approve(lang: &str, rel_path: &str, content: &str) -> Vec<Finding> {
+    let mut workflow_pr = false;
+    let mut in_pr = false;
+    let mut pr_saw_include = false;
+    let mut pr_saw_non_wildcard_exclude = false;
+    let mut pr_exclude_indent: Option<usize> = None;
+    let mut jobs_indent: Option<usize> = None;
+    let mut job_item_indent: Option<usize> = None;
+    let mut job_prop_col: Option<usize> = None;
+    let mut jobs: Vec<TfJobState> = Vec::new();
+    let mut current_job: Option<usize> = None;
+    let mut block: Option<BlockScalarState> = None;
+    let mut hits: Vec<TfApplyHit> = Vec::new();
+
+    for (idx, raw) in content.lines().enumerate() {
+        let line_num = idx + 1;
+        let ignored = crate::secrets::has_inline_ignore(raw);
+        let indent = leading_spaces(raw);
+
+        if step_block(&mut block, line_num, raw, indent, ignored, &mut hits) {
+            continue;
+        }
+        let code = strip_yaml_comment(raw);
+        let trimmed = code.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if indent == 0 && !trimmed.starts_with('-') {
+            if in_pr && !pr_saw_include && pr_saw_non_wildcard_exclude {
+                workflow_pr = true;
+            }
+            in_pr = false;
+            pr_saw_include = false;
+            pr_saw_non_wildcard_exclude = false;
+            pr_exclude_indent = None;
+        }
+        if pr_exclude_indent
+            .is_some_and(|ei| indent < ei || (indent == ei && !trimmed.starts_with('-')))
+        {
+            pr_exclude_indent = None;
+        }
+        if jobs_indent
+            .is_some_and(|ji| indent < ji || (indent == ji && !trimmed.starts_with('-')))
+        {
+            jobs_indent = None;
+            job_item_indent = None;
+            job_prop_col = None;
+            current_job = None;
+        }
+
+        let Some(m) = parse_yaml_mapping(raw, code, indent) else {
+            if in_pr
+                && let Some(item) = strip_yaml_list_marker(trimmed)
+                && !item.is_empty()
+                && !is_azure_pr_disabled(item)
+            {
+                if pr_exclude_indent.is_some() {
+                    if strip_quotes(item) != "*" {
+                        pr_saw_non_wildcard_exclude = true;
+                    }
+                } else {
+                    workflow_pr = true;
+                }
+            }
+            continue;
+        };
+
+        if indent == 0 && !m.is_list && m.key == "pr" {
+            if m.rhs.is_empty() {
+                in_pr = true;
+            } else if !is_azure_pr_disabled(m.rhs) {
+                workflow_pr = true;
+            }
+            continue;
+        }
+        if in_pr {
+            if m.key == "include" {
+                pr_saw_include = true;
+                if !m.rhs.is_empty() && !is_azure_pr_disabled(m.rhs) {
+                    workflow_pr = true;
+                }
+            } else if m.key == "exclude" {
+                pr_exclude_indent = Some(indent);
+                if !m.rhs.is_empty() && !is_azure_pr_disabled(m.rhs) {
+                    let items = flow_list_items(m.rhs);
+                    if items.iter().any(|it| !it.is_empty() && *it != "*") {
+                        pr_saw_non_wildcard_exclude = true;
+                    }
+                }
+            } else if pr_exclude_indent.is_none()
+                && !m.rhs.is_empty()
+                && !matches!(m.key, "autoCancel" | "drafts")
+                && !is_azure_pr_disabled(m.rhs)
+            {
+                workflow_pr = true;
+            }
+            continue;
+        }
+
+        if !m.is_list && m.key == "jobs" && m.rhs.is_empty() {
+            jobs_indent = Some(indent);
+            job_item_indent = None;
+            job_prop_col = None;
+            current_job = None;
+            continue;
+        }
+        if jobs_indent.is_some() {
+            if m.is_list && job_item_indent.is_none() {
+                job_item_indent = Some(indent);
+            }
+            if m.is_list && job_item_indent == Some(indent) {
+                jobs.push(TfJobState::default());
+                current_job = Some(jobs.len() - 1);
+                job_prop_col = Some(m.key_col);
+            }
+            if let Some(jid) = current_job
+                && job_prop_col == Some(m.key_col)
+                && m.key == "environment"
+            {
+                if is_non_empty_environment_rhs(m.rhs) {
+                    jobs[jid].has_environment = true;
+                }
+                continue;
+            }
+        }
+
+        if matches!(m.key, "script" | "bash" | "pwsh" | "powershell") {
+            block = BlockScalarState::start(
+                line_num,
+                m.key_col,
+                m.rhs,
+                ignored,
+                true,
+                current_job,
+                None,
+            );
+        }
+    }
+
+    if let Some(ref mut b) = block {
+        b.flush(&mut hits);
+    }
+    if in_pr && !pr_saw_include && pr_saw_non_wildcard_exclude {
+        workflow_pr = true;
+    }
+    emit_tf_findings(lang, rel_path, workflow_pr, None, &jobs, &[], &hits)
+}
+
+fn find_yaml_colon(s: &str) -> Option<usize> {
+    let mut quote: Option<char> = None;
+    let mut chars = s.char_indices().peekable();
+    while let Some((idx, c)) = chars.next() {
+        if let Some(q) = quote {
+            if q == '"' && c == '\\' {
+                let _ = chars.next();
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            ':' if chars
+                .peek()
+                .is_none_or(|&(_, next)| next.is_ascii_whitespace()) =>
+            {
+                return Some(idx);
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_yaml_mapping<'a>(raw: &'a str, code: &'a str, indent: usize) -> Option<YamlMapping<'a>> {
+    let trimmed = code.trim();
+    let (is_list, rest) = if let Some(after_dash) = strip_yaml_list_marker(trimmed) {
+        (true, after_dash)
+    } else {
+        (false, trimmed)
+    };
+    let colon = find_yaml_colon(rest)?;
+    let key = strip_quotes(&rest[..colon]);
+    if key.is_empty()
+        || key.starts_with(['#', '[', '{', '-'])
+        || (!is_list && indent > 0 && key.contains(char::is_whitespace))
+    {
+        return None;
+    }
+    let key_col = if is_list {
+        let after_indent = &raw[indent..];
+        let after_dash = after_indent.strip_prefix('-').unwrap_or(after_indent);
+        let ws = after_dash
+            .bytes()
+            .take_while(|b| *b == b' ' || *b == b'\t')
+            .count();
+        indent + 1 + ws
+    } else {
+        indent
+    };
+    Some(YamlMapping {
+        is_list,
+        key_col,
+        key,
+        rhs: rest[colon + 1..].trim(),
+    })
+}
+
+fn is_non_empty_environment_rhs(rhs: &str) -> bool {
+    !matches!(rhs, "null" | "~" | "{}" | "\"\"" | "''")
+}
+
+fn is_azure_pr_disabled(rhs: &str) -> bool {
+    let cleaned = strip_quotes(rhs).trim();
+    if matches!(cleaned.to_ascii_lowercase().as_str(), "none" | "false") {
+        return true;
+    }
+    cleaned
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .is_some_and(|inner| inner.trim().is_empty())
+}
+
+fn split_top_level_op<'a>(expr: &'a str, op: &str) -> Vec<&'a str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let bytes = expr.as_bytes();
+    let op_bytes = op.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if q == '\'' && b == b'\'' && bytes.get(i + 1) == Some(&b'\'') {
+                i += 2;
+                continue;
+            }
+            if q == '"' && b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q as u8 {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' | b'"' => quote = Some(b as char),
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 && bytes[i..].starts_with(op_bytes) => {
+                parts.push(expr[start..i].trim());
+                i += op_bytes.len();
+                start = i;
+                continue;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    parts.push(expr[start..].trim());
+    parts
+}
+
+fn strip_balanced_outer_parens(mut s: &str) -> &str {
+    loop {
+        s = s.trim();
+        let Some(inner) = s.strip_prefix('(').and_then(|t| t.strip_suffix(')')) else {
+            return s;
+        };
+        let mut depth = 0usize;
+        let mut quote: Option<char> = None;
+        let mut balanced = true;
+        let mut chars = inner.chars().peekable();
+        while let Some(c) = chars.next() {
+            if let Some(q) = quote {
+                if (q == '\'' && c == '\'' && chars.peek() == Some(&'\''))
+                    || (q == '"' && c == '\\')
+                {
+                    let _ = chars.next();
+                } else if c == q {
+                    quote = None;
+                }
+                continue;
+            }
+            match c {
+                '\'' | '"' => quote = Some(c),
+                '(' => depth += 1,
+                ')' => {
+                    if depth == 0 {
+                        balanced = false;
+                        break;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        if balanced && depth == 0 {
+            s = inner;
+        } else {
+            return s;
+        }
+    }
+}
+
+fn gha_expr_excludes_pr(raw_expr: &str, has_pr: bool, has_pr_target: bool) -> bool {
+    let unquoted = strip_yaml_scalar_quotes(raw_expr);
+    let mut expr = unquoted.trim();
+    if let Some(inner) = expr.strip_prefix("${{").and_then(|s| s.strip_suffix("}}")) {
+        expr = inner.trim();
+    }
+    gha_expr_excludes_pr_inner(expr, has_pr, has_pr_target)
+}
+
+fn gha_expr_excludes_pr_inner(expr: &str, has_pr: bool, has_pr_target: bool) -> bool {
+    let expr = strip_balanced_outer_parens(expr);
+    if expr.is_empty() {
+        return false;
+    }
+    let or_parts = split_top_level_op(expr, "||");
+    if or_parts.len() > 1 {
+        return or_parts
+            .iter()
+            .all(|p| gha_expr_excludes_pr_inner(p, has_pr, has_pr_target));
+    }
+    let and_parts = split_top_level_op(expr, "&&");
+    let re = tf_regexes();
+    if and_parts.len() > 1 {
+        let mut excl_pr = false;
+        let mut excl_pr_target = false;
+        for part in &and_parts {
+            if gha_expr_excludes_pr_inner(part, has_pr, has_pr_target) {
+                return true;
+            }
+            let atom = strip_balanced_outer_parens(part);
+            if let Some(caps) = re.gha_event_neq.captures(atom) {
+                let ev = caps
+                    .get(1)
+                    .or_else(|| caps.get(2))
+                    .map_or("", |m| m.as_str());
+                if ev.eq_ignore_ascii_case("pull_request") {
+                    excl_pr = true;
+                } else if ev.eq_ignore_ascii_case("pull_request_target") {
+                    excl_pr_target = true;
+                }
+            }
+        }
+        return (!has_pr || excl_pr) && (!has_pr_target || excl_pr_target) && (excl_pr || excl_pr_target);
+    }
+    if expr.starts_with('!') {
+        return false;
+    }
+
+    if let Some(caps) = re.gha_event_eq.captures(expr) {
+        let ev = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .map_or("", |m| m.as_str());
+        return !ev.eq_ignore_ascii_case("pull_request")
+            && !ev.eq_ignore_ascii_case("pull_request_target");
+    }
+    if let Some(caps) = re.gha_event_neq.captures(expr) {
+        let ev = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .map_or("", |m| m.as_str());
+        return (ev.eq_ignore_ascii_case("pull_request") && !has_pr_target)
+            || (ev.eq_ignore_ascii_case("pull_request_target") && !has_pr);
+    }
+    false
+}
+
+fn is_gitlab_mr_trigger_text(text: &str) -> bool {
+    let text = strip_yaml_scalar_quotes(text);
+    let re = tf_regexes();
+    if re.gitlab_merge_requests.is_match(&text) {
+        return true;
+    }
+    if !re.gitlab_mr_event.is_match(&text) {
+        return false;
+    }
+    gitlab_mr_expr_matches(&text)
+}
+
+fn gitlab_mr_expr_matches(expr: &str) -> bool {
+    let expr = strip_balanced_outer_parens(expr);
+    let or_parts = split_top_level_op(expr, "||");
+    if or_parts.len() > 1 {
+        return or_parts.iter().any(|p| gitlab_mr_expr_matches(p));
+    }
+    let and_parts = split_top_level_op(expr, "&&");
+    if and_parts.len() > 1 {
+        return and_parts.iter().any(|p| gitlab_mr_expr_matches(p));
+    }
+    tf_regexes().gitlab_mr_event.is_match(expr) && !expr.contains("!=") && !expr.contains("!~")
+}
+
+fn is_gitlab_global_keyword(key: &str) -> bool {
+    matches!(
+        key,
+        "stages"
+            | "variables"
+            | "default"
+            | "include"
+            | "image"
+            | "services"
+            | "cache"
+            | "spec"
+            | "workflow"
+    )
+}
+
+fn open_yaml_quote(s: &str) -> Option<char> {
+    let mut chars = s.chars();
+    let q = chars.next()?;
+    if q != '"' && q != '\'' {
+        return None;
+    }
+    close_yaml_quote_and_strip_comment(q, chars.as_str()).0
+}
+
+fn close_yaml_quote_and_strip_comment(q: char, line: &str) -> (Option<char>, &str) {
+    let mut chars = line.char_indices().peekable();
+    while let Some((idx, c)) = chars.next() {
+        if (q == '"' && c == '\\')
+            || (q == '\'' && c == '\'' && chars.peek().is_some_and(|&(_, n)| n == '\''))
+        {
+            let _ = chars.next();
+        } else if c == q {
+            let tail = &line[idx + 1..];
+            let stripped = strip_yaml_comment(tail).trim_end();
+            return (None, &line[..idx + 1 + stripped.len()]);
+        }
+    }
+    (Some(q), line)
+}
+
+fn update_open_quote(mut quote: Option<char>, line: &str) -> Option<char> {
+    let mut prev_ws = true;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            if q == '"' && c == '\\' {
+                let _ = chars.next();
+            } else if c == q {
+                quote = None;
+            }
+            prev_ws = false;
+            continue;
+        }
+        match c {
+            '\\' => {
+                let _ = chars.next();
+                prev_ws = false;
+            }
+            '#' if prev_ws => break,
+            '"' | '\'' => {
+                quote = Some(c);
+                prev_ws = false;
+            }
+            _ => prev_ws = c.is_ascii_whitespace(),
+        }
+    }
+    quote
+}
+
+fn non_shell_heredoc_delimiter(cmd: &str) -> Option<String> {
+    if !cmd.contains("<<") {
+        return None;
+    }
+    let mut quote: Option<char> = None;
+    let mut prev_ws = true;
+    let mut i = 0;
+    let bytes = cmd.as_bytes();
+    while i < bytes.len() {
+        let ch = cmd[i..].chars().next()?;
+        if let Some(q) = quote {
+            if q == '"' && ch == '\\' {
+                i += 1 + cmd[i + 1..].chars().next().map_or(0, char::len_utf8);
+                continue;
+            }
+            if ch == q {
+                quote = None;
+            }
+            prev_ws = false;
+            i += ch.len_utf8();
+            continue;
+        }
+        if ch == '\\' {
+            i += 1 + cmd[i + 1..].chars().next().map_or(0, char::len_utf8);
+            prev_ws = false;
+            continue;
+        }
+        if ch == '#' && prev_ws {
+            break;
+        }
+        if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            prev_ws = false;
+            i += 1;
+            continue;
+        }
+        if cmd[i..].starts_with("<<<") {
+            i += 3;
+            prev_ws = false;
+            continue;
+        }
+        if cmd[i..].starts_with("<<") {
+            let mut rest = &cmd[i + 2..];
+            if let Some(stripped) = rest.strip_prefix('-') {
+                rest = stripped;
+            }
+            rest = rest.trim_start_matches([' ', '\t']);
+            let mut delim = String::new();
+            let mut dquote: Option<char> = None;
+            for c in rest.chars() {
+                if let Some(dq) = dquote {
+                    if c == dq {
+                        dquote = None;
+                    } else {
+                        delim.push(c);
+                    }
+                } else if c == '\'' || c == '"' {
+                    dquote = Some(c);
+                } else if c == '\\' {
+                    continue;
+                } else if c.is_ascii_whitespace() || matches!(c, ';' | '|' | '&' | '>' | '<' | ')')
+                {
+                    break;
+                } else {
+                    delim.push(c);
+                }
+            }
+            if !delim.is_empty() {
+                let feeds_shell = crate::destructive::parse_shell_commands(cmd, 0)
+                    .into_iter()
+                    .filter_map(|argv| {
+                        crate::destructive::unwrap_shell_command(&argv).map(|(exe, _)| exe)
+                    })
+                    .any(|exe| {
+                        matches!(
+                            exe.as_str(),
+                            "sh" | "bash" | "zsh" | "dash" | "ksh" | "pwsh" | "powershell"
+                        )
+                    });
+                return (!feeds_shell).then_some(delim);
+            }
+        }
+        prev_ws = ch.is_ascii_whitespace();
+        i += ch.len_utf8();
+    }
+    None
+}
+
+fn strip_yaml_scalar_quotes(s: &str) -> Cow<'_, str> {
+    let t = s.trim();
+    if t.len() < 2 {
+        return Cow::Borrowed(t);
+    }
+    if t.starts_with('\'') && t.ends_with('\'') {
+        let inner = &t[1..t.len() - 1];
+        let mut chars = inner.chars().peekable();
+        let mut has_escaped = false;
+        while let Some(c) = chars.next() {
+            if c == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    has_escaped = true;
+                    let _ = chars.next();
+                } else {
+                    return Cow::Borrowed(t);
+                }
+            }
+        }
+        return if has_escaped {
+            Cow::Owned(inner.replace("''", "'"))
+        } else {
+            Cow::Borrowed(inner)
+        };
+    }
+    if t.starts_with('"') && t.ends_with('"') {
+        let inner = &t[1..t.len() - 1];
+        let mut chars = inner.chars();
+        let mut has_escaped = false;
+        let mut out = String::new();
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                let Some(next) = chars.next() else {
+                    return Cow::Borrowed(t);
+                };
+                if !has_escaped {
+                    has_escaped = true;
+                    let prefix_len = inner.len() - chars.as_str().len() - 1 - next.len_utf8();
+                    out.push_str(&inner[..prefix_len]);
+                }
+                match next {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    '/' => out.push('/'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            } else if c == '"' {
+                return Cow::Borrowed(t);
+            } else if has_escaped {
+                out.push(c);
+            }
+        }
+        return if has_escaped {
+            Cow::Owned(out)
+        } else {
+            Cow::Borrowed(inner)
+        };
+    }
+    Cow::Borrowed(t)
+}
+
+fn split_yaml_flow_list(inner: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut quote: Option<char> = None;
+    let mut chars = inner.char_indices().peekable();
+    while let Some((idx, c)) = chars.next() {
+        if let Some(q) = quote {
+            if (q == '"' && c == '\\')
+                || (q == '\'' && c == '\'' && chars.peek().is_some_and(|&(_, n)| n == '\''))
+            {
+                let _ = chars.next();
+            } else if c == q {
+                quote = None;
+            }
+        } else if c == '"' || c == '\'' {
+            quote = Some(c);
+        } else if c == ',' {
+            items.push(inner[start..idx].trim());
+            start = idx + 1;
+        }
+    }
+    let tail = inner[start..].trim();
+    if !tail.is_empty() {
+        items.push(tail);
+    }
+    items
+}
+
+fn terraform_auto_approve_tool(cmd: &str) -> Option<&'static str> {
+    if !cmd.contains("auto-approve") {
+        return None;
+    }
+    terraform_auto_approve_in_script(cmd, 0)
+}
+
+fn terraform_auto_approve_in_script(cmd: &str, depth: usize) -> Option<&'static str> {
+    for argv in crate::destructive::parse_shell_commands(cmd, depth) {
+        let Some((exe, args)) = crate::destructive::unwrap_shell_command(&argv) else {
+            continue;
+        };
+        if let Some(tool) = match exe.as_str() {
+            "terraform" => Some("terraform"),
+            "tofu" => Some("tofu"),
+            _ => None,
+        } && terraform_args_auto_approve(args)
+        {
+            return Some(tool);
+        }
+        if let Some(inline) = crate::destructive::extract_inline_shell(&exe, args)
+            && let Some(tool) = terraform_auto_approve_in_script(inline, depth + 1)
+        {
+            return Some(tool);
+        }
+    }
+    None
+}
+
+fn terraform_args_auto_approve(args: &[String]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let tok = args[i].as_str();
+        if matches!(tok, "-chdir" | "--chdir") {
+            i += 2;
+        } else if tok.starts_with('-') {
+            i += 1;
+        } else if tok == "apply" {
+            return args[i + 1..].iter().any(|flag| {
+                matches!(
+                    flag.as_str(),
+                    "-auto-approve"
+                        | "--auto-approve"
+                        | "-auto-approve=true"
+                        | "--auto-approve=true"
+                )
+            });
+        } else {
+            return false;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2400,6 +4010,696 @@ jobs:
                 "inline-script",
             ],
             "expected unpinned action + 4 inline-script hits: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn github_actions_terraform_auto_approve_severity_and_gates() {
+        let pr_workflow = r#"
+name: Terraform PR
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Apply on PR
+        run: terraform -chdir=infra apply -input=false -var-file=prod.tfvars -auto-approve
+"#;
+        let pr_findings = scan_ci_and_containers(".github/workflows/tf-pr.yml", pr_workflow);
+        assert_eq!(pr_findings.len(), 1, "{pr_findings:?}");
+        assert_eq!(pr_findings[0].code, "HAWK008");
+        assert_eq!(pr_findings[0].severity, Severity::Error);
+        assert_eq!(
+            pr_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-pr")
+        );
+        assert_eq!(pr_findings[0].line, Some(12));
+
+        let pr_target_tofu = r#"
+on: [push, pull_request_target]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          tofu -chdir infra \
+            apply \
+            --auto-approve
+"#;
+        let pr_target_findings =
+            scan_ci_and_containers(".github/workflows/tofu-pr.yml", pr_target_tofu);
+        assert_eq!(pr_target_findings.len(), 1, "{pr_target_findings:?}");
+        assert_eq!(pr_target_findings[0].severity, Severity::Error);
+        assert_eq!(
+            pr_target_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-pr")
+        );
+        assert_eq!(pr_target_findings[0].line, Some(8));
+
+        // Non-PR push workflow without `environment:` -> Warning.
+        let ungated_push = r#"
+name: Deploy
+on:
+  push:
+    branches: [main]
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - run: terraform plan -out=tfplan
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - run: >-
+          terraform -chdir=infra
+          apply -input=false
+          -auto-approve
+"#;
+        let ungated_findings =
+            scan_ci_and_containers(".github/workflows/deploy.yml", ungated_push);
+        assert_eq!(ungated_findings.len(), 1, "{ungated_findings:?}");
+        assert_eq!(ungated_findings[0].code, "HAWK008");
+        assert_eq!(ungated_findings[0].severity, Severity::Warning);
+        assert_eq!(
+            ungated_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-ungated")
+        );
+        assert_eq!(ungated_findings[0].line, Some(16));
+
+        // Non-PR push workflow WITH job-level `environment:` (scalar or map, even after steps) -> Clean.
+        let gated_push = r#"
+name: Gated Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  deploy_scalar:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: terraform apply -auto-approve
+  deploy_map:
+    runs-on: ubuntu-latest
+    steps:
+      - run: tofu apply --auto-approve
+    environment:
+      name: production
+"#;
+        assert!(
+            scan_ci_and_containers(".github/workflows/gated.yml", gated_push).is_empty(),
+            "gated push workflows must be clean"
+        );
+
+        // `with: environment:` inside a step is NOT a job-level protection gate.
+        let step_with_env = r#"
+on: workflow_dispatch
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          environment: production
+      - run: terraform apply -auto-approve
+"#;
+        let step_env_findings =
+            scan_ci_and_containers(".github/workflows/step-env.yml", step_with_env);
+        assert_eq!(step_env_findings.len(), 1, "{step_env_findings:?}");
+        assert_eq!(step_env_findings[0].severity, Severity::Warning);
+
+        // Clean commands and inline suppression comment.
+        let ignore_marker = concat!("# hawk", ":ignore");
+        let clean = format!(
+            r#"
+on: pull_request
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: terraform plan
+      - run: tofu plan -out=tfplan
+      - run: terraform validate
+      - run: terraform apply tfplan
+      - run: terraform apply -auto-approve=false
+      - run: echo "terraform apply -auto-approve"
+      - run: terraform apply -auto-approve {ignore_marker}
+"#
+        );
+        assert!(
+            scan_ci_and_containers(".github/workflows/clean.yml", &clean).is_empty(),
+            "clean terraform commands and ignored line must produce no findings"
+        );
+    }
+
+    #[test]
+    fn gitlab_circleci_and_azure_terraform_auto_approve_checks() {
+        let gitlab_mr = r#"
+deploy_mr:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - terraform apply -auto-approve
+"#;
+        let mr_findings = scan_ci_and_containers(".gitlab-ci.yml", gitlab_mr);
+        assert_eq!(mr_findings.len(), 1, "{mr_findings:?}");
+        assert_eq!(mr_findings[0].severity, Severity::Error);
+        assert_eq!(
+            mr_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-pr")
+        );
+
+        let gitlab_only_mr = r#"
+apply_mr:
+  only:
+    - merge_requests
+  script:
+    - |
+      tofu -chdir=infra \
+        apply --auto-approve
+"#;
+        let only_mr = scan_ci_and_containers(".gitlab-ci.yml", gitlab_only_mr);
+        assert_eq!(only_mr.len(), 1, "{only_mr:?}");
+        assert_eq!(only_mr[0].severity, Severity::Error);
+
+        let gitlab_branch_ungated = r#"
+deploy:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE != "merge_request_event"'
+  script:
+    - terraform apply -auto-approve
+"#;
+        let ungated = scan_ci_and_containers(".gitlab-ci.yml", gitlab_branch_ungated);
+        assert_eq!(ungated.len(), 1, "{ungated:?}");
+        assert_eq!(ungated[0].severity, Severity::Warning);
+        assert_eq!(
+            ungated[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-ungated")
+        );
+
+        let gitlab_gated = r#"
+deploy:
+  environment:
+    name: production
+  script:
+    - terraform apply -auto-approve
+"#;
+        assert!(scan_ci_and_containers(".gitlab-ci.yml", gitlab_gated).is_empty());
+
+        let circleci = r#"
+version: 2.1
+jobs:
+  deploy:
+    steps:
+      - run:
+          name: Run terraform apply -auto-approve
+          command: terraform plan
+      - run:
+          name: Apply
+          command: |
+            terraform -chdir=infra apply -auto-approve
+"#;
+        let circle_findings = scan_ci_and_containers(".circleci/config.yml", circleci);
+        assert_eq!(circle_findings.len(), 1, "{circle_findings:?}");
+        assert_eq!(circle_findings[0].severity, Severity::Warning);
+        assert_eq!(
+            circle_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-ungated")
+        );
+
+        let azure_pr = r#"
+pr:
+  - main
+steps:
+  - script: terraform apply -auto-approve
+"#;
+        let azure_pr_findings = scan_ci_and_containers("azure-pipelines.yml", azure_pr);
+        assert_eq!(azure_pr_findings.len(), 1, "{azure_pr_findings:?}");
+        assert_eq!(azure_pr_findings[0].severity, Severity::Error);
+        assert_eq!(
+            azure_pr_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-pr")
+        );
+
+        let azure_gated = r#"
+trigger:
+  - main
+pr: none
+jobs:
+  - deployment: DeployProd
+    environment: production
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - bash: tofu apply --auto-approve
+"#;
+        assert!(scan_ci_and_containers("azure-pipelines.yml", azure_gated).is_empty());
+
+        let azure_multi_stage = r#"
+trigger:
+  - main
+pr: []
+stages:
+  - stage: DeployA
+    jobs:
+      - deployment: Gated
+        environment: production
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - bash: terraform apply -auto-approve
+  - stage: DeployB
+    jobs:
+      - job: Ungated
+        steps:
+          - script: terraform apply -auto-approve
+"#;
+        let multi_stage_findings =
+            scan_ci_and_containers("azure-pipelines.yml", azure_multi_stage);
+        assert_eq!(multi_stage_findings.len(), 1, "{multi_stage_findings:?}");
+        assert_eq!(multi_stage_findings[0].severity, Severity::Warning);
+        assert_eq!(
+            multi_stage_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-ungated")
+        );
+    }
+
+    #[test]
+    fn terraform_auto_approve_handles_gitlab_colons_wrapped_scripts_when_never_inline_shells_and_quoted_ignore() {
+        // 1. GitLab job names containing `:`, `/`, or spaces are recognized (including `environment:` gates).
+        let gitlab_named_jobs = r#"
+terraform:apply:
+  script:
+    - terraform apply -auto-approve
+
+deploy:prod:
+  environment: production
+  script:
+    - terraform apply -auto-approve
+
+infra/apply:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - tofu apply --auto-approve
+
+deploy prod:
+  environment: production
+  script:
+    - terraform apply -auto-approve
+"#;
+        let named_findings = scan_ci_and_containers(".gitlab-ci.yml", gitlab_named_jobs);
+        assert_eq!(named_findings.len(), 2, "{named_findings:?}");
+        assert_eq!(named_findings[0].severity, Severity::Warning);
+        assert_eq!(
+            named_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-ungated")
+        );
+        assert_eq!(named_findings[1].severity, Severity::Error);
+        assert_eq!(
+            named_findings[1].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-pr")
+        );
+
+        // 2. GitLab wrapped plain-scalar script items across indented continuation lines.
+        let gitlab_wrapped = r#"
+terraform:apply:
+  script:
+    - terraform -chdir=infra
+      apply -auto-approve
+"#;
+        let wrapped_findings = scan_ci_and_containers(".gitlab-ci.yml", gitlab_wrapped);
+        assert_eq!(wrapped_findings.len(), 1, "{wrapped_findings:?}");
+        assert_eq!(wrapped_findings[0].line, Some(4));
+        assert_eq!(wrapped_findings[0].severity, Severity::Warning);
+
+        // 3. GitLab `when: never` on an MR rule excludes MRs rather than false-positiving as PR Error.
+        let gitlab_when_never = r#"
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: never
+    - when: always
+
+deploy_ungated:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: never
+    - when: always
+  script:
+    - terraform apply -auto-approve
+
+deploy_gated:
+  environment: production
+  rules:
+    - when: never
+      if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - when: always
+  script:
+    - terraform apply -auto-approve
+"#;
+        let never_findings = scan_ci_and_containers(".gitlab-ci.yml", gitlab_when_never);
+        assert_eq!(never_findings.len(), 1, "{never_findings:?}");
+        assert_eq!(never_findings[0].severity, Severity::Warning);
+        assert_eq!(
+            never_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-ungated")
+        );
+
+        // 4. Shared shell parser handles `sh -c`, `sudo -u root`, and quoted suppression spoof strings.
+        let ignore_marker = concat!("# hawk", ":ignore");
+        let shell_wrappers = format!(
+            r#"
+on: pull_request
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sh -c "terraform apply -auto-approve"
+      - run: sudo -u root terraform apply -auto-approve
+      - run: "terraform apply -auto-approve {ignore_marker}"
+"#
+        );
+        let wrapper_findings =
+            scan_ci_and_containers(".github/workflows/wrappers.yml", &shell_wrappers);
+        assert_eq!(wrapper_findings.len(), 3, "{wrapper_findings:?}");
+        for f in &wrapper_findings {
+            assert_eq!(f.severity, Severity::Error);
+            assert_eq!(f.symbol.as_deref(), Some("ci-terraform-auto-approve-pr"));
+        }
+    }
+
+    #[test]
+    fn terraform_auto_approve_handles_gha_plan_apply_guards_heredocs_quotes_gitlab_compound_and_azure_edge_cases() {
+        // 1. HashiCorp standard single-workflow plan+apply (`on: [push, pull_request]` + non-PR `if:`).
+        let hashicorp_gated = r#"
+name: Terraform
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Plan
+        run: terraform plan
+      - name: Apply
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: terraform apply -auto-approve
+"#;
+        assert!(
+            scan_ci_and_containers(".github/workflows/tf.yml", hashicorp_gated).is_empty(),
+            "HashiCorp gated plan+apply workflow with non-PR step if: must be clean"
+        );
+
+        let hashicorp_ungated_and_pr_branch = r#"
+on: [push, pull_request]
+jobs:
+  apply_ungated:
+    runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request'
+    steps:
+      - run: terraform apply -auto-approve
+  apply_still_pr:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - if: github.event_name == 'push' || github.event_name == 'pull_request'
+        run: terraform apply -auto-approve
+"#;
+        let gha_if_findings =
+            scan_ci_and_containers(".github/workflows/tf-if.yml", hashicorp_ungated_and_pr_branch);
+        assert_eq!(gha_if_findings.len(), 2, "{gha_if_findings:?}");
+        assert_eq!(gha_if_findings[0].severity, Severity::Warning);
+        assert_eq!(
+            gha_if_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-ungated")
+        );
+        assert_eq!(gha_if_findings[1].severity, Severity::Error);
+        assert_eq!(
+            gha_if_findings[1].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-pr")
+        );
+
+        // 2. GitLab compound `&& !=` MR rules + nested `changes:` list before `when: never`.
+        let gitlab_compound = r#"
+mr_apply:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME != "legacy"'
+  script:
+    - terraform apply -auto-approve
+
+excluded_with_changes:
+  environment: production
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - infra/**/*
+      when: never
+    - when: always
+  script:
+    - terraform apply -auto-approve
+"#;
+        let gl_compound_findings = scan_ci_and_containers(".gitlab-ci.yml", gitlab_compound);
+        assert_eq!(gl_compound_findings.len(), 1, "{gl_compound_findings:?}");
+        assert_eq!(gl_compound_findings[0].severity, Severity::Error);
+        assert_eq!(
+            gl_compound_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-pr")
+        );
+        assert_eq!(gl_compound_findings[0].line, Some(6));
+
+        // 3. YAML escaped quotes (`''` in single quotes, `\"` in double quotes) + wrapped plain scalars.
+        let escaped_and_wrapped_gha = r#"
+on: pull_request
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'terraform apply -var ''env=prod'' -auto-approve'
+      - run: "sh -c \"terraform apply -auto-approve\""
+      - run: terraform -chdir=infra
+          apply -auto-approve
+"#;
+        let ew_findings =
+            scan_ci_and_containers(".github/workflows/escaped.yml", escaped_and_wrapped_gha);
+        assert_eq!(ew_findings.len(), 3, "{ew_findings:?}");
+        assert_eq!(ew_findings[0].line, Some(7));
+        assert_eq!(ew_findings[1].line, Some(8));
+        assert_eq!(ew_findings[2].line, Some(9));
+
+        // 4. Non-shell heredocs & multi-line strings stay clean while shell heredocs still flag.
+        let heredoc_and_strings = r#"
+on: pull_request
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Summary heredoc and multi-line echo
+        run: |
+          cat <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          To deploy after merge, run:
+          terraform apply -auto-approve
+          EOF
+          cat <<-NOTES > /tmp/notes.txt
+          terraform apply -auto-approve
+          NOTES
+          echo "Instructions:
+          terraform apply -auto-approve
+          after review"
+          # don't trip single-quote tracking on comments
+          bash <<'RUN'
+          terraform apply -auto-approve
+          RUN
+"#;
+        let hd_findings =
+            scan_ci_and_containers(".github/workflows/heredoc.yml", heredoc_and_strings);
+        assert_eq!(hd_findings.len(), 1, "{hd_findings:?}");
+        assert_eq!(hd_findings[0].line, Some(21));
+        assert_eq!(hd_findings[0].severity, Severity::Error);
+
+        // 5. Azure Pipelines: `- displayName:` starts a fresh job, `pr: branches: include: []` is not PR-triggered,
+        // and empty `- bash:\n  ...` wrapped scalar is caught.
+        let azure_edge = r#"
+trigger:
+  - main
+pr:
+  branches:
+    include: []
+jobs:
+  - deployment: DeployProd
+    environment: production
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - script: terraform apply -auto-approve
+  - displayName: Ungated Apply
+    job: ApplyUngated
+    steps:
+      - bash:
+          terraform apply -auto-approve
+"#;
+        let az_findings = scan_ci_and_containers("azure-pipelines.yml", azure_edge);
+        assert_eq!(az_findings.len(), 1, "{az_findings:?}");
+        assert_eq!(az_findings[0].severity, Severity::Warning);
+        assert_eq!(
+            az_findings[0].symbol.as_deref(),
+            Some("ci-terraform-auto-approve-ungated")
+        );
+        assert_eq!(az_findings[0].line, Some(19));
+    }
+
+    #[test]
+    fn terraform_auto_approve_handles_final_review_yaml_edge_cases() {
+        // 1. Multi-line quoted `run:` containing `#` (both inline `# ok` and standalone `# note` line).
+        let multiline_quoted = r#"
+on: pull_request
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - run: "terraform apply
+          -auto-approve # ok"
+      - run: "terraform apply
+          # note
+          -auto-approve"
+      - run: 'terraform apply
+          -var ''a=b''
+          # note
+          -auto-approve'
+"#;
+        let mq_findings =
+            scan_ci_and_containers(".github/workflows/multiline-quoted.yml", multiline_quoted);
+        assert_eq!(mq_findings.len(), 3, "{mq_findings:?}");
+        for f in &mq_findings {
+            assert_eq!(f.severity, Severity::Error);
+            assert_eq!(f.symbol.as_deref(), Some("ci-terraform-auto-approve-pr"));
+        }
+
+        // 2 & 3 & 8. GitLab: parenthesized `&& !=` MR rule, `workflow.rules` MR allowance overridden
+        // by branch-only job `rules:`/`only:`, and `default.before_script` / `default.after_script`.
+        let gitlab_edges = r#"
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+default:
+  before_script:
+    - terraform apply -auto-approve
+
+mr_parens:
+  rules:
+    - if: '($CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME != "legacy")'
+  script:
+    - terraform apply -auto-approve
+
+branch_only_gated:
+  environment: production
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  script:
+    - terraform apply -auto-approve
+
+branch_only_ungated:
+  only:
+    - main
+  script:
+    - tofu apply --auto-approve
+"#;
+        let gl_findings = scan_ci_and_containers(".gitlab-ci.yml", gitlab_edges);
+        let gl_summary: Vec<(usize, Severity, &str)> = gl_findings
+            .iter()
+            .map(|f| (f.line.unwrap_or(0), f.severity, f.symbol.as_deref().unwrap_or("")))
+            .collect();
+        assert_eq!(
+            gl_summary,
+            vec![
+                (9, Severity::Error, "ci-terraform-auto-approve-pr"),
+                (15, Severity::Error, "ci-terraform-auto-approve-pr"),
+                (28, Severity::Warning, "ci-terraform-auto-approve-ungated"),
+            ],
+            "unexpected gitlab edge findings: {gl_findings:?}"
+        );
+
+        // 4, 6, 7. GHA: `!cancelled() && ...`, folded `if: >-`, empty `environment: # TODO`, and bare `-` step.
+        let gha_edges = r#"
+on: [push, pull_request]
+jobs:
+  negated_and_folded_if:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - if: !cancelled() && github.event_name == 'push'
+        run: terraform apply -auto-approve
+      - if: >-
+          !cancelled() &&
+          github.ref == 'refs/heads/main' &&
+          github.event_name == 'push'
+        run: tofu apply --auto-approve
+      -
+        run: terraform apply -auto-approve
+  empty_env_comment:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    environment: # TODO
+    steps:
+      - run: terraform apply -auto-approve
+"#;
+        let gha_findings = scan_ci_and_containers(".github/workflows/gha-edges.yml", gha_edges);
+        let gha_summary: Vec<(usize, Severity, &str)> = gha_findings
+            .iter()
+            .map(|f| (f.line.unwrap_or(0), f.severity, f.symbol.as_deref().unwrap_or("")))
+            .collect();
+        assert_eq!(
+            gha_summary,
+            vec![
+                (16, Severity::Error, "ci-terraform-auto-approve-pr"),
+                (22, Severity::Warning, "ci-terraform-auto-approve-ungated"),
+            ],
+            "unexpected gha edge findings: {gha_findings:?}"
+        );
+
+        // 5 & 9. Azure: `pr: branches: exclude:` without `include:` enables PRs; `pr: [ ]` disables PRs.
+        let azure_exclude_pr = r#"
+pr:
+  branches:
+    exclude:
+      - main
+steps:
+  - script: terraform apply -auto-approve
+"#;
+        let az_excl = scan_ci_and_containers("azure-pipelines.yml", azure_exclude_pr);
+        assert_eq!(az_excl.len(), 1, "{az_excl:?}");
+        assert_eq!(az_excl[0].severity, Severity::Error);
+        assert_eq!(az_excl[0].symbol.as_deref(), Some("ci-terraform-auto-approve-pr"));
+
+        let azure_ws_empty_pr = r#"
+trigger:
+  - main
+pr: [ ]
+jobs:
+  - deployment: DeployProd
+    environment: production
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - script: terraform apply -auto-approve
+"#;
+        assert!(
+            scan_ci_and_containers("azure-pipelines.yml", azure_ws_empty_pr).is_empty(),
+            "Azure `pr: [ ]` with gated deployment must stay clean"
         );
     }
 }

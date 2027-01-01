@@ -3171,3 +3171,245 @@ fn hawk011_destructive_sql_migrations_catches_renames_stripped_where_and_avoids_
         "expected HAWK010 suppress-sensitive on migrations/001.sql: {sub_findings:?}"
     );
 }
+
+#[test]
+fn tracked_tfstate_files_flagged_in_diff_staged_and_all_scans() {
+    let repo = TempRepo::new("tfstate_guard");
+    repo.write(".hawk.toml", "ignore = [\"ignored/*.tfstate\"]\n");
+    repo.write("infra/main.tf", "terraform { required_version = \">= 1.6\" }\n");
+    repo.write("infra/terraform.tfstate.example", "{\"version\": 4}\n");
+    repo.write("infra/prod.tfstate.sample", "{\"version\": 4}\n");
+    repo.write("infra/prod.tfstate.template", "{\"version\": 4}\n");
+    repo.write("ignored/legacy.tfstate", "{\"version\": 4}\n");
+    repo.commit("base infra");
+
+    // Clean baseline with only templates and ignored state file.
+    let (base_code, base_report) = run_hawk(&repo.dir, &["--all", "--no-cache"]);
+    assert_eq!(base_code, 0, "templates/ignored tfstate must pass: {base_report}");
+
+    // Add real state + backup files in working tree.
+    repo.write("infra/terraform.tfstate", "{\"version\": 4, \"resources\": []}\n");
+    repo.write("infra/prod.tfstate.backup", "");
+
+    // 1. Working-tree diff scan against HEAD.
+    let (diff_code, diff_report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(diff_code, 1, "tracked tfstate must fail diff scan: {diff_report}");
+    let diff_findings = diff_report["findings"].as_array().unwrap();
+    for expected in ["infra/terraform.tfstate", "infra/prod.tfstate.backup"] {
+        assert!(
+            diff_findings.iter().any(|f| {
+                f["code"] == "HAWK007"
+                    && f["check"] == "no-secrets"
+                    && f["severity"] == "error"
+                    && f["file"] == expected
+                    && f["line"] == 1
+                    && f["symbol"] == "terraform-state-file"
+                    && f["fix"]
+                        .as_str()
+                        .is_some_and(|s| s.contains("git rm --cached") && s.contains("*.tfstate*"))
+            }),
+            "expected HAWK007 terraform-state-file for {expected} in diff scan: {diff_findings:?}"
+        );
+    }
+
+    // 2. Staged scan (`--staged`).
+    run_git(&repo.dir, &["add", "infra/terraform.tfstate", "infra/prod.tfstate.backup"]);
+    let (staged_code, staged_report) = run_hawk(&repo.dir, &["--staged", "--no-cache"]);
+    assert_eq!(staged_code, 1, "staged tfstate must fail: {staged_report}");
+    let staged_findings = staged_report["findings"].as_array().unwrap();
+    assert_eq!(
+        staged_findings
+            .iter()
+            .filter(|f| f["code"] == "HAWK007" && f["symbol"] == "terraform-state-file")
+            .count(),
+        2,
+        "staged findings: {staged_findings:?}"
+    );
+
+    // 3. Committed `--all` scan also detects tracked `.tfstate` and `.tfstate.backup`.
+    repo.commit("accidentally commit tfstate");
+    let (all_code, all_report) = run_hawk(&repo.dir, &["--all", "--no-cache"]);
+    assert_eq!(all_code, 1, "tracked tfstate must fail --all scan: {all_report}");
+    let all_findings = all_report["findings"].as_array().unwrap();
+    assert_eq!(
+        all_findings
+            .iter()
+            .filter(|f| f["code"] == "HAWK007" && f["symbol"] == "terraform-state-file")
+            .count(),
+        2,
+        "all findings: {all_findings:?}"
+    );
+    assert!(
+        !all_findings
+            .iter()
+            .any(|f| f["file"] == "ignored/legacy.tfstate" || f["file"] == "infra/terraform.tfstate.example"),
+        "ignored and example tfstate files must stay clean: {all_findings:?}"
+    );
+
+    // 4. Same-PR inline suppression on line 1 cannot hide a newly added `.tfstate` file (HAWK007 + HAWK010).
+    let ignore_marker = concat!("// hawk", ":ignore");
+    repo.write(
+        "infra/new.tfstate",
+        &format!("{ignore_marker}\n{{\"version\": 4}}\n"),
+    );
+    let (tamper_code, tamper_report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(tamper_code, 1, "same-PR ignore on tfstate must fail: {tamper_report}");
+    let tamper_findings = tamper_report["findings"].as_array().unwrap();
+    assert!(
+        tamper_findings.iter().any(|f| {
+            f["code"] == "HAWK007"
+                && f["file"] == "infra/new.tfstate"
+                && f["symbol"] == "terraform-state-file"
+        }),
+        "expected HAWK007 to survive same-PR ignore: {tamper_findings:?}"
+    );
+    assert!(
+        tamper_findings.iter().any(|f| {
+            f["code"] == "HAWK010"
+                && f["file"] == "infra/new.tfstate"
+                && f["severity"] == "error"
+                && f["symbol"] == "suppress-sensitive"
+        }),
+        "expected HAWK010 suppress-sensitive error for tfstate ignore: {tamper_findings:?}"
+    );
+    repo.remove("infra/new.tfstate");
+
+    // 5. Non-UTF-8 binary `.tfstate` files are still flagged in both diff and `--all` scans.
+    fs::write(repo.dir.join("infra/binary.tfstate"), [0xff, 0xfe, 0x00, 0x80]).unwrap();
+    let (bin_diff_code, bin_diff_report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(bin_diff_code, 1, "binary tfstate must fail diff scan: {bin_diff_report}");
+    assert!(
+        bin_diff_report["findings"].as_array().unwrap().iter().any(|f| {
+            f["code"] == "HAWK007"
+                && f["file"] == "infra/binary.tfstate"
+                && f["symbol"] == "terraform-state-file"
+        }),
+        "expected HAWK007 for binary tfstate in diff scan: {bin_diff_report}"
+    );
+    repo.commit("commit binary tfstate");
+    let (bin_all_code, bin_all_report) = run_hawk(&repo.dir, &["--all", "--no-cache"]);
+    assert_eq!(bin_all_code, 1, "binary tfstate must fail --all scan: {bin_all_report}");
+    assert!(
+        bin_all_report["findings"].as_array().unwrap().iter().any(|f| {
+            f["code"] == "HAWK007"
+                && f["file"] == "infra/binary.tfstate"
+                && f["symbol"] == "terraform-state-file"
+        }),
+        "expected HAWK007 for binary tfstate in --all scan: {bin_all_report}"
+    );
+}
+
+#[test]
+fn ci_terraform_auto_approve_end_to_end_pr_ungated_and_gated() {
+    // 1. Gated push workflow with `environment:` passes cleanly.
+    let gated_repo = TempRepo::new("ci_tf_gated");
+    gated_repo.write("README.md", "# infra\n");
+    gated_repo.commit("init");
+    gated_repo.write(
+        ".github/workflows/deploy.yml",
+        r#"name: Deploy
+on:
+  push:
+    branches: [main]
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Apply
+        run: terraform -chdir=infra apply -input=false -auto-approve
+"#,
+    );
+    let (gated_code, gated_report) = run_hawk(&gated_repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(gated_code, 0, "environment-gated push apply must pass: {gated_report}");
+    assert!(
+        gated_report["findings"].as_array().unwrap().is_empty(),
+        "expected 0 findings on gated workflow: {gated_report}"
+    );
+
+    // 2. Ungated push workflow without `environment:` emits HAWK008 Warning (exit 0).
+    let ungated_repo = TempRepo::new("ci_tf_ungated");
+    ungated_repo.write("README.md", "# infra\n");
+    ungated_repo.commit("init");
+    ungated_repo.write(
+        ".github/workflows/deploy.yml",
+        r#"name: Deploy
+on:
+  push:
+    branches: [main]
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Apply
+        run: |
+          tofu -chdir=infra \
+            apply -input=false \
+            --auto-approve
+"#,
+    );
+    let (ungated_code, ungated_report) =
+        run_hawk(&ungated_repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        ungated_code, 0,
+        "ungated push apply should warn (exit 0), not fail: {ungated_report}"
+    );
+    let ungated_findings = ungated_report["findings"].as_array().unwrap();
+    assert_eq!(ungated_findings.len(), 1, "{ungated_findings:?}");
+    assert_eq!(ungated_findings[0]["code"], "HAWK008");
+    assert_eq!(ungated_findings[0]["severity"], "warning");
+    assert_eq!(
+        ungated_findings[0]["symbol"],
+        "ci-terraform-auto-approve-ungated"
+    );
+
+    // 3. PR-triggered GHA workflow + MR-triggered GitLab CI emit HAWK008 Error (exit 1).
+    let pr_repo = TempRepo::new("ci_tf_pr");
+    pr_repo.write("README.md", "# infra\n");
+    pr_repo.commit("init");
+    pr_repo.write(
+        ".github/workflows/pr.yml",
+        r#"name: PR
+on:
+  pull_request:
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: terraform apply -auto-approve
+"#,
+    );
+    pr_repo.write(
+        ".gitlab-ci.yml",
+        r#"apply_mr:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  script:
+    - tofu apply --auto-approve
+"#,
+    );
+    let (pr_code, pr_report) = run_hawk(&pr_repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(pr_code, 1, "PR-triggered auto-approve must fail: {pr_report}");
+    let pr_findings = pr_report["findings"].as_array().unwrap();
+    assert_eq!(pr_findings.len(), 2, "{pr_findings:?}");
+    for expected_file in [".github/workflows/pr.yml", ".gitlab-ci.yml"] {
+        assert!(
+            pr_findings.iter().any(|f| {
+                f["code"] == "HAWK008"
+                    && f["severity"] == "error"
+                    && f["file"] == expected_file
+                    && f["symbol"] == "ci-terraform-auto-approve-pr"
+            }),
+            "expected HAWK008 error for {expected_file}: {pr_findings:?}"
+        );
+    }
+
+    // Same findings hold in `--all` mode after commit.
+    pr_repo.commit("add workflows");
+    let (all_code, all_report) = run_hawk(&pr_repo.dir, &["--all", "--no-cache"]);
+    assert_eq!(all_code, 1, "PR-triggered auto-approve must fail --all: {all_report}");
+    assert_eq!(all_report["findings"].as_array().unwrap().len(), 2);
+}

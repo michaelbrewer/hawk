@@ -176,11 +176,14 @@ pub fn apply_policy(
             None
         };
 
-        // Unconfigured HAWK011–HAWK013 (mixed error/warn) and unconditionally default-warn rules
-        // (HAWK017, HAWK020–HAWK025) keep native warning severity. Other checks default to error.
+        // Unconfigured HAWK008 and HAWK011–HAWK013 (mixed error/warn) and unconditionally
+        // default-warn rules (HAWK017, HAWK020–HAWK025) keep native warning severity.
+        // Other checks default to error.
         let mut level = lookup_rule(&policy.rules, &finding).unwrap_or_else(|| {
-            if (matches!(finding.code.as_str(), "HAWK011" | "HAWK012" | "HAWK013")
-                || is_default_warn_rule(&finding.code))
+            if (matches!(
+                finding.code.as_str(),
+                "HAWK008" | "HAWK011" | "HAWK012" | "HAWK013"
+            ) || is_default_warn_rule(&finding.code))
                 && finding.severity == Severity::Warning
             {
                 RuleLevel::Warn
@@ -835,6 +838,7 @@ mod tests {
         };
 
         let report = sample_report(vec![
+            warn_finding("HAWK008", "ci-supply-chain"),
             warn_finding("HAWK020", "type-escape"),
             warn_finding("HAWK021", "swallowed-errors"),
             warn_finding("HAWK022", "over-mocking"),
@@ -848,7 +852,7 @@ mod tests {
 
         let outcome = apply_policy(report, &PolicyConfig::default(), None, "2026-06-01");
         assert!(!outcome.report.passed);
-        assert_eq!(outcome.report.summary.warnings, 6);
+        assert_eq!(outcome.report.summary.warnings, 7);
         assert_eq!(outcome.report.summary.errors, 3);
 
         let by_code: BTreeMap<&str, Severity> = outcome
@@ -858,7 +862,7 @@ mod tests {
             .map(|f| (f.code.as_str(), f.severity))
             .collect();
         for code in [
-            "HAWK020", "HAWK021", "HAWK022", "HAWK023", "HAWK024", "HAWK025",
+            "HAWK008", "HAWK020", "HAWK021", "HAWK022", "HAWK023", "HAWK024", "HAWK025",
         ] {
             assert_eq!(by_code.get(code), Some(&Severity::Warning), "code={code}");
         }
