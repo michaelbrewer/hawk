@@ -179,7 +179,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         name: "checkov",
         command: "checkov",
         args: &["-d", ".", "-o", "sarif", "--quiet"],
-        languages: &["terraform"],
+        languages: &[],
         format: PluginFormat::Sarif,
         temp_output_file: None,
         description: "IaC security and compliance scanner for Terraform/K8s/Docker (SARIF output).",
@@ -1222,6 +1222,17 @@ mod tests {
         let trivy = resolve_preset("trivy").unwrap();
         assert_eq!(trivy.format, PluginFormat::Sarif);
         assert!(trivy.args.contains(&"sarif"));
+
+        let checkov = resolve_preset("checkov").unwrap();
+        assert_eq!(checkov.format, PluginFormat::Sarif);
+        assert!(checkov.languages.is_empty());
+        let resolved_checkov = ResolvedPlugin::from_config(&ExternalPlugin {
+            name: "checkov".into(),
+            command: String::new(),
+            args: Vec::new(),
+            languages: Vec::new(),
+        });
+        assert!(resolved_checkov.matches_languages(&BTreeSet::new()));
 
         let knip = resolve_preset("knip").unwrap();
         assert_eq!(knip.format, PluginFormat::Sarif);

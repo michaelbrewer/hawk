@@ -497,6 +497,11 @@ fn preset_matches_repo(
     match preset.name {
         "hadolint" => ci.has_docker,
         "zizmor" => ci.has_gha,
+        "checkov" => {
+            languages.iter().any(|d| d.eq_ignore_ascii_case("terraform"))
+                || ci.has_k8s
+                || ci.has_docker
+        }
         _ => ci.any(),
     }
 }
@@ -860,5 +865,47 @@ mod tests {
         .unwrap();
         assert!(second.contains("unchanged"));
         assert_eq!(fs::read_to_string(&agents_path).unwrap(), after_first);
+    }
+
+    #[test]
+    fn checkov_preset_matches_terraform_k8s_and_docker_but_not_plain_app_repos() {
+        let checkov = plugins::resolve_preset("checkov").expect("checkov preset");
+        let trivy = plugins::resolve_preset("trivy").expect("trivy preset");
+
+        // K8s-only repo matches checkov and trivy.
+        let k8s_ci = CiSignals {
+            has_k8s: true,
+            ..Default::default()
+        };
+        assert!(preset_matches_repo(checkov, &BTreeSet::new(), &k8s_ci));
+        assert!(preset_matches_repo(trivy, &BTreeSet::new(), &k8s_ci));
+
+        // Docker-only repo matches checkov and trivy.
+        let docker_ci = CiSignals {
+            has_docker: true,
+            ..Default::default()
+        };
+        assert!(preset_matches_repo(checkov, &BTreeSet::new(), &docker_ci));
+        assert!(preset_matches_repo(trivy, &BTreeSet::new(), &docker_ci));
+
+        // Terraform repo still matches checkov even without CI/Docker/K8s files.
+        let tf_langs: BTreeSet<String> = ["terraform".to_string()].into_iter().collect();
+        assert!(preset_matches_repo(checkov, &tf_langs, &CiSignals::default()));
+
+        // Plain Rust/Python repo without Terraform/Docker/K8s (even with GHA CI) does NOT match checkov.
+        let app_langs: BTreeSet<String> = ["rust".to_string(), "python".to_string()]
+            .into_iter()
+            .collect();
+        assert!(!preset_matches_repo(
+            checkov,
+            &app_langs,
+            &CiSignals::default()
+        ));
+        let gha_only = CiSignals {
+            has_gha: true,
+            ..Default::default()
+        };
+        assert!(!preset_matches_repo(checkov, &app_langs, &gha_only));
+        assert!(preset_matches_repo(trivy, &app_langs, &gha_only));
     }
 }

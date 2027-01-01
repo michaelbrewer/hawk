@@ -1803,6 +1803,8 @@ fn check_no_secrets(
                 }
             } else if let Ok(content) = fs::read_to_string(&abs_path) {
                 findings.extend(secrets::scan_secrets(&rel_path, &content, None));
+            } else if secrets::is_terraform_state_path(&rel_path) {
+                findings.extend(secrets::scan_secrets(&rel_path, "", None));
             }
         }
         return;
@@ -1829,6 +1831,11 @@ fn check_no_secrets(
         let Some(content) =
             read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
         else {
+            if secrets::is_terraform_state_path(&ch.rel_path)
+                && (opts.staged || opts.root.join(&ch.rel_path).is_file())
+            {
+                findings.extend(secrets::scan_secrets(&ch.rel_path, "", lang_id));
+            }
             continue;
         };
         let revealed = if let Some(gr) = git_root {
@@ -2281,7 +2288,7 @@ fn list_extra_secret_files(
         "env", "yml", "yaml", "json", "toml", "tfvars", "ini", "conf", "properties", "cfg",
     ];
     let is_secret_bearing = |rel: &str| {
-        if secrets::is_agent_secret_path(rel) {
+        if secrets::is_agent_secret_path(rel) || secrets::is_terraform_state_path(rel) {
             return true;
         }
         let base = rel.rsplit('/').next().unwrap_or(rel).to_ascii_lowercase();
