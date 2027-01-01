@@ -43,10 +43,20 @@ pub struct CollectCtx<'a> {
     pub changes: &'a [SlopChange],
     pub repo_files: &'a [SlopRepoFile<'a>],
     pub registry: &'a LanguageRegistry,
+    pub added_line_map: Option<&'a HashMap<String, BTreeSet<usize>>>,
 }
 
 pub fn is_slop_language(lang_id: &str) -> bool {
     SLOP_LANGS.contains(&lang_id)
+}
+
+pub(crate) fn has_slop_change(changes: &[SlopChange], registry: &LanguageRegistry) -> bool {
+    changes.iter().any(|ch| {
+        !matches!(ch.status, FileStatus::Deleted)
+            && registry
+                .for_path(Path::new(&ch.rel_path))
+                .is_some_and(|l| is_slop_language(&l.id))
+    })
 }
 
 pub fn line_in_scope(added: &Option<BTreeSet<usize>>, line: usize) -> bool {
@@ -264,6 +274,7 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
         changes,
         repo_files,
         registry,
+        added_line_map,
     } = ctx;
     let mut out = Vec::new();
     if all || !in_git_repo {
@@ -285,9 +296,20 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
         return out;
     }
 
-    let added_map = git_root
-        .map(|gr| added_line_map(gr, base_ref, staged))
-        .unwrap_or_default();
+    if !has_slop_change(changes, registry) {
+        return out;
+    }
+
+    let owned_map;
+    let added_map = match added_line_map {
+        Some(map) => map,
+        None => {
+            owned_map = git_root
+                .map(|gr| git::added_line_map(gr, base_ref, staged))
+                .unwrap_or_default();
+            &owned_map
+        }
+    };
 
     for ch in changes {
         if matches!(ch.status, FileStatus::Deleted) {
@@ -349,31 +371,6 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
 
 fn all_line_numbers(content: &str) -> BTreeSet<usize> {
     (1..=content.lines().count()).collect()
-}
-
-fn added_line_map(
-    git_root: &Path,
-    base_ref: &str,
-    staged: bool,
-) -> HashMap<String, BTreeSet<usize>> {
-    if !git::has_ref(git_root, base_ref) {
-        return HashMap::new();
-    }
-    let mut cmd = std::process::Command::new("git");
-    cmd.arg("-C")
-        .arg(git_root)
-        .args(["-c", "core.quotepath=false", "diff", "-U0", "-M"]);
-    if staged {
-        cmd.arg("--cached");
-    }
-    cmd.arg(base_ref);
-    match cmd.output() {
-        Ok(out) if out.status.success() => {
-            let diff = String::from_utf8_lossy(&out.stdout);
-            crate::coverage::parse_unified_diff_added_lines(&diff)
-        }
-        _ => HashMap::new(),
-    }
 }
 
 #[cfg(test)]
@@ -535,6 +532,7 @@ mod tests {
             changes: &del_changes,
             repo_files: &[],
             registry: &registry,
+            added_line_map: None,
         });
         assert!(
             del_files.is_empty(),
@@ -560,6 +558,7 @@ mod tests {
             changes: &changes,
             repo_files: &[],
             registry: &registry,
+            added_line_map: None,
         });
 
         let new_file = files.iter().find(|f| f.rel_path == "src/new.ts").unwrap();
@@ -602,6 +601,7 @@ mod tests {
             changes: &staged_changes,
             repo_files: &[],
             registry: &registry,
+            added_line_map: None,
         });
         assert_eq!(staged_files.len(), 1);
         assert_eq!(staged_files[0].rel_path, "src/staged.ts");

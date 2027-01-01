@@ -904,4 +904,43 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn hawk011_default_preserves_mixed_warning_and_error_and_promotion_escalates() {
+        let mut destructive = sample_finding(
+            "HAWK011",
+            "backend-exposure",
+            "migrations/001_drop.sql",
+            Some("destructive-migration"),
+        );
+        destructive.severity = Severity::Warning;
+        let rls_disabled = sample_finding(
+            "HAWK011",
+            "backend-exposure",
+            "supabase/migrations/002.sql",
+            Some("rls-disabled"),
+        );
+
+        let report = sample_report(vec![destructive.clone(), rls_disabled.clone()]);
+        let default_outcome = apply_policy(report, &PolicyConfig::default(), None, "2026-06-01");
+        assert!(!default_outcome.report.passed);
+        assert_eq!(default_outcome.report.summary.warnings, 1);
+        assert_eq!(default_outcome.report.summary.errors, 1);
+        assert_eq!(default_outcome.report.findings[0].severity, Severity::Warning);
+        assert_eq!(default_outcome.report.findings[1].severity, Severity::Error);
+
+        let promoted_policy = PolicyConfig {
+            rules: BTreeMap::from([("HAWK011".to_string(), RuleLevel::Error)]),
+            ..Default::default()
+        };
+        let promoted = apply_policy(
+            sample_report(vec![destructive, rls_disabled]),
+            &promoted_policy,
+            None,
+            "2026-06-01",
+        );
+        assert!(!promoted.report.passed);
+        assert_eq!(promoted.report.summary.warnings, 0);
+        assert_eq!(promoted.report.summary.errors, 2);
+    }
 }

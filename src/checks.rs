@@ -334,8 +334,14 @@ pub fn run_checks(
 
     // 5b. HAWK011: backend-exposure (public secret env vars, client service-role, RLS, Firebase)
     let mut detected_supabase_ctx: Option<exposure::SupabaseContext> = None;
+    let mut cached_added_lines: Option<HashMap<String, BTreeSet<usize>>> = None;
     if run_backend_exposure {
-        check_backend_exposure(&scan_ctx, &mut detected_supabase_ctx, &mut findings);
+        check_backend_exposure(
+            &scan_ctx,
+            &mut detected_supabase_ctx,
+            &mut cached_added_lines,
+            &mut findings,
+        );
     }
 
     // 5c. HAWK012 / HAWK013: diff-aware agent config and dependency review
@@ -470,6 +476,18 @@ pub fn run_checks(
                 lang: rf.lang,
             })
             .collect();
+        let slop_added_lines = if !opts.all
+            && in_git_repo
+            && slop::has_slop_change(&change_rows, registry)
+            && let Some(ref gr) = git_root
+        {
+            Some(
+                &*cached_added_lines
+                    .get_or_insert_with(|| git::added_line_map(gr, &opts.base_ref, opts.staged)),
+            )
+        } else {
+            None
+        };
         let slop_files = slop::collect_slop_files(slop::CollectCtx {
             root: &opts.root,
             git_root: git_root.as_deref(),
@@ -480,6 +498,7 @@ pub fn run_checks(
             changes: &change_rows,
             repo_files: &repo_rows,
             registry,
+            added_line_map: slop_added_lines,
         });
         if run_type_escape {
             findings.extend(escape::scan_files(&slop_files));
@@ -561,6 +580,7 @@ pub fn run_checks(
             &raw_changes,
             &scan_findings,
             supabase_ctx,
+            &mut cached_added_lines,
         ));
     }
 
@@ -1899,6 +1919,7 @@ fn collect_extra_agent_changes(
 fn check_backend_exposure(
     ctx: &ScanCtx<'_>,
     detected_supabase_ctx: &mut Option<exposure::SupabaseContext>,
+    cached_added_lines: &mut Option<HashMap<String, BTreeSet<usize>>>,
     findings: &mut Vec<Finding>,
 ) {
     let ScanCtx {
@@ -1993,19 +2014,43 @@ fn check_backend_exposure(
         has_sql,
     );
 
+    let has_modified_migration = candidates.iter().any(|ch| {
+        !matches!(ch.status, FileStatus::Added)
+            && exposure::is_sql_migration_path(&ch.rel_path)
+            && ch
+                .old_git_path
+                .as_deref()
+                .is_none_or(exposure::is_sql_migration_path)
+    });
+    let added_map = if has_modified_migration
+        && let Some(gr) = git_root
+    {
+        Some(
+            &*cached_added_lines
+                .get_or_insert_with(|| git::added_line_map(gr, &opts.base_ref, opts.staged)),
+        )
+    } else {
+        None
+    };
+    let empty_added = BTreeSet::new();
+
     for ch in candidates {
         let Some(content) =
             read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
         else {
             continue;
         };
-        let revealed = if let Some(gr) = git_root {
-            let old = git::file_at_ref(
+        let old = if let Some(gr) = git_root {
+            git::file_at_ref(
                 gr,
                 &opts.base_ref,
                 ch.old_git_path.as_deref().unwrap_or(&ch.git_path),
             )
-            .unwrap_or_default();
+            .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let revealed = if git_root.is_some() {
             tamper::reveal_new_suppressions(&old, &content)
         } else {
             content
@@ -2016,6 +2061,32 @@ fn check_backend_exposure(
             supabase_ctx.is_supabase,
             &supabase_ctx.exposed_schemas,
         ));
+        if exposure::is_sql_migration_path(&ch.rel_path) {
+            let newly_introduced = matches!(ch.status, FileStatus::Added)
+                || ch
+                    .old_git_path
+                    .as_deref()
+                    .is_some_and(|old_path| !exposure::is_sql_migration_path(old_path));
+            if newly_introduced {
+                findings.extend(exposure::scan_destructive_sql_migrations_diff(
+                    &ch.rel_path,
+                    None,
+                    &revealed,
+                    None,
+                ));
+            } else {
+                let added_lines = added_map
+                    .as_ref()
+                    .and_then(|m| m.get(&ch.git_path).or_else(|| m.get(&ch.rel_path)))
+                    .unwrap_or(&empty_added);
+                findings.extend(exposure::scan_destructive_sql_migrations_diff(
+                    &ch.rel_path,
+                    Some(&old),
+                    &revealed,
+                    Some(added_lines),
+                ));
+            }
+        }
     }
 }
 

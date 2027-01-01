@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -202,6 +202,39 @@ pub fn list_non_ignored_files(root: &Path) -> Option<Vec<String>> {
         files.push(s);
     }
     Some(files)
+}
+
+pub fn added_line_map(
+    git_root: &Path,
+    base_ref: &str,
+    staged: bool,
+) -> HashMap<String, BTreeSet<usize>> {
+    if !has_ref(git_root, base_ref) {
+        return HashMap::new();
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(git_root).args([
+        "-c",
+        "core.quotepath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "-U0",
+        "-M",
+    ]);
+    if staged {
+        cmd.arg("--cached");
+    }
+    cmd.arg(base_ref);
+    match cmd.output() {
+        Ok(out) if out.status.success() => {
+            let diff = String::from_utf8_lossy(&out.stdout);
+            crate::coverage::parse_unified_diff_added_lines(&diff)
+        }
+        _ => HashMap::new(),
+    }
 }
 
 pub fn added_lines_with_numbers(
@@ -651,5 +684,89 @@ index 1111111..2222222 100644
         assert_eq!(working.get("new name.rs"), Some(&(Some(0), Some(0))));
         assert_eq!(working.get("Cargo.lock"), Some(&(Some(1), Some(0))));
         assert_eq!(working.get("blob.bin"), Some(&(None, None)));
+    }
+
+    #[test]
+    fn added_line_map_ignores_mnemonic_prefix_ext_diff_and_tracks_renames() {
+        let base = std::env::temp_dir().join(format!(
+            "hawk_git_added_map_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("migrations")).unwrap();
+
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _guard = Cleanup(base.clone());
+
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&base)
+                .args(args)
+                .output()
+                .expect("git must be installed");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "test@hawk.dev"]);
+        run(&["config", "user.name", "Hawk Test"]);
+        // Enable mnemonic prefixes (i/, w/), forced color, and a broken external diff tool to verify overrides.
+        run(&["config", "diff.mnemonicPrefix", "true"]);
+        run(&["config", "diff.external", "false"]);
+        run(&["config", "color.diff", "always"]);
+
+        fs::write(base.join("migrations/001.sql"), "CREATE TABLE a (id int);\n").unwrap();
+        fs::write(
+            base.join("migrations/002_old.sql"),
+            "CREATE TABLE b (id int);\nCREATE INDEX idx_b ON b(id);\n",
+        )
+        .unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-q", "-m", "init"]);
+
+        // Stage a rename + appended line and modify another file in working tree.
+        run(&["mv", "migrations/002_old.sql", "migrations/002_new.sql"]);
+        fs::write(
+            base.join("migrations/002_new.sql"),
+            "CREATE TABLE b (id int);\nCREATE INDEX idx_b ON b(id);\nDROP TABLE b;\n",
+        )
+        .unwrap();
+        run(&["add", "migrations/002_new.sql"]);
+        fs::write(
+            base.join("migrations/001.sql"),
+            "CREATE TABLE a (id int);\nTRUNCATE a;\n",
+        )
+        .unwrap();
+
+        let staged = added_line_map(&base, "HEAD", true);
+        assert_eq!(
+            staged.get("migrations/002_new.sql"),
+            Some(&BTreeSet::from([3usize])),
+            "staged map: {staged:?}"
+        );
+        assert!(!staged.contains_key("migrations/001.sql"), "{staged:?}");
+
+        let working = added_line_map(&base, "HEAD", false);
+        assert_eq!(
+            working.get("migrations/001.sql"),
+            Some(&BTreeSet::from([2usize])),
+            "working map: {working:?}"
+        );
+        assert_eq!(
+            working.get("migrations/002_new.sql"),
+            Some(&BTreeSet::from([3usize])),
+            "working map: {working:?}"
+        );
     }
 }
