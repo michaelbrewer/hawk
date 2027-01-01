@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-01
+
+### Fixed
+- **Swift protocols, conformance extensions, and delegate callbacks in `KEEN006`:** track single- and multi-line Swift `protocol` declarations, `extension Type: Protocol` conformance blocks, and `*Delegate`/`*DataSource` callbacks on conforming types (including `&` protocol compositions and Cocoa `*Delegate<Sub>`/`*DataSource<Sub>` sub-protocols such as `CLLocationManagerDelegate`, `URLSession*Delegate`, `WKNavigationDelegate`, `CBCentralManagerDelegate`, `NSTableViewDataSource`, `UICollectionViewDelegateFlowLayout`, and `UITableViewDataSourcePrefetching`) without per-framework allowlist hardcoding, while still catching `private`/`fileprivate` helpers, nested types/functions, plain extensions, and non-delegate conformances (#38).
+- **Shared annotation prefix scanning across languages:** parse standalone vs inline `@...` and `#[...]` annotations cleanly so inline-attributed declarations (`@MainActor final class`, `@available(...) func`, `@RestController public class`, `#[cfg(test)] mod ...;`) keep accurate brace depth and symbol extraction, chained Python decorators attach cleanly, same-line attribute string references (`#[serde(default = "...")]`, `@Qualifier("...")`) stay visible, and quoted delimiters inside annotations cannot corrupt balancing; bumped `CACHE_SCHEMA_VERSION` (`5` → `6`) for automatic cache invalidation (#38).
+
+### Documentation
+- **Expanded `KEEN021` (`swallowed-errors`) rules reference:** documented detection reasoning, language coverage, and before/after examples in `website/rules.md` (#37).
+
 ## [0.6.0] - 2026-12-31
 
 ### Changed (Breaking)
