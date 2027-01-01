@@ -204,7 +204,12 @@ pub fn list_non_ignored_files(root: &Path) -> Option<Vec<String>> {
     Some(files)
 }
 
-pub fn added_lines(root: &Path, base: &str, staged: bool, rel_path: &str) -> Vec<String> {
+pub fn added_lines_with_numbers(
+    root: &Path,
+    base: &str,
+    staged: bool,
+    rel_path: &str,
+) -> Vec<(usize, String)> {
     if has_ref(root, base) {
         let mut cmd = Command::new("git");
         cmd.arg("-C")
@@ -220,15 +225,11 @@ pub fn added_lines(root: &Path, base: &str, staged: bool, rel_path: &str) -> Vec
         {
             let stdout = String::from_utf8_lossy(&out.stdout);
             if !stdout.trim().is_empty() {
-                return stdout
-                    .lines()
-                    .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
-                    .map(|l| l[1..].to_string())
-                    .collect();
+                return parse_added_lines_with_numbers(&stdout);
             }
             // Empty diff on a file that didn't exist at base means it's untracked.
             if !staged && file_at_ref(root, base, rel_path).is_none() {
-                return read_lines_from_disk(&root.join(rel_path));
+                return read_lines_with_numbers(&root.join(rel_path));
             }
             return Vec::new();
         }
@@ -236,14 +237,77 @@ pub fn added_lines(root: &Path, base: &str, staged: bool, rel_path: &str) -> Vec
 
     // No base ref (unborn HEAD) or diff unavailable: return all lines of the file.
     if staged && let Some(staged_content) = file_at_ref(root, "", rel_path) {
-        return staged_content.lines().map(String::from).collect();
+        return numbered_lines(&staged_content);
     }
-    read_lines_from_disk(&root.join(rel_path))
+    read_lines_with_numbers(&root.join(rel_path))
 }
 
-fn read_lines_from_disk(path: &Path) -> Vec<String> {
+pub fn added_lines(root: &Path, base: &str, staged: bool, rel_path: &str) -> Vec<String> {
+    added_lines_with_numbers(root, base, staged, rel_path)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
+}
+
+fn parse_added_lines_with_numbers(diff: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut next_line: usize = 0;
+    let mut remaining_new: usize = 0;
+
+    for line in diff.lines() {
+        if remaining_new > 0 {
+            if let Some(added) = line.strip_prefix('+') {
+                out.push((next_line, added.to_string()));
+                next_line += 1;
+                remaining_new -= 1;
+                continue;
+            } else if line.starts_with(' ') {
+                next_line += 1;
+                remaining_new -= 1;
+                continue;
+            } else if line.starts_with('-') || line.starts_with('\\') {
+                continue;
+            } else {
+                // Truncated hunk fallback: allow header parsing below.
+                remaining_new = 0;
+            }
+        }
+
+        if line.starts_with("@@ ")
+            && let Some((start, count)) = parse_hunk_new_range(line)
+        {
+            next_line = start;
+            remaining_new = count;
+        }
+    }
+
+    out
+}
+
+fn parse_hunk_new_range(header: &str) -> Option<(usize, usize)> {
+    let body = header.strip_prefix("@@ ")?;
+    let end = body.find(" @@")?;
+    let plus_part = body[..end]
+        .split_whitespace()
+        .find_map(|tok| tok.strip_prefix('+'))?;
+    if let Some((start, count)) = plus_part.split_once(',') {
+        Some((start.parse().ok()?, count.parse().ok()?))
+    } else {
+        Some((plus_part.parse().ok()?, 1))
+    }
+}
+
+fn numbered_lines(content: &str) -> Vec<(usize, String)> {
+    content
+        .lines()
+        .enumerate()
+        .map(|(idx, line)| (idx + 1, line.to_string()))
+        .collect()
+}
+
+fn read_lines_with_numbers(path: &Path) -> Vec<(usize, String)> {
     fs::read_to_string(path)
-        .map(|s| s.lines().map(String::from).collect())
+        .map(|s| numbered_lines(&s))
         .unwrap_or_default()
 }
 
@@ -388,6 +452,107 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn parses_added_lines_with_exact_hunk_numbers() {
+        let diff = "\
+diff --git a/app.py b/app.py
+index 1111111..2222222 100644
+--- a/app.py
++++ b/app.py
+@@ -2,0 +3,2 @@ def existing():
++a = 1  # noqa: F841
++++not-a-header
+@@ -8,2 +10,0 @@ def removed():
+-old_one()
+-old_two()
+@@ -15 +15 @@ def replaced():
+-old()
++new()  # type: ignore
+@@ -20,2 +20,3 @@ def with_context():
+ keep()
++added_ctx()
+ keep_after()
+";
+        assert_eq!(
+            parse_added_lines_with_numbers(diff),
+            vec![
+                (3, "a = 1  # noqa: F841".to_string()),
+                (4, "++not-a-header".to_string()),
+                (15, "new()  # type: ignore".to_string()),
+                (21, "added_ctx()".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn added_lines_with_numbers_handles_diffs_untracked_and_unborn_head() {
+        let tmp = std::env::temp_dir().join(format!("hawk_git_lines_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&tmp)
+                .args(args)
+                .output()
+                .expect("git failed");
+            assert!(out.status.success(), "git {args:?} failed");
+        };
+
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+
+        // Unborn HEAD: staged content comes from index, unstaged from disk.
+        fs::write(tmp.join("app.py"), "a = 1\nb = 2\nc = 3\n").unwrap();
+        git(&["add", "app.py"]);
+        fs::write(tmp.join("app.py"), "a = 1\nb = 2\nc = 3\nd = 4\n").unwrap();
+        assert_eq!(
+            added_lines_with_numbers(&tmp, "HEAD", true, "app.py"),
+            vec![
+                (1, "a = 1".to_string()),
+                (2, "b = 2".to_string()),
+                (3, "c = 3".to_string()),
+            ]
+        );
+        assert_eq!(
+            added_lines_with_numbers(&tmp, "HEAD", false, "app.py"),
+            vec![
+                (1, "a = 1".to_string()),
+                (2, "b = 2".to_string()),
+                (3, "c = 3".to_string()),
+                (4, "d = 4".to_string()),
+            ]
+        );
+
+        git(&["add", "app.py"]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        // Modified tracked file: exact 1-based line numbers from diff hunks.
+        fs::write(
+            tmp.join("app.py"),
+            "a = 1\nb = 2\nc = 3\nd = 4\ne = 5  # noqa: BLE001\n",
+        )
+        .unwrap();
+        assert_eq!(
+            added_lines_with_numbers(&tmp, "HEAD", false, "app.py"),
+            vec![(5, "e = 5  # noqa: BLE001".to_string())]
+        );
+
+        // Untracked file: all lines 1-based.
+        fs::write(tmp.join("new.py"), "x = 1\ny = 2  # type: ignore\n").unwrap();
+        assert_eq!(
+            added_lines_with_numbers(&tmp, "HEAD", false, "new.py"),
+            vec![
+                (1, "x = 1".to_string()),
+                (2, "y = 2  # type: ignore".to_string()),
+            ]
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]

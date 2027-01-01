@@ -9,7 +9,7 @@ Hawk ships built-in guardrails `HAWK001`–`HAWK018` and `HAWK020`–`HAWK025`. 
 
 | Code | Check | What it catches |
 | --- | --- | --- |
-| `HAWK001` | `require-tests` | New or modified production files that lack matching test coverage, scoped per sub-project. Counts cross-language and sibling-workspace tests; ignores generated manifests and k6 load scripts. |
+| `HAWK001` | `require-tests` | New or modified production files that lack matching test coverage, scoped per sub-project. Counts cross-language and sibling-workspace tests; ignores generated manifests, Homebrew Cask/Formula manifests, and k6 load scripts. |
 | `HAWK002` | `no-removed-tests` | Existing test cases deleted in the git diff. Renamed or retitled tests are not treated as deletions. |
 | `HAWK003` | `no-removed-tests` | Test cases disabled or skipped (`.skip`, `@Ignore`, `#[ignore]`, `@pytest.mark.skip`). |
 | `HAWK004` | `require-assertions` | Test functions with no real assertion calls. Assertion helpers propagate across files; Cypress `.contains(`, AVA `t.is`, and Go `Example` tests count. |
@@ -37,7 +37,7 @@ Hawk ships built-in guardrails `HAWK001`–`HAWK018` and `HAWK020`–`HAWK025`. 
 
 ## HAWK001 — require tests
 
-`require-tests` looks for matching test updates when production files change. In a monorepo, coverage is scoped per sub-project (`Cargo.toml`, `package.json`, `pom.xml`, `build.gradle*`, `pyproject.toml`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, or `.hawk.toml`). Tests in `services/billing` do not cover untested changes in `services/auth`. Cross-language coverage counts when a changed test mentions the production file. Sibling workspace packages can cover each other when tests reference the package or file. Generated manifests such as Capacitor `Package.swift` and k6 load scripts are ignored. A bare filename stem or a `do not modify` comment does not count as coverage.
+`require-tests` looks for matching test updates when production files change. In a monorepo, coverage is scoped per sub-project (`Cargo.toml`, `package.json`, `pom.xml`, `build.gradle*`, `pyproject.toml`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, or `.hawk.toml`). Tests in `services/billing` do not cover untested changes in `services/auth`. Cross-language coverage counts when a changed test mentions the production file. Sibling workspace packages can cover each other when tests reference the package or file. Generated manifests such as Capacitor `Package.swift`, Homebrew Cask/Formula manifests (`Casks/*.rb`, `Formula/*.rb`), and k6 load scripts are ignored. A bare filename stem or a `do not modify` comment does not count as coverage.
 
 ## HAWK002 and HAWK003 — no removed tests
 

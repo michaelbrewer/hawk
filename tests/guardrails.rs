@@ -2094,6 +2094,259 @@ fn hawk_check_all_covers_exposure_typosquats_and_honors_user_ignore() {
 }
 
 #[test]
+fn homebrew_cask_skips_hawk001_while_ruby_app_still_requires_tests() {
+    let repo = TempRepo::new("homebrew_cask_hawk001");
+    repo.write(
+        "Casks/app.rb",
+        "cask \"app\" do\n  version \"1.0.0\"\nend\n",
+    );
+    repo.write("lib/app.rb", "def greet\n  \"hi\"\nend\n");
+    repo.commit("base ruby files");
+
+    repo.write(
+        "Casks/app.rb",
+        "cask \"app\" do\n  version \"1.1.0\"\nend\n",
+    );
+    let (cask_code, cask_report) =
+        run_hawk(&repo.dir, &["--only", "require-tests", "--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        cask_code, 0,
+        "editing Homebrew Cask manifest must pass HAWK001: {cask_report}"
+    );
+    assert!(
+        !finding_codes(&cask_report).iter().any(|c| c == "HAWK001"),
+        "expected no HAWK001 for Casks/app.rb: {cask_report}"
+    );
+
+    repo.write("lib/app.rb", "def greet\n  \"hello\"\nend\n");
+    let (app_code, app_report) =
+        run_hawk(&repo.dir, &["--only", "require-tests", "--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        app_code, 1,
+        "editing Ruby app code without tests must still fail HAWK001: {app_report}"
+    );
+    let findings = app_report["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK001" && f["file"] == "lib/app.rb"),
+        "expected HAWK001 for lib/app.rb: {findings:?}"
+    );
+    assert!(
+        !findings.iter().any(|f| f["file"] == "Casks/app.rb"),
+        "Casks/app.rb must remain excluded from HAWK001: {findings:?}"
+    );
+}
+
+#[test]
+fn hawk018_reports_exact_line_number_for_added_suppression() {
+    let repo = TempRepo::new("hawk018_line_numbers");
+    repo.write(
+        "app/service.py",
+        "def run():\n    a = 1\n    b = 2\n    return a + b\n",
+    );
+    repo.write(
+        "tests/test_service.py",
+        "from app.service import run\n\ndef test_run():\n    assert run() == 3\n",
+    );
+    repo.commit("base python service");
+
+    repo.write(
+        "app/service.py",
+        "def run():\n    a = 1\n    b = 2\n    c = a + b\n    return c  # noqa: BLE001\n",
+    );
+    let (code, report) = run_hawk(
+        &repo.dir,
+        &["--only", "silenced-checks", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(code, 1, "added suppression must fail HAWK018: {report}");
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK018"
+                && f["file"] == "app/service.py"
+                && f["line"] == 5
+                && f["symbol"] == "# noqa"
+        }),
+        "expected HAWK018 on app/service.py line 5: {findings:?}"
+    );
+}
+
+#[test]
+fn powershell_verb_noun_same_file_call_passes_hawk006_while_unused_fails() {
+    let repo = TempRepo::new("powershell_verb_noun_hawk006");
+    repo.write(
+        "scripts/admin.ps1",
+        r#"function Set-AdminPassword {
+    param([string]$User)
+    Write-Output "Updated $User"
+}
+
+function Get-UnusedHelper {
+    return "dead"
+}
+
+Set-AdminPassword -User "alice"
+"#,
+    );
+    repo.commit("base powershell script");
+
+    let (code, report) = run_hawk(&repo.dir, &["--all", "--only", "dead-code", "--no-cache"]);
+    assert_eq!(code, 1, "expected unused PowerShell helper to fail HAWK006: {report}");
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f["symbol"].as_str() == Some("Set-AdminPassword")),
+        "same-file called Verb-Noun function must not be flagged by HAWK006: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK006"
+                && f["file"] == "scripts/admin.ps1"
+                && f["symbol"] == "Get-UnusedHelper"
+        }),
+        "unused Get-UnusedHelper must still fail HAWK006: {findings:?}"
+    );
+}
+
+#[test]
+fn swift_testing_inline_test_with_url_avoids_bogus_hawk001_and_hawk002() {
+    let repo = TempRepo::new("swift_inline_test_url");
+    repo.write(
+        "Sources/App/LinkBuilder.swift",
+        r#"import Foundation
+
+func buildLink(_ host: String) -> URL {
+    return URL(string: "https://\(host)")!
+}
+"#,
+    );
+    repo.write(
+        "Tests/AppTests/LinkBuilderTests.swift",
+        r#"import Foundation
+import Testing
+
+struct LinkBuilderTests {
+    @Test func buildsPrimaryLink() {
+        let url = URL(string: "https://example.com")!
+        #expect(buildLink("example.com") == url)
+    }
+}
+"#,
+    );
+    repo.commit("base swift testing suite");
+
+    repo.write(
+        "Sources/App/LinkBuilder.swift",
+        r#"import Foundation
+
+func buildLink(_ host: String) -> URL {
+    return URL(string: "https://\(host)")!
+}
+
+func buildDocsLink(_ path: String) -> URL {
+    return URL(string: "https://docs.example.com/\(path)")!
+}
+"#,
+    );
+    repo.write(
+        "Tests/AppTests/LinkBuilderTests.swift",
+        r#"import Foundation
+import Testing
+
+struct LinkBuilderTests {
+    @Test func buildsPrimaryLink() {
+        let host = "example.com"
+        let url = URL(string: "https://\(host)")!
+        #expect(buildLink(host) == url)
+    }
+
+    @Test func buildsDocsLink() {
+        let path = "guide"
+        let url = URL(string: "https://docs.example.com/\(path)")!
+        #expect(buildDocsLink(path) == url)
+    }
+}
+"#,
+    );
+
+    let (code, report) = run_hawk(
+        &repo.dir,
+        &[
+            "--only",
+            "require-tests,no-removed-tests,require-assertions",
+            "--base",
+            "HEAD",
+            "--no-cache",
+        ],
+    );
+    assert_eq!(
+        code, 0,
+        "adding inline Swift Testing @Test func with URL(...) must not fire HAWK001/HAWK002/HAWK004: {report}"
+    );
+    let codes = finding_codes(&report);
+    assert!(
+        !codes.iter().any(|c| matches!(c.as_str(), "HAWK001" | "HAWK002" | "HAWK004")),
+        "unexpected Swift Testing findings: {report}"
+    );
+}
+
+#[test]
+fn terraform_tftest_mock_token_and_placeholder_pem_pass_hawk007() {
+    let repo = TempRepo::new("terraform_tftest_and_pem_hawk007");
+    let mock_token = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    let begin = format!("-----BEGIN {}-----", "PRIVATE KEY");
+    let end = format!("-----END {}-----", "PRIVATE KEY");
+
+    repo.write(
+        "main.tftest.hcl",
+        &format!(
+            r#"run "validates_provider" {{
+  variables {{
+    api_token = "{mock_token}"
+  }}
+  assert {{
+    condition     = var.api_token != ""
+    error_message = "token required"
+  }}
+}}
+"#
+        ),
+    );
+    repo.write(
+        "main.tf",
+        &format!(
+            r#"variable "private_key" {{
+  type = string
+  default = <<-EOT
+{begin}
+YourKeyHere
+{end}
+EOT
+}}
+
+variable "escaped_key" {{
+  type    = string
+  default = "{begin}\nYourKeyHere\n{end}"
+}}
+"#
+        ),
+    );
+    repo.commit("base terraform fixtures");
+
+    let (code, report) = run_hawk(&repo.dir, &["--all", "--only", "no-secrets", "--no-cache"]);
+    assert_eq!(
+        code, 0,
+        "main.tftest.hcl mock token and placeholder PEM in main.tf must pass HAWK007: {report}"
+    );
+    assert!(
+        !finding_codes(&report).iter().any(|c| c == "HAWK007"),
+        "expected 0 HAWK007 findings: {report}"
+    );
+}
+
+#[test]
 fn review_prompt_cli_emits_diff_findings_and_unjudged_areas() {
     let repo = TempRepo::new("review_prompt_cli");
     repo.write("src/index.ts", "export function main() { return 1; }\n");

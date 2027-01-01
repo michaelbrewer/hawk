@@ -16,7 +16,7 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 
 | Check | Rule Code | What It Catches |
 | --- | --- | --- |
-| `require-tests` | `HAWK001` | New or modified production files that lack matching test coverage (scoped per sub-project; counts cross-language and sibling-workspace tests; ignores generated manifests and k6 load scripts). |
+| `require-tests` | `HAWK001` | New or modified production files that lack matching test coverage (scoped per sub-project; counts cross-language and sibling-workspace tests; ignores generated manifests, Homebrew Cask/Formula manifests, and k6 load scripts). |
 | `no-removed-tests` | `HAWK002` | Existing test cases deleted in your git diff (`--staged` or `--base`). Renamed or retitled tests are not treated as deletions. |
 | `no-removed-tests` | `HAWK003` | Test cases disabled or skipped (e.g. `.skip`, `@Ignore`, `#[ignore]`, `@pytest.mark.skip`). |
 | `require-assertions` | `HAWK004` | Test functions that contain no real assertion calls (propagates assertion helpers across files; recognizes Cypress `.contains(` and Go `Example` tests). |
