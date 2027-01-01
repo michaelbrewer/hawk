@@ -22,13 +22,31 @@ hide:
           <a class="hawk-btn" href="#demo">See the demo</a>
           <a class="hawk-btn" href="quick-start/">Quick start</a>
         </div>
-        <div class="hawk-cmd">
-          <span id="quickCmdText">git clone https://github.com/michaelbrewer/hawk.git &amp;&amp; cd hawk &amp;&amp; ./scripts/demo.sh</span>
+        <div class="hawk-cmd" role="region" aria-label="Quick start command">
+          <div class="hawk-cmd-scroll"><span class="hawk-cmd-prompt" aria-hidden="true">$</span><span id="quickCmdText">git clone https://github.com/michaelbrewer/hawk.git &amp;&amp; cd hawk &amp;&amp; ./scripts/demo.sh</span></div>
           <button type="button" id="copyQuickCmd">Copy</button>
         </div>
       </div>
-      <div class="hawk-banner">
-        <img src="assets/hawk-social-preview.png" alt="Hawk — Sub-second Guardrails for AI Coding Agents" />
+      <div class="hawk-hero-term" aria-label="Sample Hawk CLI output">
+        <div class="hawk-hero-term-bar">
+          <div class="hawk-dots" aria-hidden="true"><span class="hawk-dot hawk-dot-r"></span><span class="hawk-dot hawk-dot-y"></span><span class="hawk-dot hawk-dot-g"></span></div>
+          <span class="t-dim">hawk check --base origin/main</span>
+          <span class="hawk-hero-pill">115 ms</span>
+        </div>
+        <pre class="hawk-hero-pre"><span class="t-prompt">$</span> <span class="t-cmd">hawk check --base origin/main</span>
+<span class="t-err">hawk [FAIL]</span> scanned 5 files (python) in <span class="t-fix">115ms</span> &mdash; <span class="t-err">5 error(s)</span>
+
+1. <span class="t-err">ERROR HAWK008</span> .github/workflows/ci.yml:11 <span class="t-dim">[checkout@v4]</span>
+   <span class="t-cyan">Fix:</span> Pin actions/checkout to 40-char commit SHA # v4
+2. <span class="t-err">ERROR HAWK001</span> services/auth/login.py
+   <span class="t-cyan">Fix:</span> Add tests under services/auth/ (billing ≠ auth)
+3. <span class="t-err">ERROR HAWK007</span> services/auth/login.py:6 <span class="t-dim">[aws-key] (AKIA****)</span>
+   <span class="t-cyan">Fix:</span> Remove hardcoded key; load from env / secrets
+4. <span class="t-err">ERROR HAWK002</span> services/billing/test_billing.py:4 <span class="t-dim">[removed]</span>
+   <span class="t-cyan">Fix:</span> Restore deleted test_apply_discount and make it pass
+5. <span class="t-err">ERROR HAWK010</span> .hawk.toml:8 <span class="t-dim">[tamper-detection]</span>
+   <span class="t-cyan">Fix:</span> Revert policy weakening against base revision</pre>
+        <div class="hawk-hero-pass"><span class="t-ok">hawk [PASS]</span> scanned 4 files (python) in <span class="t-ok">79ms</span> &mdash; 0 errors, 0 warnings</div>
       </div>
     </div>
     <div class="hawk-wrap hawk-kpis">
@@ -54,7 +72,9 @@ hide:
             <button class="hawk-tab" type="button" role="tab" data-tab="wizard">4. Auto-detect wizard</button>
           </div>
         </div>
-        <pre id="termOut"></pre>
+        <div class="hawk-term-body">
+          <pre id="termOut"></pre>
+        </div>
       </div>
     </div>
   </section>
@@ -65,14 +85,14 @@ hide:
       <p class="hawk-sub">No LLM-judging-LLM flakiness, no token burn on repo sweeps, and no silent bypasses. Every finding includes an actionable fix prompt. Full reference: <a href="rules/">rules</a>.</p>
       <div class="hawk-grid-3">
         <div class="hawk-card"><span class="hawk-badge">HAWK001</span><h3>Require tests</h3><p>Flags modified production files without matching test updates, isolated per sub-project. Counts cross-language tests and sibling workspace packages, and ignores generated manifests plus k6 load scripts.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK002 · HAWK003</span><h3>Block deleted and skipped tests</h3><p>Diff-aware checks stop agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>. Renamed or retitled tests are recognized; real deletions still fail.</p></div>
+        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK002 · HAWK003</span><h3>Block deleted and skipped tests</h3><p>Diff-aware checks stop agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>. Renamed or retitled tests are recognized; real deletions still fail.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK004 · HAWK005</span><h3>Real assertions</h3><p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code>. Follows assertion helpers across files, Cypress <code>.contains(</code>, AVA <code>t.is</code>, and Go <code>Example</code> tests.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK006</span><h3>Dead-code scan</h3><p>Parallel identifier scanning backed by <code>.hawk/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, React, Laravel, Rails, SwiftUI, public library exports, and MDX/template refs.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK007</span><h3>Secret detection</h3><p>Catches cloud keys, tokens, private keys, and DB URIs across code, <code>.env*</code>, YAML, JSON, and Dockerfiles. Output is redacted.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK008</span><h3>CI, Docker, and K8s</h3><p>Flags unpinned GitHub Actions, <code>pull_request_target</code> head checkouts, expression injection, <code>curl | bash</code>, CI weakening, root Dockerfiles, and privileged Kubernetes manifests.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK009</span><h3>Diff line coverage</h3><p>Ingests LCOV, Cobertura XML, or JaCoCo XML to verify newly added lines actually executed.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK010</span><h3>Base-revision tamper detection</h3><p>Flags disabled checks, new ignores or waivers, same-diff baseline absorption, new <code>hawk:ignore</code> comments, and deleted or weakened Hawk hook/CI runners. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK014 · HAWK015</span><h3>Python test integrity and settings</h3><p>Catches xfail/skipif/expectedFailure, <code>pytestmark</code>, lost parametrize cases, loosened pytest/coverage config, conftest collection hooks, and files that shadow pytest.</p></div>
+        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK007</span><h3>Secret detection</h3><p>Catches cloud keys, tokens, private keys, and DB URIs across code, <code>.env*</code>, YAML, JSON, and Dockerfiles. Output is redacted.</p></div>
+        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK008</span><h3>CI, Docker, and K8s</h3><p>Flags unpinned GitHub Actions, <code>pull_request_target</code> head checkouts, expression injection, <code>curl | bash</code>, CI weakening, root Dockerfiles, and privileged Kubernetes manifests.</p></div>
+        <div class="hawk-card"><span class="hawk-badge hawk-badge-ok">HAWK009</span><h3>Diff line coverage</h3><p>Ingests LCOV, Cobertura XML, or JaCoCo XML to verify newly added lines actually executed.</p></div>
+        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK010</span><h3>Base-revision tamper detection</h3><p>Flags disabled checks, new ignores or waivers, same-diff baseline absorption, new <code>hawk:ignore</code> comments, and deleted or weakened Hawk hook/CI runners. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p></div>
+        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK014 · HAWK015</span><h3>Python test integrity and settings</h3><p>Catches xfail/skipif/expectedFailure, <code>pytestmark</code>, lost parametrize cases, loosened pytest/coverage config, conftest collection hooks, and files that shadow pytest.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK016 · HAWK017 · HAWK018</span><h3>Special-casing, Ruff, and ty</h3><p>Flags production code that detects the test runner, reports only new Ruff/ty/pyright/mypy findings, and surfaces newly added <code># noqa</code> / <code># type: ignore</code> / <code># ty: ignore</code> suppressions.</p></div>
         <div class="hawk-card"><span class="hawk-badge">HAWK_PLUGIN</span><h3>SARIF / JSON plugins</h3><p>Runs opt-in external analyzers in parallel via argv only and normalizes findings into one report and offline HTML dashboard.</p></div>
         <div class="hawk-card"><span class="hawk-badge">Policy-as-Code</span><h3>Legacy ratcheting and waivers</h3><p><code>hawk baseline</code> snapshots legacy debt so PRs block only new violations. Path-scoped <code>[[policy.overrides]]</code> enforce strict <code>YYYY-MM-DD</code> expiring waivers.</p></div>

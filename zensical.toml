@@ -45,8 +45,8 @@ nav = [
 variant = "modern"
 custom_dir = "overrides"
 language = "en"
-logo = "assets/hawk-logo.jpg"
-favicon = "assets/hawk-logo.jpg"
+logo = "assets/hawk-logo.svg"
+favicon = "assets/hawk-logo.svg"
 features = [
   "announce.dismiss",
   "content.code.annotate",
