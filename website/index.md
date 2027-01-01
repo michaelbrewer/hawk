@@ -11,7 +11,7 @@ hide:
   <section class="kr-hero">
     <div class="kr-wrap kr-hero-grid">
       <div class="kr-hero-copy">
-        <div class="kr-kicker"><span class="kr-kicker-glyph" aria-hidden="true">&lt;<span class="kr-kicker-mark">&#9656;</span>&gt;</span> MIT open source · Keenrule 0.6.0 · ~6.5 MB Rust · 0 LLM tokens</div>
+        <div class="kr-kicker"><span class="kr-kicker-glyph" aria-hidden="true">&lt;<span class="kr-kicker-mark">&#9656;</span>&gt;</span> MIT open source · Keenrule 0.6.1 · ~6.5 MB Rust · 0 LLM tokens</div>
         <h1>Your coding agent writes fast. <span>We watch its hands.</span></h1>
         <p class="kr-lead">
           Deterministic local guardrails across every stage of AI-assisted engineering: real-time <code>hook-pretool</code> shell blocks and live <code>lsp</code> diagnostics, inherited-repo onboarding with <code>readiness</code>, <code>init</code>, and <code>baseline</code>, diff-scoped PR gates across <code>KEEN001</code>–<code>KEEN025</code>, and pre-release <code>check --all</code>, <code>fix --pin-actions</code>, and <code>review-prompt</code> audits. Zero LLM tokens. Zero silent bypasses.

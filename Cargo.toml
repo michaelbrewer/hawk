@@ -1,6 +1,6 @@
 [package]
 name = "keenrule"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Multi-language guardrail CLI for AI coding agents: enforces tests, prevents test removal, validates assertions, and detects dead code."
