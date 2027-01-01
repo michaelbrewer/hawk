@@ -86,7 +86,7 @@ Catches backend exposure mistakes common in AI-built web and mobile apps:
 
 ## HAWK012 — agent config
 
-Diff-aware review of agent configuration files (`.cursor/mcp.json`, `.vscode/mcp.json`, `.mcp.json`, `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.agents/`, and skill files under `skills/` / `SKILL.md`):
+Diff-aware review of agent configuration files (`.cursor/mcp.json`, `.vscode/mcp.json`, `.mcp.json`, `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.agents/`, and agent skill files under `.claude/skills/`, `.cursor/skills/`, `.codex/skills/`, `.gemini/skills/`, `.grok/skills/`, `.agents/skills/`, or `.github/skills/`, or named `SKILL.md`; generic `skills/` paths in app code are not flagged):
 
 - **Error:** modifying an existing MCP server (`mcp-server-modified`), permission bypasses (`permission-bypass`: `bypassPermissions`, `dontAsk`, `yolo`, `autoAccept`, `dangerouslyAllowAll`, `dangerouslySkipPermissions`, `sandbox_mode = "danger-full-access"`, `approval_policy = "never"`, wildcard `permissions.allow`, `--dangerously-skip-permissions`), and disabling hooks (`hooks-disabled`: `disableAllHooks: true`).
 - **Warning:** newly added MCP servers (`mcp-server-added`), newly added or modified agent skills (`skill-added`, `skill-modified`), `auto-run` (`autoRun: true`), and `mcp-auto-enable` (`enableAllProjectMcpServers: true`).
