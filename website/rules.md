@@ -71,7 +71,7 @@ hawk check --base origin/main --coverage lcov.info --min-coverage 80
 
 Diff scans evaluate checks (including `HAWK011`–`HAWK018` and `HAWK020`–`HAWK025`), policy defaults and overrides, `max_diff_lines` thresholds, ignores, frameworks, and baseline against the **base** revision so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off. Tightening policy is silent; weakenings are errors. After a weakened policy lands on the base branch, it becomes the next baseline. See [ADR 0007](adr/0007-base-revision-tamper-detection.md).
 
-`HAWK010` watches Antigravity, Claude Code, Cursor, Grok, Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates. It protects both Stop hooks and `hawk hook-pretool`, flags newly added `[pretool].allow` opt-outs in `.hawk.toml`, flags `disableAllHooks: true`, flags newly added or renamed-away weakened Hawk runners, flags raised `max_diff_lines` thresholds or weakened policy defaults for `HAWK020`–`HAWK025`, and reports newly added `hawk:ignore` suppressions (error when hiding `HAWK007`, `HAWK008`, `HAWK011`, or any of `HAWK020`–`HAWK025` promoted to `error`).
+`HAWK010` watches Antigravity, Claude Code, Cursor, Grok, Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates. It protects both Stop hooks and `hawk hook-pretool`, flags newly added `[pretool].allow` opt-outs in `.hawk.toml`, flags `disableAllHooks: true`, flags newly added or renamed-away weakened Hawk runners, flags raised `max_diff_lines` thresholds or weakened policy defaults for `HAWK020`–`HAWK025`, and reports newly added `hawk:ignore` suppressions (error when hiding `HAWK007`, `HAWK008`, or `HAWK011`; warning on ordinary suppressions while still revealing the underlying `HAWK020`–`HAWK025` finding so same-PR ignores cannot hide an `error`-promoted rule).
 
 ## HAWK011 — backend exposure
 
@@ -117,11 +117,11 @@ Flags newly added `# noqa`, `# type: ignore`, `# ty: ignore`, and similar suppre
 
 ## HAWK020 — type escape
 
-Flags newly added type-escape hatches on diff lines (or whole files with `--all`): `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, and language equivalents (`cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Python `# type: ignore` and `# noqa` stay under `HAWK018` (`silenced-checks`). Defaults to **warning**; escalate to `error` in `[policy.rules]`.
+Flags newly added type-escape hatches on diff lines (or whole files with `--all`): `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable` (including type-escape rules such as `@typescript-eslint/no-explicit-any`), and language equivalents (`cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Respects explicit post-directive explanations (`-- reason`, `@ts-ignore: reason`, preceding-comment `//nolint:<linter>`), skips generated files, and leaves Python `# type: ignore` and `# noqa` to `HAWK018` (`silenced-checks`). Defaults to **warning**; escalate to `error` in `[policy.rules]`.
 
 ## HAWK021 — swallowed errors
 
-Flags newly added empty `catch` blocks (TypeScript, JavaScript, Java, C#), Python `except: pass`, and unambiguous ignored Go errors (`_ = err`, empty `if err != nil {}`). A nearby explanatory comment waives the finding. Defaults to **warning**.
+Flags newly added empty `catch` blocks and empty promise `.catch(() => {})` / `.catch(function() {})` handlers (TypeScript, JavaScript, Java, C#), Python `except: pass` / `...`, and unambiguous ignored Go errors (`_ = err`, empty `if err != nil {}`, `if err := f(); err != nil {}`). A nearby explanatory comment waives the finding. Defaults to **warning**.
 
 ## HAWK022 — over-mocking
 
