@@ -799,6 +799,7 @@ fn sensitive_finding_counts(
             &supabase_ctx.exposed_schemas,
         )
         .len()
+            + exposure::scan_destructive_sql_migrations(rel_path, content, None).len()
     } else {
         0
     };
@@ -2488,5 +2489,28 @@ mod tests {
                 .is_empty(),
             "uncommitted infra [pretool].allow entries must be stripped by enforcement_config"
         );
+    }
+
+    #[test]
+    fn destructive_sql_migration_ignore_triggers_hawk010_suppress_sensitive() {
+        let sb = SupabaseContext {
+            is_supabase: false,
+            exposed_schemas: vec!["public".to_string()],
+        };
+
+        let new_sql = "DROP TABLE users; -- hawk:ignore\n";
+        let findings = scan_new_suppressions("migrations/001_drop.sql", "", new_sql, &sb);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, RULE_CODE);
+        assert_eq!(findings[0].symbol.as_deref(), Some("suppress-sensitive"));
+        assert_eq!(findings[0].severity, Severity::Error);
+
+        // Adding an unrelated inline ignore in a file with an existing destructive line stays suppress-added.
+        let old_sql = "DROP TABLE legacy;\n";
+        let edited_sql = "DROP TABLE legacy;\nSELECT 1; -- hawk:ignore\n";
+        let unrelated = scan_new_suppressions("migrations/001_drop.sql", old_sql, edited_sql, &sb);
+        assert_eq!(unrelated.len(), 1, "{unrelated:?}");
+        assert_eq!(unrelated[0].symbol.as_deref(), Some("suppress-added"));
+        assert_eq!(unrelated[0].severity, Severity::Warning);
     }
 }

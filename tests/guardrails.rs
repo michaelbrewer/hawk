@@ -2933,3 +2933,137 @@ fn hawk012_catches_renaming_claude_settings_to_other_agent_or_ignored_paths() {
         "expected mcp-server-added:evil from recreated untracked .claude/settings.json: {findings:?}"
     );
 }
+
+#[test]
+fn hawk011_destructive_sql_migrations_diff_scoped_all_quiet_policy_and_tamper() {
+    let repo = TempRepo::new("destructive_sql_migrations");
+    repo.write(
+        "migrations/001_historical.sql",
+        "DROP TABLE legacy_v0;\nTRUNCATE old_cache;\n",
+    );
+    repo.commit("commit historical destructive migration");
+
+    // 1) --all must NOT spam on historical already-committed migrations.
+    let (all_code, all_report) = run_hawk(&repo.dir, &["--all", "--no-cache"]);
+    assert_eq!(all_code, 0, "expected --all to stay quiet on historical migrations: {all_report}");
+    let all_findings = all_report["findings"].as_array().unwrap();
+    assert!(
+        !all_findings
+            .iter()
+            .any(|f| f["symbol"] == "destructive-migration"),
+        "--all must not emit destructive-migration: {all_findings:?}"
+    );
+
+    // 2) Modifying an existing migration with safe lines must NOT re-flag untouched historical lines.
+    repo.write(
+        "migrations/001_historical.sql",
+        "DROP TABLE legacy_v0;\nTRUNCATE old_cache;\nCREATE INDEX idx_safe ON users(id);\n",
+    );
+    let (safe_edit_code, safe_edit_report) = run_hawk(
+        &repo.dir,
+        &["--base", "HEAD", "--only", "backend-exposure", "--no-cache"],
+    );
+    assert_eq!(safe_edit_code, 0, "{safe_edit_report}");
+    assert!(
+        safe_edit_report["findings"].as_array().unwrap().is_empty(),
+        "untouched historical destructive lines must stay quiet: {safe_edit_report}"
+    );
+
+    // 3) Newly added destructive forward migration emits HAWK011 Warning (exit 0);
+    //    rollback/down migration stays quiet.
+    repo.write(
+        "prisma/migrations/20260102_cleanup/migration.sql",
+        "DROP TABLE users;\nALTER TABLE orders DROP COLUMN legacy;\nDELETE FROM sessions;\nDELETE FROM logs WHERE created_at < NOW();\n",
+    );
+    repo.write(
+        "migrations/002_cleanup.down.sql",
+        "DROP TABLE rollback_only;\n",
+    );
+    let (diff_code, diff_report) = run_hawk(
+        &repo.dir,
+        &["--base", "HEAD", "--only", "backend-exposure", "--no-cache"],
+    );
+    assert_eq!(diff_code, 0, "destructive-migration defaults to Warning: {diff_report}");
+    let diff_findings = diff_report["findings"].as_array().unwrap();
+    assert_eq!(diff_findings.len(), 3, "expected 3 warnings: {diff_findings:?}");
+    for f in diff_findings {
+        assert_eq!(f["code"], "HAWK011");
+        assert_eq!(f["severity"], "warning");
+        assert_eq!(f["symbol"], "destructive-migration");
+        assert_eq!(f["file"], "prisma/migrations/20260102_cleanup/migration.sql");
+    }
+
+    // 4) Staged scans inspect only staged added lines (ignoring unstaged working-tree edits).
+    repo.write(
+        "migrations/001_historical.sql",
+        "DROP TABLE legacy_v0;\nTRUNCATE old_cache;\nTRUNCATE staged_table;\n",
+    );
+    run_git(&repo.dir, &["add", "migrations/001_historical.sql"]);
+    repo.write(
+        "migrations/001_historical.sql",
+        "DROP TABLE legacy_v0;\nTRUNCATE old_cache;\nTRUNCATE staged_table;\nDROP TABLE unstaged_only;\n",
+    );
+    let (staged_code, staged_report) = run_hawk(
+        &repo.dir,
+        &["--staged", "--only", "backend-exposure", "--no-cache"],
+    );
+    assert_eq!(staged_code, 0, "{staged_report}");
+    let staged_findings = staged_report["findings"].as_array().unwrap();
+    assert_eq!(staged_findings.len(), 1, "expected only staged line 3: {staged_findings:?}");
+    assert_eq!(staged_findings[0]["code"], "HAWK011");
+    assert_eq!(staged_findings[0]["severity"], "warning");
+    assert_eq!(staged_findings[0]["symbol"], "destructive-migration");
+    assert_eq!(staged_findings[0]["line"], 3);
+
+    // 5) Same-PR inline ignore triggers HAWK010 Error and still reveals HAWK011 Warning.
+    repo.write(
+        "migrations/003_suppressed.sql",
+        "DROP TABLE accounts; -- hawk:ignore\n",
+    );
+    let (tamper_code, tamper_report) = run_hawk(
+        &repo.dir,
+        &[
+            "--base",
+            "HEAD",
+            "--only",
+            "backend-exposure,tamper-detection",
+            "--no-cache",
+        ],
+    );
+    assert_eq!(tamper_code, 1, "expected HAWK010 tamper failure: {tamper_report}");
+    let tamper_findings = tamper_report["findings"].as_array().unwrap();
+    assert!(
+        tamper_findings.iter().any(|f| {
+            f["code"] == "HAWK010"
+                && f["severity"] == "error"
+                && f["symbol"] == "suppress-sensitive"
+                && f["file"] == "migrations/003_suppressed.sql"
+        }),
+        "expected HAWK010 suppress-sensitive error: {tamper_findings:?}"
+    );
+    assert!(
+        tamper_findings.iter().any(|f| {
+            f["code"] == "HAWK011"
+                && f["severity"] == "warning"
+                && f["symbol"] == "destructive-migration"
+                && f["file"] == "migrations/003_suppressed.sql"
+        }),
+        "expected revealed HAWK011 destructive-migration warning: {tamper_findings:?}"
+    );
+
+    // 6) Promoting HAWK011 = "error" on the base branch escalates destructive-migration to error (exit 1).
+    let promo_repo = TempRepo::new("destructive_sql_promoted");
+    promo_repo.write(".hawk.toml", "[policy.rules]\nHAWK011 = \"error\"\n");
+    promo_repo.commit("promote HAWK011 to error");
+    promo_repo.write("flyway/V2__drop_users.sql", "DROP TABLE users;\n");
+    let (promo_code, promo_report) = run_hawk(
+        &promo_repo.dir,
+        &["--base", "HEAD", "--only", "backend-exposure", "--no-cache"],
+    );
+    assert_eq!(promo_code, 1, "promoted HAWK011 must block: {promo_report}");
+    let promo_findings = promo_report["findings"].as_array().unwrap();
+    assert_eq!(promo_findings.len(), 1, "{promo_findings:?}");
+    assert_eq!(promo_findings[0]["code"], "HAWK011");
+    assert_eq!(promo_findings[0]["severity"], "error");
+    assert_eq!(promo_findings[0]["symbol"], "destructive-migration");
+}

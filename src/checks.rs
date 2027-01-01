@@ -1993,6 +1993,17 @@ fn check_backend_exposure(
         has_sql,
     );
 
+    let has_modified_migration = candidates.iter().any(|ch| {
+        !matches!(ch.status, FileStatus::Added) && exposure::is_sql_migration_path(&ch.rel_path)
+    });
+    let added_map = if has_modified_migration
+        && let Some(gr) = git_root
+    {
+        Some(slop::added_line_map(gr, &opts.base_ref, opts.staged))
+    } else {
+        None
+    };
+
     for ch in candidates {
         let Some(content) =
             read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
@@ -2016,6 +2027,25 @@ fn check_backend_exposure(
             supabase_ctx.is_supabase,
             &supabase_ctx.exposed_schemas,
         ));
+        if exposure::is_sql_migration_path(&ch.rel_path) {
+            if matches!(ch.status, FileStatus::Added) {
+                findings.extend(exposure::scan_destructive_sql_migrations(
+                    &ch.rel_path,
+                    &revealed,
+                    None,
+                ));
+            } else if let Some(added_lines) = added_map
+                .as_ref()
+                .and_then(|m| m.get(&ch.git_path).or_else(|| m.get(&ch.rel_path)))
+                .filter(|lines| !lines.is_empty())
+            {
+                findings.extend(exposure::scan_destructive_sql_migrations(
+                    &ch.rel_path,
+                    &revealed,
+                    Some(added_lines),
+                ));
+            }
+        }
     }
 }
 

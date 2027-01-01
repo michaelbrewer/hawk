@@ -1,5 +1,6 @@
 use crate::report::{Finding, Severity};
 use regex::Regex;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -197,6 +198,47 @@ fn rls_disable_regex() -> &'static Regex {
     })
 }
 
+fn drop_table_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?is)^\s*DROP\s+TABLE\b").expect("drop table regex must compile")
+    })
+}
+
+fn truncate_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"(?is)^\s*TRUNCATE\s+(?:TABLE\b|["`\[A-Za-z_])"#)
+            .expect("truncate regex must compile")
+    })
+}
+
+fn alter_table_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?is)^\s*ALTER\s+TABLE\b").expect("alter table regex must compile")
+    })
+}
+
+fn drop_column_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?is)\bDROP\s+COLUMN\b").expect("drop column regex must compile")
+    })
+}
+
+fn delete_from_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?is)^\s*DELETE\s+FROM\b").expect("delete from regex must compile")
+    })
+}
+
+fn where_clause_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)\bWHERE\b").expect("where clause regex must compile"))
+}
+
 fn firebase_allow_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -344,6 +386,49 @@ fn is_src_client_module(lower_path: &str, content: &str) -> bool {
 
 pub fn is_sql_path(rel_path: &str) -> bool {
     rel_path.to_ascii_lowercase().ends_with(".sql")
+}
+
+fn is_example_path(trimmed_lower: &str) -> bool {
+    trimmed_lower.starts_with("examples/")
+        || trimmed_lower.starts_with("example/")
+        || trimmed_lower.contains("/examples/")
+        || trimmed_lower.contains("/example/")
+}
+
+fn is_rollback_migration_filename(base: &str) -> bool {
+    base == "down.sql"
+        || base.ends_with(".down.sql")
+        || base.starts_with("rollback")
+        || base.ends_with(".rollback.sql")
+        || base.ends_with("_rollback.sql")
+        || base.ends_with("-rollback.sql")
+        || (base.starts_with('v')
+            && base.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+            && base.contains("__rollback"))
+}
+
+/// True when `rel_path` is a forward SQL migration file (excluding down/rollback
+/// migrations, test/fixture paths, and examples).
+pub fn is_sql_migration_path(rel_path: &str) -> bool {
+    let p = rel_path.replace('\\', "/").to_ascii_lowercase();
+    let p = p.trim_start_matches("./");
+    if !p.ends_with(".sql") || crate::secrets::is_test_fixture_path(p) || is_example_path(p) {
+        return false;
+    }
+    let base = p.rsplit('/').next().unwrap_or(p);
+    if is_rollback_migration_filename(base) {
+        return false;
+    }
+    p.starts_with("migrations/")
+        || p.contains("/migrations/")
+        || p.starts_with("drizzle/")
+        || p.contains("/drizzle/")
+        || p.starts_with("db/migrate/")
+        || p.contains("/db/migrate/")
+        || p.starts_with("flyway/")
+        || p.contains("/flyway/")
+        || p.starts_with("alembic/")
+        || p.contains("/alembic/")
 }
 
 fn is_supabase_migration_sql(rel_path: &str) -> bool {
@@ -1222,6 +1307,198 @@ fn scan_sql_rls(rel_path: &str, content: &str, exposed_schemas: &[String]) -> Ve
     findings
 }
 
+fn mask_sql_literals(stmt: &str) -> String {
+    let bytes = stmt.as_bytes();
+    let mut out = String::with_capacity(stmt.len());
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut in_backtick = false;
+    let mut dollar_tag: Option<&[u8]> = None;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(tag) = dollar_tag {
+            if bytes[i..].starts_with(tag) {
+                out.push_str(&stmt[i..i + tag.len()]);
+                i += tag.len();
+                dollar_tag = None;
+                continue;
+            }
+            let ch = stmt[i..].chars().next().unwrap();
+            out.push(if ch == '\n' { '\n' } else { ' ' });
+            i += ch.len_utf8();
+            continue;
+        }
+        if in_single {
+            if b == b'\'' {
+                if bytes.get(i + 1) == Some(&b'\'') {
+                    out.push_str("  ");
+                    i += 2;
+                    continue;
+                }
+                in_single = false;
+                out.push('\'');
+                i += 1;
+                continue;
+            }
+            let ch = stmt[i..].chars().next().unwrap();
+            out.push(if ch == '\n' { '\n' } else { ' ' });
+            i += ch.len_utf8();
+            continue;
+        }
+        if in_double {
+            if b == b'"' {
+                if bytes.get(i + 1) == Some(&b'"') {
+                    out.push_str("xx");
+                    i += 2;
+                    continue;
+                }
+                in_double = false;
+                out.push('"');
+                i += 1;
+                continue;
+            }
+            let ch = stmt[i..].chars().next().unwrap();
+            out.push(if ch == '\n' { '\n' } else { 'x' });
+            i += ch.len_utf8();
+            continue;
+        }
+        if in_backtick {
+            if b == b'`' {
+                if bytes.get(i + 1) == Some(&b'`') {
+                    out.push_str("xx");
+                    i += 2;
+                    continue;
+                }
+                in_backtick = false;
+                out.push('`');
+                i += 1;
+                continue;
+            }
+            let ch = stmt[i..].chars().next().unwrap();
+            out.push(if ch == '\n' { '\n' } else { 'x' });
+            i += ch.len_utf8();
+            continue;
+        }
+        if b == b'$'
+            && let Some(tag) = match_dollar_quote_tag(bytes, i)
+        {
+            out.push_str(&stmt[i..i + tag.len()]);
+            i += tag.len();
+            dollar_tag = Some(tag);
+            continue;
+        }
+        if b == b'\'' {
+            in_single = true;
+            out.push('\'');
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_double = true;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if b == b'`' {
+            in_backtick = true;
+            out.push('`');
+            i += 1;
+            continue;
+        }
+        let ch = stmt[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+fn range_in_scope(added_lines: Option<&BTreeSet<usize>>, start: usize, end: usize) -> bool {
+    added_lines.is_none_or(|set| (start..=end).any(|line| set.contains(&line)))
+}
+
+/// Diff-scoped scan for destructive SQL statements (`DROP TABLE`, `TRUNCATE`,
+/// `ALTER TABLE ... DROP COLUMN`, unguarded `DELETE FROM`) in forward SQL migration files.
+/// Pass `added_lines = None` for newly added migration files or `Some(lines)` for modified files.
+pub fn scan_destructive_sql_migrations(
+    rel_path: &str,
+    content: &str,
+    added_lines: Option<&BTreeSet<usize>>,
+) -> Vec<Finding> {
+    if !is_sql_migration_path(rel_path) {
+        return Vec::new();
+    }
+
+    let raw_lines: Vec<&str> = content.lines().collect();
+    let cleaned = strip_sql_comments(content);
+    let statements = split_sql_statements(&cleaned);
+    let mut findings = Vec::new();
+
+    for (stmt, first_line, last_line) in statements {
+        if !range_in_scope(added_lines, first_line, last_line)
+            || any_raw_line_ignored(&raw_lines, first_line, last_line)
+        {
+            continue;
+        }
+        let masked = mask_sql_literals(stmt);
+
+        if drop_table_regex().is_match(&masked) {
+            findings.push(finding(
+                rel_path,
+                first_line,
+                "destructive-migration",
+                format!("Destructive SQL migration (`DROP TABLE`) at {rel_path}:{first_line}"),
+                "Avoid dropping tables in migrations unless data loss is intentional and backed up; prefer an expand-and-contract migration or confirm with a human reviewer before applying.".to_string(),
+                Severity::Warning,
+            ));
+        } else if truncate_regex().is_match(&masked) {
+            findings.push(finding(
+                rel_path,
+                first_line,
+                "destructive-migration",
+                format!("Destructive SQL migration (`TRUNCATE`) at {rel_path}:{first_line}"),
+                "Avoid `TRUNCATE` in migrations because it wipes all table rows irreversibly; remove it or confirm with a human reviewer and back up data before applying.".to_string(),
+                Severity::Warning,
+            ));
+        } else if alter_table_regex().is_match(&masked) {
+            for m in drop_column_regex().find_iter(&masked) {
+                let drop_start =
+                    first_line + masked[..m.start()].bytes().filter(|&b| b == b'\n').count();
+                let drop_end =
+                    first_line + masked[..m.end()].bytes().filter(|&b| b == b'\n').count();
+                if range_in_scope(added_lines, drop_start, drop_end) {
+                    findings.push(finding(
+                        rel_path,
+                        drop_start,
+                        "destructive-migration",
+                        format!(
+                            "Destructive SQL migration (`ALTER TABLE ... DROP COLUMN`) at {rel_path}:{drop_start}"
+                        ),
+                        "Dropping a column destroys existing data and can break running app versions during rollout; stop reading the column first (expand-and-contract) and confirm with a human reviewer before dropping.".to_string(),
+                        Severity::Warning,
+                    ));
+                    break;
+                }
+            }
+        } else if delete_from_regex().is_match(&masked) && !where_clause_regex().is_match(&masked) {
+            findings.push(finding(
+                rel_path,
+                first_line,
+                "destructive-migration",
+                format!(
+                    "Destructive SQL migration (`DELETE FROM` without `WHERE`) at {rel_path}:{first_line}"
+                ),
+                "Add an explicit `WHERE` clause to scope the `DELETE`, or confirm with a human reviewer and back up data if deleting every row in the table is intentional.".to_string(),
+                Severity::Warning,
+            ));
+        }
+    }
+
+    findings
+}
+
 fn finding(
     rel_path: &str,
     line: usize,
@@ -1789,5 +2066,181 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
             fp_findings.is_empty(),
             "policy/comment text must not trigger table-without-rls: {fp_findings:?}"
         );
+    }
+
+    #[test]
+    fn sql_migration_path_matches_layouts_and_skips_rollbacks_tests_examples() {
+        for included in [
+            "supabase/migrations/20260101_init.sql",
+            "apps/web/supabase/migrations/001.sql",
+            "prisma/migrations/20260101_drop/migration.sql",
+            "drizzle/0001_drop_users.sql",
+            "packages/db/drizzle/0002.sql",
+            "migrations/001_drop.sql",
+            "db/migrations/001_drop.sql",
+            "db/migrate/20260101_drop.sql",
+            "sql/migrations/001_drop.sql",
+            "flyway/V2__drop_users.sql",
+            "alembic/versions/001_drop.sql",
+            "DB/Migrations/001_Drop.SQL",
+        ] {
+            assert!(
+                is_sql_migration_path(included),
+                "expected migration path `{included}` to qualify"
+            );
+        }
+
+        for excluded in [
+            "migrations/001_init.down.sql",
+            "migrations/20260101_init/down.sql",
+            "db/migrations/rollback.sql",
+            "db/migrations/rollback_001.sql",
+            "db/migrations/001_rollback.sql",
+            "flyway/V2__rollback_users.sql",
+            "flyway/V20260101__ROLLBACK.SQL",
+            "supabase/migrations/20260101.down.sql",
+            "tests/migrations/001_drop.sql",
+            "migrations/fixtures/001_drop.sql",
+            "migrations/001_test.sql",
+            "examples/migrations/001_drop.sql",
+            "docs/examples/supabase/migrations/001_drop.sql",
+            "queries/cleanup.sql",
+            "scripts/reset_dev.sql",
+        ] {
+            assert!(
+                !is_sql_migration_path(excluded),
+                "expected `{excluded}` to be excluded"
+            );
+        }
+    }
+
+    #[test]
+    fn destructive_sql_migrations_flags_drop_truncate_drop_column_and_unguarded_delete() {
+        let sql = [
+            "DROP TABLE users;",
+            "DROP TABLE IF EXISTS public.legacy CASCADE;",
+            "TRUNCATE TABLE public.orders;",
+            "TRUNCATE sessions;",
+            "ALTER TABLE users DROP COLUMN legacy_email;",
+            "ALTER TABLE IF EXISTS public.accounts",
+            "  DROP COLUMN IF EXISTS old_a,",
+            "  DROP COLUMN old_b;",
+            "DELETE FROM public.audit_logs;",
+            r#"DELETE FROM "where" RETURNING 'where';"#,
+        ]
+        .join("\n");
+
+        let findings = scan_destructive_sql_migrations("migrations/001_cleanup.sql", &sql, None);
+        let summary: Vec<_> = findings
+            .iter()
+            .map(|f| {
+                (
+                    f.code.as_str(),
+                    f.severity,
+                    f.symbol.as_deref().unwrap_or(""),
+                    f.line.unwrap_or(0),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("HAWK011", Severity::Warning, "destructive-migration", 1),
+                ("HAWK011", Severity::Warning, "destructive-migration", 2),
+                ("HAWK011", Severity::Warning, "destructive-migration", 3),
+                ("HAWK011", Severity::Warning, "destructive-migration", 4),
+                ("HAWK011", Severity::Warning, "destructive-migration", 5),
+                ("HAWK011", Severity::Warning, "destructive-migration", 7),
+                ("HAWK011", Severity::Warning, "destructive-migration", 9),
+                ("HAWK011", Severity::Warning, "destructive-migration", 10),
+            ],
+            "unexpected findings: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn destructive_sql_migrations_allows_safe_ddl_comments_strings_dollar_quotes_and_ignore() {
+        let sql = [
+            "-- DROP TABLE commented_out;",
+            "/* TRUNCATE block_commented; /* nested */ DELETE FROM nested_commented; */",
+            "CREATE TABLE users (",
+            "  id int primary key,",
+            "  org_id int REFERENCES orgs(id) ON DELETE CASCADE",
+            ");",
+            "ALTER TABLE users ADD COLUMN phone text DEFAULT 'never DROP COLUMN foo';",
+            "ALTER TABLE users ADD COLUMN hint text DEFAULT $$DROP COLUMN bar$$;",
+            r#"ALTER TABLE "drop column" ADD COLUMN safe_col int;"#,
+            "ALTER TABLE users DROP CONSTRAINT fk_org;",
+            "ALTER TABLE users ALTER COLUMN email DROP NOT NULL;",
+            "CREATE INDEX idx_users ON users(id);",
+            "DROP INDEX idx_users;",
+            "DROP VIEW v_users;",
+            "DROP FUNCTION fn_users();",
+            "DROP POLICY p_users ON users;",
+            "DROP TRIGGER trg_users ON users;",
+            "DROP TEMP TABLE tmp_users;",
+            "DROP TEMPORARY TABLE IF EXISTS tmp_orders;",
+            "DELETE FROM users WHERE id = 1;",
+            "DELETE FROM public.sessions",
+            "  WHERE expires_at < NOW();",
+            "INSERT INTO logs (msg) VALUES ('DROP TABLE in_string; TRUNCATE x; DELETE FROM y;');",
+            "CREATE FUNCTION reset_tmp() RETURNS void AS $$",
+            "BEGIN",
+            "  DROP TABLE IF EXISTS scratch;",
+            "  TRUNCATE scratch_log;",
+            "  DELETE FROM scratch_queue;",
+            "END;",
+            "$$ LANGUAGE plpgsql;",
+            "DO $do$ BEGIN DELETE FROM scratch; END $do$;",
+            "DROP TABLE suppressed_local; -- hawk:ignore",
+            "ALTER TABLE users",
+            "  DROP COLUMN suppressed_multiline; -- hawk:ignore",
+        ]
+        .join("\n");
+
+        let findings = scan_destructive_sql_migrations("drizzle/0003_safe.sql", &sql, None);
+        assert!(findings.is_empty(), "expected zero findings: {findings:?}");
+
+        // Down/rollback migrations must also stay silent even with destructive DDL.
+        assert!(
+            scan_destructive_sql_migrations(
+                "migrations/003_init.down.sql",
+                "DROP TABLE users;\nTRUNCATE orders;\n",
+                None,
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn destructive_sql_migrations_respects_added_lines_scoping() {
+        let sql = [
+            "DROP TABLE legacy_v1;",
+            "CREATE TABLE kept (id int);",
+            "TRUNCATE new_v2;",
+            "ALTER TABLE accounts",
+            "  DROP COLUMN historical_col,",
+            "  ADD COLUMN safe_col text;",
+        ]
+        .join("\n");
+
+        let safe_edit = BTreeSet::from([2usize, 6usize]);
+        assert!(
+            scan_destructive_sql_migrations("migrations/001.sql", &sql, Some(&safe_edit)).is_empty(),
+            "untouched destructive lines must not be re-flagged"
+        );
+
+        let new_truncate = BTreeSet::from([3usize]);
+        let findings =
+            scan_destructive_sql_migrations("migrations/001.sql", &sql, Some(&new_truncate));
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].line, Some(3));
+        assert_eq!(findings[0].symbol.as_deref(), Some("destructive-migration"));
+
+        let new_drop_col = BTreeSet::from([5usize]);
+        let col_findings =
+            scan_destructive_sql_migrations("migrations/001.sql", &sql, Some(&new_drop_col));
+        assert_eq!(col_findings.len(), 1, "{col_findings:?}");
+        assert_eq!(col_findings[0].line, Some(5));
     }
 }

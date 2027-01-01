@@ -351,7 +351,7 @@ fn all_line_numbers(content: &str) -> BTreeSet<usize> {
     (1..=content.lines().count()).collect()
 }
 
-fn added_line_map(
+pub(crate) fn added_line_map(
     git_root: &Path,
     base_ref: &str,
     staged: bool,
