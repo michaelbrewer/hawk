@@ -69,6 +69,13 @@
   max-width: 100%;
 }
 
+/* Keep Code, Check, and Default columns in the Rules index table on one line */
+#rules-reference ~ table:first-of-type :is(th, td):nth-child(-n+3),
+#rules-reference ~ table:first-of-type td:nth-child(-n+3) code {
+  white-space: nowrap;
+  word-break: normal;
+}
+
 .md-header {
   background: var(--md-default-bg-color);
   border-bottom: 1px solid var(--kr-line);
