@@ -108,7 +108,7 @@
    <span class="t-cyan">Fix:</span> Run keenrule fix --pin-actions to pin a 40-char commit SHA # v4
 2. <span class="t-err">ERROR KEEN009</span> <span class="t-dim">(diff-coverage)</span> src/payments.ts:42 <span class="t-dim">[25%&lt;80%]</span>
    <span class="t-cyan">Fix:</span> Add tests executing lines 42, 43, 45 before tagging release
-<span class="t-dim"># CI gate: uses: michaelbrewer/keenrule@739397c557992cb3a64a59a794fc801be22b37fd # v0.6.1</span>`,
+<span class="t-dim"># CI gate: uses: michaelbrewer/keenrule@2f2de319fba5a49161b18b75c6e54e67f491847c # v0.6.2</span>`,
       },
       pass: {
         badge: "READY · 298 ms",
