@@ -55,7 +55,7 @@ fn strip_for_references_ex(src: &str, style: CommentStyle, python_fstrings: bool
     let stripped = strip_inner(src, style, true, python_fstrings);
     let mut out = String::with_capacity(stripped.len());
     for (nc, st) in no_comments.lines().zip(stripped.lines()) {
-        let t = nc.trim_start();
+        let t = st.trim_start();
         if is_annotation_line(t) || t.starts_with("variable ") || t.starts_with("module ") {
             out.push_str(nc);
         } else {
@@ -70,9 +70,31 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
     let bytes = src.as_bytes();
     let len = bytes.len();
     let mut out = Vec::with_capacity(len);
+    let mut pending_heredoc: Option<HeredocSpan> = None;
     let mut i = 0;
 
     while i < len {
+        if let Some(hd) = pending_heredoc
+            && i >= hd.nl
+        {
+            if i == hd.nl {
+                out.push(b'\n');
+                i += 1;
+            }
+            while i < hd.end {
+                out.push(if bytes[i] == b'\n' {
+                    b'\n'
+                } else if blank_strings {
+                    b' '
+                } else {
+                    bytes[i]
+                });
+                i += 1;
+            }
+            pending_heredoc = None;
+            continue;
+        }
+
         let b = bytes[i];
         let next = if i + 1 < len { bytes[i + 1] } else { 0 };
 
@@ -129,6 +151,61 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
                 i += 1;
             }
             continue;
+        }
+
+        // Bash/Ruby heredocs: <<EOF, <<-EOF, <<'EOF', <<"EOF", <<\EOF
+        if style == CommentStyle::Hash
+            && pending_heredoc.is_none()
+            && b == b'<'
+            && next == b'<'
+            && let Some(hd) = parse_heredoc(bytes, i)
+        {
+            if blank_strings {
+                out.push(b'<');
+                out.push(b'<');
+                out.resize(out.len() + (hd.tok_end - i - 2), b' ');
+            } else {
+                out.extend_from_slice(&bytes[i..hd.tok_end]);
+            }
+            pending_heredoc = Some(hd);
+            i = hd.tok_end;
+            continue;
+        }
+
+        // Shell backslash-escaped quotes/backticks outside strings (e.g. \`cmd\`, \", \')
+        if style == CommentStyle::Hash
+            && b == b'\\'
+            && i + 1 < len
+            && matches!(next, b'`' | b'\'' | b'"' | b'\\')
+        {
+            out.push(if blank_strings { b' ' } else { b });
+            out.push(if blank_strings { b' ' } else { next });
+            i += 2;
+            continue;
+        }
+
+        // PowerShell here-strings: @"...\n"@ and @'...\n'@
+        if style == CommentStyle::Hash
+            && b == b'@'
+            && (next == b'"' || next == b'\'')
+            && i + 2 < len
+            && (bytes[i + 2] == b'\n'
+                || (bytes[i + 2] == b'\r' && i + 3 < len && bytes[i + 3] == b'\n'))
+        {
+            let nl = if bytes[i + 2] == b'\r' { i + 3 } else { i + 2 };
+            if let Some(end) = find_heredoc_end(bytes, nl + 1, &[next, b'@'], false) {
+                for &c in &bytes[i..end] {
+                    out.push(if c == b'\n' {
+                        b'\n'
+                    } else if blank_strings {
+                        b' '
+                    } else {
+                        c
+                    });
+                }
+                i = end;
+                continue;
+            }
         }
 
         // Python triple-quoted strings (""" or ''')
@@ -440,45 +517,12 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
                     } else {
                         (b'(', b')')
                     };
-                    out.push(b'$');
-                    out.push(open);
-                    i += 2;
-                    let mut depth = 1i32;
-                    while i < len && depth > 0 && bytes[i] != b'\n' {
-                        let ec = bytes[i];
-                        if ec == open {
-                            depth += 1;
-                            out.push(ec);
-                            i += 1;
-                        } else if ec == close {
-                            depth -= 1;
-                            out.push(ec);
-                            i += 1;
-                        } else if ec == b'"' || ec == b'\'' {
-                            // Consume nested quoted strings inside `${regex(".../*$", ...)}` or `"$(fn "$arg")"`
-                            let eq = ec;
-                            out.push(eq);
-                            i += 1;
-                            while i < len && bytes[i] != b'\n' {
-                                if bytes[i] == b'\\' && i + 1 < len {
-                                    out.push(if blank_strings { b' ' } else { bytes[i] });
-                                    out.push(if blank_strings { b' ' } else { bytes[i + 1] });
-                                    i += 2;
-                                    continue;
-                                }
-                                if bytes[i] == eq {
-                                    out.push(eq);
-                                    i += 1;
-                                    break;
-                                }
-                                out.push(if blank_strings { b' ' } else { bytes[i] });
-                                i += 1;
-                            }
-                        } else {
-                            out.push(ec);
-                            i += 1;
-                        }
-                    }
+                    let mut ctx = InterpCtx {
+                        bytes,
+                        blank_strings,
+                        out: &mut out,
+                    };
+                    i = emit_dollar_interp(&mut ctx, i, open, close, 16);
                     continue;
                 }
                 if c == b'\\' && i + 1 < len {
@@ -524,6 +568,15 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
+#[inline]
+fn bump_ident(counts: &mut HashMap<String, usize>, ident: &str) {
+    if let Some(c) = counts.get_mut(ident) {
+        *c += 1;
+    } else {
+        counts.insert(ident.to_string(), 1);
+    }
+}
+
 /// Ultra-fast single-pass ASCII identifier counter (no regex in the hot loop).
 pub fn count_identifiers(stripped: &str, counts: &mut HashMap<String, usize>) {
     let bytes = stripped.as_bytes();
@@ -538,11 +591,24 @@ pub fn count_identifiers(stripped: &str, counts: &mut HashMap<String, usize>) {
             while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            let ident = &stripped[start..i];
-            if let Some(c) = counts.get_mut(ident) {
-                *c += 1;
-            } else {
-                counts.insert(ident.to_string(), 1);
+            let first_end = i;
+            bump_ident(counts, &stripped[start..first_end]);
+
+            // Also count hyphenated compound identifiers (e.g. PowerShell `Set-AdminPassword`)
+            // while keeping each individual segment counted so `a-b` subtraction is unaffected.
+            while i + 1 < len
+                && bytes[i] == b'-'
+                && (bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == b'_')
+            {
+                let seg_start = i + 1;
+                i = seg_start + 1;
+                while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                    i += 1;
+                }
+                bump_ident(counts, &stripped[seg_start..i]);
+            }
+            if i > first_end {
+                bump_ident(counts, &stripped[start..i]);
             }
         } else {
             i += 1;
@@ -591,7 +657,10 @@ pub fn extract_tests_with_helpers(
             update_python_scopes(&mut python_scopes, st_line);
         }
 
-        if is_annotation_line(trimmed) || annotation_paren_depth > 0 {
+        let inline_swift_after_ann = lang.id == "swift"
+            && annotation_paren_depth > 0
+            && extract_swift_func_name(line.trim(), annotation_paren_depth).is_some();
+        if (is_annotation_line(trimmed) || annotation_paren_depth > 0) && !inline_swift_after_ann {
             pending_annotations.push(line.trim().to_string());
             annotation_paren_depth =
                 (annotation_paren_depth + paren_delta(trimmed)).max(0);
@@ -601,7 +670,8 @@ pub fn extract_tests_with_helpers(
         let mut matched_name: Option<String> = None;
         let has_test_ann = pending_annotations
             .iter()
-            .any(|a| lang.is_test_annotation(a));
+            .any(|a| lang.is_test_annotation(a))
+            || lang.is_test_annotation(trimmed);
 
         // 1. Direct test function pattern match (e.g. def test_x, it("...", ...), func TestX, TEST(A, B))
         for re in &lang.test_fn_matchers {
@@ -638,9 +708,14 @@ pub fn extract_tests_with_helpers(
                     break;
                 }
             }
-            // Fallback for Kotlin/Java/C# signature spanning multiple lines or unusual return type
+            // Fallback for Swift/Kotlin/Java/C# signature spanning multiple lines or unusual return type
+            let fallback_src = if lang.id == "swift" || lang.id == "kotlin" {
+                line.trim()
+            } else {
+                trimmed
+            };
             if matched_name.is_none()
-                && let Some(name) = extract_fn_name_fallback(trimmed, &lang.id)
+                && let Some(name) = extract_fn_name_fallback(fallback_src, &lang.id)
             {
                 matched_name = Some(name);
             }
@@ -710,11 +785,9 @@ pub fn extract_tests_with_helpers(
             continue;
         }
 
-        // Clear annotations on non-annotation lines (unless it's a Kotlin/Java/C# modifier line)
-        if !trimmed.ends_with(')') && !is_annotation_line(trimmed) {
-            pending_annotations.clear();
-            annotation_paren_depth = 0;
-        }
+        // Clear pending annotations on non-annotation lines so they cannot leak into bodies.
+        pending_annotations.clear();
+        annotation_paren_depth = 0;
     }
 
     tests
@@ -799,10 +872,12 @@ pub fn extract_symbols_in(
         }
 
         let has_inline_ignore = raw_line.contains("hawk:ignore") || prev_raw.contains("hawk:ignore");
-        let is_test_ann = pending_annotations.iter().any(|a| lang.is_test_annotation(a));
+        let is_test_ann = pending_annotations.iter().any(|a| lang.is_test_annotation(a))
+            || lang.is_test_annotation(trimmed);
         let is_entry_ann = pending_annotations
             .iter()
-            .any(|a| lang.is_entrypoint_annotation(a));
+            .any(|a| lang.is_entrypoint_annotation(a))
+            || lang.is_entrypoint_annotation(trimmed);
 
         // Skip SQL trigger functions (`RETURNS TRIGGER`) and migration files (`migrations/`, `V1__...`)
         let is_sql_entrypoint = lang.id == "sql"
@@ -1232,9 +1307,80 @@ fn is_annotation_line(trimmed: &str) -> bool {
     if trimmed.starts_with("@test ") || trimmed.starts_with("@test\t") {
         return false;
     }
+    if trimmed.starts_with('@') && extract_swift_func_name(trimmed, 0).is_some() {
+        return false;
+    }
     trimmed.starts_with('@')
         || trimmed.starts_with("#[")
         || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+}
+
+/// Extracts the function name from a Swift `func <name>(` or `func <name><...>` declaration
+/// at paren depth 0, ignoring any `func` tokens nested inside attribute arguments like `@Test(...)`.
+fn extract_swift_func_name(trimmed: &str, init_paren_depth: i32) -> Option<String> {
+    let bytes = trimmed.as_bytes();
+    let len = bytes.len();
+    let mut depth = init_paren_depth;
+    let mut i = 0;
+
+    while i < len {
+        match bytes[i] {
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth = (depth - 1).max(0);
+                i += 1;
+            }
+            b'f' if depth == 0 && bytes[i..].starts_with(b"func") => {
+                let before_ok = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b')');
+                let after_kw = i + 4;
+                let after_ok = after_kw < len && matches!(bytes[after_kw], b' ' | b'\t');
+                if before_ok && after_ok {
+                    let mut j = after_kw;
+                    while j < len && matches!(bytes[j], b' ' | b'\t') {
+                        j += 1;
+                    }
+                    let (name, next_idx) = if j < len && bytes[j] == b'`' {
+                        let start = j + 1;
+                        let mut end = start;
+                        while end < len && bytes[end] != b'`' {
+                            end += 1;
+                        }
+                        if end < len && end > start {
+                            (&trimmed[start..end], end + 1)
+                        } else {
+                            i += 4;
+                            continue;
+                        }
+                    } else if j < len && (bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+                        let start = j;
+                        let mut end = j + 1;
+                        while end < len
+                            && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                        {
+                            end += 1;
+                        }
+                        (&trimmed[start..end], end)
+                    } else {
+                        i += 4;
+                        continue;
+                    };
+                    let mut k = next_idx;
+                    while k < len && matches!(bytes[k], b' ' | b'\t') {
+                        k += 1;
+                    }
+                    if k < len && (bytes[k] == b'(' || bytes[k] == b'<') {
+                        return Some(name.to_string());
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn extract_fn_name_fallback(trimmed: &str, lang_id: &str) -> Option<String> {
@@ -1262,9 +1408,26 @@ fn extract_fn_name_fallback(trimmed: &str, lang_id: &str) -> Option<String> {
             .collect();
         return if name.is_empty() { None } else { Some(name) };
     }
-    // Java / C# fallback: token right before `(`
-    let before_paren = trimmed.split('(').next()?.trim();
-    let last_tok = before_paren.split_whitespace().last()?;
+    if lang_id == "swift" {
+        return extract_swift_func_name(trimmed, 0);
+    }
+    // Java / C# / PHP fallback: `[modifiers] ReturnType methodName(`
+    let (before_paren, _) = trimmed.split_once('(')?;
+    let before_paren = before_paren.trim();
+    if before_paren.contains('=') || before_paren.contains(';') {
+        return None;
+    }
+    let mut toks = before_paren.split_whitespace();
+    let first_tok = toks.next()?;
+    let last_tok = toks.last()?;
+    if matches!(
+        first_tok,
+        "let" | "var" | "const" | "return" | "throw" | "new" | "if" | "else" | "for" | "while"
+            | "switch" | "catch" | "case" | "await" | "yield"
+    ) || last_tok.contains('.')
+    {
+        return None;
+    }
     let clean = last_tok.trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_');
     if !clean.is_empty() && clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         Some(clean.to_string())
@@ -1490,6 +1653,211 @@ fn python_fstring_at(bytes: &[u8], quote_idx: usize) -> bool {
     true
 }
 
+#[derive(Clone, Copy)]
+struct HeredocSpan {
+    tok_end: usize,
+    nl: usize,
+    end: usize,
+}
+
+struct InterpCtx<'a> {
+    bytes: &'a [u8],
+    blank_strings: bool,
+    out: &'a mut Vec<u8>,
+}
+
+/// Parses a shell heredoc introducer at `start` (`<<[-][ ]['|"|\][A-Za-z_][A-Za-z0-9_]*['|"]`)
+/// and returns a `HeredocSpan` only when preceded by a shell token boundary and matched by a
+/// closing delimiter line later in `bytes`.
+fn parse_heredoc(bytes: &[u8], start: usize) -> Option<HeredocSpan> {
+    let len = bytes.len();
+    if start + 2 >= len || bytes[start] != b'<' || bytes[start + 1] != b'<' {
+        return None;
+    }
+    if (start > 0 && bytes[start - 1] == b'<') || bytes[start + 2] == b'<' {
+        return None;
+    }
+    // Require a shell redirection boundary before `<<` (prevents Ruby `arr<<"end"` and Python `1<<mask`).
+    let before_ok = start == 0
+        || matches!(
+            bytes[start - 1],
+            b' ' | b'\t' | b';' | b'|' | b'&' | b'(' | b'\n'
+        );
+    if !before_ok {
+        return None;
+    }
+    let mut j = start + 2;
+    let strip_tabs = bytes[j] == b'-';
+    if strip_tabs {
+        j += 1;
+    }
+    while j < len && matches!(bytes[j], b' ' | b'\t') {
+        j += 1;
+    }
+    if j >= len {
+        return None;
+    }
+    let quote = match bytes[j] {
+        b'\'' | b'"' => {
+            let q = bytes[j];
+            j += 1;
+            Some(q)
+        }
+        b'\\' => {
+            j += 1;
+            None
+        }
+        _ => None,
+    };
+    if j >= len || !(bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+        return None;
+    }
+    let delim_start = j;
+    j += 1;
+    while j < len && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+        j += 1;
+    }
+    let delim = &bytes[delim_start..j];
+    // Never treat Ruby's `end` keyword as a shell heredoc delimiter.
+    if delim == b"end" {
+        return None;
+    }
+    if let Some(q) = quote {
+        if j >= len || bytes[j] != q {
+            return None;
+        }
+        j += 1;
+    }
+    let tok_end = j;
+    if tok_end < len
+        && !matches!(
+            bytes[tok_end],
+            b'\n' | b'\r' | b' ' | b'\t' | b';' | b'|' | b'&' | b'>' | b'<' | b')' | b'#'
+        )
+    {
+        return None;
+    }
+    let nl = bytes[tok_end..].iter().position(|&c| c == b'\n')? + tok_end;
+    let end = find_heredoc_end(bytes, nl + 1, delim, strip_tabs)?;
+    Some(HeredocSpan { tok_end, nl, end })
+}
+
+fn find_heredoc_end(bytes: &[u8], mut pos: usize, delim: &[u8], strip_tabs: bool) -> Option<usize> {
+    let len = bytes.len();
+    while pos < len {
+        let line_end = bytes[pos..]
+            .iter()
+            .position(|&c| c == b'\n')
+            .map_or(len, |p| pos + p);
+        let mut content = &bytes[pos..line_end];
+        if content.last() == Some(&b'\r') {
+            content = &content[..content.len() - 1];
+        }
+        if strip_tabs {
+            while content.first() == Some(&b'\t') {
+                content = &content[1..];
+            }
+        }
+        if content == delim {
+            return Some(line_end);
+        }
+        pos = if line_end < len { line_end + 1 } else { len };
+    }
+    None
+}
+
+fn emit_dollar_interp(
+    ctx: &mut InterpCtx<'_>,
+    start: usize,
+    open: u8,
+    close: u8,
+    depth_limit: usize,
+) -> usize {
+    let bytes = ctx.bytes;
+    let len = bytes.len();
+    ctx.out.push(b'$');
+    ctx.out.push(open);
+    let mut i = start + 2;
+    let mut depth = 1i32;
+    while i < len && depth > 0 && bytes[i] != b'\n' {
+        let ec = bytes[i];
+        if ec == b'\\' && i + 1 < len && bytes[i + 1] != b'\n' {
+            ctx.out.push(ec);
+            ctx.out.push(bytes[i + 1]);
+            i += 2;
+        } else if ec == open {
+            depth += 1;
+            ctx.out.push(ec);
+            i += 1;
+        } else if ec == close {
+            depth -= 1;
+            ctx.out.push(ec);
+            i += 1;
+        } else if ec == b'"' {
+            i = emit_nested_double_quote(ctx, i, depth_limit);
+        } else if ec == b'\'' {
+            ctx.out.push(b'\'');
+            i += 1;
+            while i < len && bytes[i] != b'\n' {
+                if bytes[i] == b'\\' && i + 1 < len && bytes[i + 1] != b'\n' {
+                    ctx.out.push(if ctx.blank_strings { b' ' } else { bytes[i] });
+                    ctx.out.push(if ctx.blank_strings { b' ' } else { bytes[i + 1] });
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'\'' {
+                    ctx.out.push(b'\'');
+                    i += 1;
+                    break;
+                }
+                ctx.out.push(if ctx.blank_strings { b' ' } else { bytes[i] });
+                i += 1;
+            }
+        } else {
+            ctx.out.push(ec);
+            i += 1;
+        }
+    }
+    i
+}
+
+fn emit_nested_double_quote(ctx: &mut InterpCtx<'_>, start: usize, depth_limit: usize) -> usize {
+    let bytes = ctx.bytes;
+    let len = bytes.len();
+    ctx.out.push(b'"');
+    let mut i = start + 1;
+    while i < len && bytes[i] != b'\n' {
+        let c = bytes[i];
+        if c == b'\\' && i + 1 < len && bytes[i + 1] != b'\n' {
+            ctx.out.push(if ctx.blank_strings { b' ' } else { c });
+            ctx.out.push(if ctx.blank_strings { b' ' } else { bytes[i + 1] });
+            i += 2;
+            continue;
+        }
+        if depth_limit > 0
+            && c == b'$'
+            && i + 1 < len
+            && (bytes[i + 1] == b'(' || bytes[i + 1] == b'{')
+        {
+            let (open, close) = if bytes[i + 1] == b'{' {
+                (b'{', b'}')
+            } else {
+                (b'(', b')')
+            };
+            i = emit_dollar_interp(ctx, i, open, close, depth_limit - 1);
+            continue;
+        }
+        if c == b'"' {
+            ctx.out.push(b'"');
+            i += 1;
+            break;
+        }
+        ctx.out.push(if ctx.blank_strings { b' ' } else { c });
+        i += 1;
+    }
+    i
+}
+
 fn emit_python_fstring_expr(
     bytes: &[u8],
     start: usize,
@@ -1690,5 +2058,222 @@ fn sample() {
         assert!(stripped.contains("assert_eq!"));
         assert_eq!(stripped.bytes().filter(|&b| b == b'{').count(), 1);
         assert_eq!(stripped.bytes().filter(|&b| b == b'}').count(), 1);
+    }
+
+    #[test]
+    fn count_identifiers_tracks_hyphenated_powershell_and_preserves_subtraction() {
+        let src = r#"
+function Set-AdminPassword {
+    Get-DiagnosticError
+    Get-VirtualDisplayDriverRequired
+}
+Set-AdminPassword -Force
+let diff = a-b;
+let prev = x-1;
+"#;
+        let mut counts = HashMap::new();
+        count_identifiers(src, &mut counts);
+        assert_eq!(counts.get("Set-AdminPassword").copied(), Some(2));
+        assert_eq!(counts.get("Get-DiagnosticError").copied(), Some(1));
+        assert_eq!(
+            counts.get("Get-VirtualDisplayDriverRequired").copied(),
+            Some(1)
+        );
+        assert_eq!(counts.get("Set").copied(), Some(2));
+        assert_eq!(counts.get("AdminPassword").copied(), Some(2));
+        assert_eq!(counts.get("a").copied(), Some(1));
+        assert_eq!(counts.get("b").copied(), Some(1));
+        assert_eq!(counts.get("x").copied(), Some(1));
+        assert_eq!(counts.get("x-1").copied(), None);
+    }
+
+    #[test]
+    fn swift_testing_inline_and_multiline_test_annotations() {
+        let cfg = crate::config::Config::default();
+        let registry = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let lang = registry
+            .for_path(std::path::Path::new("Tests/LinkTests.swift"))
+            .unwrap();
+        let src = r#"
+import Testing
+import Foundation
+
+struct LinkTests {
+    @Test func allowsFragmentLinks() {
+        let target = URL(fileURLWithPath: "/tmp/guide.md")
+        #expect(target.path == "/tmp/guide.md")
+    }
+
+    @Test("handles query params") func allowsQueryLinks() async throws {
+        let target = URL(fileURLWithPath: "/tmp/query.md")
+        #expect(target.lastPathComponent == "query.md")
+    }
+
+    @Test(.tags(.links)) private func taggedLinks() {
+        #require(1 + 1 == 2)
+    }
+
+    @Test(.disabled("wip")) func skippedLink() {
+        let target = URL(fileURLWithPath: "/tmp/skip.md")
+    }
+
+    @Test
+    func multilineAttr() {
+        let target = URL(fileURLWithPath: "/tmp/multi.md")
+        #expect(target.isFileURL)
+    }
+
+    @Test("with description")
+    func multilineDesc() async throws {
+        #expect(2 * 2 == 4)
+    }
+}
+"#;
+        let tests = extract_tests(src, lang);
+        let names: Vec<&str> = tests.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "allowsFragmentLinks",
+                "allowsQueryLinks",
+                "taggedLinks",
+                "skippedLink",
+                "multilineAttr",
+                "multilineDesc",
+            ],
+            "unexpected Swift tests extracted: {tests:?}"
+        );
+        assert!(tests[0].has_assertion);
+        assert!(tests[1].has_assertion);
+        assert!(tests[2].has_assertion);
+        assert!(tests[3].skipped);
+        assert!(tests[4].has_assertion);
+        assert!(tests[5].has_assertion);
+
+        // Pending @Test must never attach to a non-function call like `let x = URL(...)`
+        let orphan = "@Test\nlet target = URL(fileURLWithPath: \"/tmp/orphan.md\")\n";
+        assert!(extract_tests(orphan, lang).is_empty());
+    }
+
+    #[test]
+    fn bash_heredoc_and_escaped_backticks_preserve_following_calls() {
+        let src = concat!(
+            "repair_plan() {\n",
+            "  echo ok\n",
+            "}\n",
+            "cat <<SQL\n",
+            "\\`supabase migration repair --status applied 20240101\\`\n",
+            "SELECT 1;\n",
+            "SQL\n",
+            "repair_plan\n",
+            "cat <<-EOF | header_fn\n",
+            "\tindented body\n",
+            "\tEOF\n",
+            "after_tab_heredoc\n",
+            "cat <<'QUOTED'\n",
+            "don't break on `backticks` or \"quotes\n",
+            "QUOTED\n",
+            "after_quoted_heredoc\n",
+            "echo \\`standalone_escaped\\`\n",
+            "after_escaped_backtick\n",
+            "grep x <<<HERE\n",
+            "after_herestring\n",
+            "HERE\n",
+        );
+        let stripped = strip_comments_and_strings(src, CommentStyle::Hash);
+        assert_eq!(src.lines().count(), stripped.lines().count());
+        let mut counts = HashMap::new();
+        count_identifiers(&stripped, &mut counts);
+        assert_eq!(counts.get("repair_plan").copied(), Some(2));
+        assert_eq!(counts.get("supabase").copied(), None);
+        assert_eq!(counts.get("header_fn").copied(), Some(1));
+        assert_eq!(counts.get("after_tab_heredoc").copied(), Some(1));
+        assert_eq!(counts.get("after_quoted_heredoc").copied(), Some(1));
+        assert_eq!(counts.get("after_escaped_backtick").copied(), Some(1));
+        assert_eq!(counts.get("after_herestring").copied(), Some(1));
+    }
+
+    #[test]
+    fn python_left_shift_and_ruby_append_are_not_heredocs() {
+        let py = "def shift(mask, bits):\n    x = 1 << mask\n    y = 1<<bits\n    return x + y\n";
+        let py_stripped = strip_comments_and_strings(py, CommentStyle::Hash);
+        let mut py_counts = HashMap::new();
+        count_identifiers(&py_stripped, &mut py_counts);
+        assert_eq!(py_counts.get("mask").copied(), Some(2));
+        assert_eq!(py_counts.get("bits").copied(), Some(2));
+        assert_eq!(py_counts.get("x").copied(), Some(2));
+        assert_eq!(py_counts.get("y").copied(), Some(2));
+
+        let rb = "def build\n  arr = []\n  arr << \"end\"\n  helper_call\nend\n";
+        let rb_stripped = strip_comments_and_strings(rb, CommentStyle::Hash);
+        let mut rb_counts = HashMap::new();
+        count_identifiers(&rb_stripped, &mut rb_counts);
+        assert_eq!(rb_counts.get("helper_call").copied(), Some(1));
+    }
+
+    #[test]
+    fn bash_nested_command_substitution_in_double_quotes_preserves_calls() {
+        let src = r#"
+project_root() {
+  git rev-parse --show-toplevel
+}
+PROJECT_ROOT="$(cd "$DIR" && realpath "$(project_root)")"
+echo "\$(escaped_call)"
+"#;
+        let stripped = strip_comments_and_strings(src, CommentStyle::Hash);
+        let mut counts = HashMap::new();
+        count_identifiers(&stripped, &mut counts);
+        assert_eq!(counts.get("project_root").copied(), Some(2));
+        assert_eq!(counts.get("escaped_call").copied(), None);
+    }
+
+    #[test]
+    fn powershell_herestring_with_backticks_preserves_following_calls() {
+        let src = concat!(
+            "function Write-SamplerError { param($e) }\n",
+            "$command = @\"\n",
+            "`$ErrorActionPreference = 'Stop'\n",
+            "@{ type = `$_.Exception }\n",
+            "\"@\n",
+            "Write-SamplerError $err\n",
+        );
+        let stripped = strip_comments_and_strings(src, CommentStyle::Hash);
+        assert_eq!(src.lines().count(), stripped.lines().count());
+        let mut counts = HashMap::new();
+        count_identifiers(&stripped, &mut counts);
+        assert_eq!(counts.get("Write-SamplerError").copied(), Some(2));
+    }
+
+    #[test]
+    fn code_review_edge_cases_swift_backtick_spaced_heredoc_and_ruby_unspaced() {
+        let cfg = crate::config::Config::default();
+        let reg = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let swift = reg
+            .for_path(std::path::Path::new("Tests/BacktickTests.swift"))
+            .unwrap();
+        let swift_src = "@Test func `handles backtick names`() {\n    #expect(1 == 1)\n}\n";
+        let tests = extract_tests(swift_src, swift);
+        assert_eq!(tests.len(), 1);
+        assert_eq!(tests[0].name, "handles backtick names");
+
+        // Spaced Bash heredoc works, while unspaced Ruby `arr<<"end"` and Python `1<<mask` do not blank code.
+        let bash = "cat << 'SQL'\n\\`ignored\\`\nSQL\nkept_call\n";
+        let bash_s = strip_comments_and_strings(bash, CommentStyle::Hash);
+        let mut bc = HashMap::new();
+        count_identifiers(&bash_s, &mut bc);
+        assert_eq!(bc.get("kept_call").copied(), Some(1));
+        assert_eq!(bc.get("ignored").copied(), None);
+
+        let rb = "def f(arr)\n  arr<<\"end\"\n  kept_rb\nend\n";
+        let rb_s = strip_comments_and_strings(rb, CommentStyle::Hash);
+        let mut rc = HashMap::new();
+        count_identifiers(&rb_s, &mut rc);
+        assert_eq!(rc.get("kept_rb").copied(), Some(1));
+
+        let py = "def f(mask):\n    v = 1<<mask\n    kept_py(v)\n    \"\"\"\nmask\n    \"\"\"\n";
+        let py_s = strip_comments_and_strings(py, CommentStyle::Hash);
+        let mut pc = HashMap::new();
+        count_identifiers(&py_s, &mut pc);
+        assert_eq!(pc.get("kept_py").copied(), Some(1));
     }
 }
