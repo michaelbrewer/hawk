@@ -1,4 +1,4 @@
-//! `HAWK022`: over-mocked tests — mocking the module under test, and a mock-to-assertion ratio.
+//! `KEEN022`: over-mocked tests — mocking the module under test, and a mock-to-assertion ratio.
 
 use crate::lang::LanguageSpec;
 use crate::parse;
@@ -9,7 +9,7 @@ use regex::Regex;
 use std::path::Path;
 use std::sync::OnceLock;
 
-pub const RULE_CODE: &str = "HAWK022";
+pub const RULE_CODE: &str = "KEEN022";
 pub const CHECK_NAME: &str = "over-mocking";
 
 const MIN_MOCKS_FOR_RATIO: usize = 4;
@@ -619,7 +619,7 @@ test('x', () => { run(); });\n";
     fn mock_ratio_reports_first_newly_added_mock_line() {
         let registry = registry();
         let src = concat!(
-            "jest.mock('./a'); // hawk:ignore\n",
+            "jest.mock('./a'); // keenrule:ignore\n",
             "jest.mock('./b');\n",
             "jest.mock('./c');\n",
             "jest.mock('./d');\n",

@@ -72,7 +72,7 @@ impl LanguageRegistry {
     pub fn build(cfg: &Config) -> Result<Self, String> {
         let mut specs = builtin_languages()?;
 
-        // Apply framework extensions from .hawk.toml
+        // Apply framework extensions from .keenrule.toml
         for (lang_id, ov) in &cfg.frameworks {
             if let Some(spec) = specs.iter_mut().find(|s| s.id == *lang_id) {
                 spec.entrypoint_annotations
@@ -88,7 +88,7 @@ impl LanguageRegistry {
             }
         }
 
-        // Load user-defined declarative language plugins from .hawk.toml
+        // Load user-defined declarative language plugins from .keenrule.toml
         for custom in &cfg.custom_languages {
             specs.push(from_custom(custom)?);
         }

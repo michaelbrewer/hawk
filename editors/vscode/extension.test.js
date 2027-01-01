@@ -25,7 +25,7 @@ function loadExtension(options = {}) {
           ? options.workspaceFolders
           : [{ uri: { fsPath: "/repo" } }],
       getConfiguration(section) {
-        assert.equal(section, "hawk");
+        assert.equal(section, "keenrule");
         return {
           get(key, fallback) {
             assert.equal(key, "binaryPath");
@@ -118,20 +118,20 @@ function loadExtension(options = {}) {
   }
 }
 
-test("activate spawns hawk lsp with configured binaryPath and deactivate stops client", async () => {
-  const { ext, state } = loadExtension({ binaryPath: "/custom/hawk" });
+test("activate spawns keenrule lsp with configured binaryPath and deactivate stops client", async () => {
+  const { ext, state } = loadExtension({ binaryPath: "/custom/keenrule" });
   const context = { subscriptions: [] };
 
   assert.equal(await ext.activate(context), "started");
   assert.equal(state.started, 1);
   assert.deepEqual(state.clientArgs, {
-    id: "hawk",
-    name: "Hawk Language Server",
-    serverOptions: { command: "/custom/hawk", args: ["lsp"] },
+    id: "keenrule",
+    name: "Keenrule Language Server",
+    serverOptions: { command: "/custom/keenrule", args: ["lsp"] },
     clientOptions: { documentSelector: [{ scheme: "file" }] },
   });
-  assert.equal(state.commands.has("hawk.checkWorkspace"), true);
-  assert.equal(state.commands.has("hawk.copyFixPrompt"), true);
+  assert.equal(state.commands.has("keenrule.checkWorkspace"), true);
+  assert.equal(state.commands.has("keenrule.copyFixPrompt"), true);
   assert.equal(context.subscriptions.length, 2);
 
   assert.equal(await ext.deactivate(), "stopped");
@@ -146,13 +146,13 @@ test("formatFixPrompts handles empty input and formats numbered Agent Fix Prompt
 
   const formatted = ext.formatFixPrompts("/repo/app.js", [
     {
-      code: "HAWK004",
+      code: "KEEN004",
       severity: 0,
       range: { start: { line: 9, character: 0 } },
       message: "Empty catch block.\nFix: Rethrow or handle the error.",
     },
     {
-      code: { value: "HAWK006" },
+      code: { value: "KEEN006" },
       severity: 1,
       range: { start: { line: 24, character: 0 } },
       message: "Unused function helper.",
@@ -165,17 +165,17 @@ test("formatFixPrompts handles empty input and formats numbered Agent Fix Prompt
   assert.equal(
     formatted,
     [
-      "Fix the following Hawk guardrail findings in /repo/app.js:",
+      "Fix the following Keenrule guardrail findings in /repo/app.js:",
       "",
-      "1. [HAWK004] (error) Line 10: Empty catch block.",
+      "1. [KEEN004] (error) Line 10: Empty catch block.",
       "   Fix: Rethrow or handle the error.",
-      "2. [HAWK006] (warning) Line 25: Unused function helper.",
+      "2. [KEEN006] (warning) Line 25: Unused function helper.",
       "3. Line 1: Generic guardrail note.",
     ].join("\n")
   );
 });
 
-test("hawk.copyFixPrompt filters hawk diagnostics, writes clipboard, and notifies user", async () => {
+test("keenrule.copyFixPrompt filters keenrule diagnostics, writes clipboard, and notifies user", async () => {
   const { ext, state } = loadExtension({
     diagnostics: [
       {
@@ -186,15 +186,15 @@ test("hawk.copyFixPrompt filters hawk diagnostics, writes clipboard, and notifie
         message: "Ignore me.",
       },
       {
-        source: "hawk",
-        code: "HAWK007",
+        source: "keenrule",
+        code: "KEEN007",
         severity: 0,
         range: { start: { line: 4 } },
         message: "Hardcoded secret.\nFix: Move to environment variable.",
       },
       {
-        source: "hawk",
-        code: "HAWK006",
+        source: "keenrule",
+        code: "KEEN006",
         severity: 1,
         range: { start: { line: 11 } },
         message: "Unused export.",
@@ -203,50 +203,50 @@ test("hawk.copyFixPrompt filters hawk diagnostics, writes clipboard, and notifie
   });
 
   await ext.activate({ subscriptions: [] });
-  await state.commands.get("hawk.copyFixPrompt")();
+  await state.commands.get("keenrule.copyFixPrompt")();
 
   assert.equal(
     state.clipboardText,
     [
-      "Fix the following Hawk guardrail findings in /repo/app.js:",
+      "Fix the following Keenrule guardrail findings in /repo/app.js:",
       "",
-      "1. [HAWK007] (error) Line 5: Hardcoded secret.",
+      "1. [KEEN007] (error) Line 5: Hardcoded secret.",
       "   Fix: Move to environment variable.",
-      "2. [HAWK006] (warning) Line 12: Unused export.",
+      "2. [KEEN006] (warning) Line 12: Unused export.",
     ].join("\n")
   );
   assert.deepEqual(state.infoMessages, [
-    "Hawk: Copied 2 agent fix prompt(s) to clipboard.",
+    "Keenrule: Copied 2 agent fix prompt(s) to clipboard.",
   ]);
 });
 
-test("hawk.copyFixPrompt notifies without touching clipboard when empty or no editor", async () => {
+test("keenrule.copyFixPrompt notifies without touching clipboard when empty or no editor", async () => {
   const empty = loadExtension({
-    diagnostics: [{ source: "eslint", message: "Not hawk." }],
+    diagnostics: [{ source: "eslint", message: "Not keenrule." }],
   });
   await empty.ext.activate({ subscriptions: [] });
-  await empty.state.commands.get("hawk.copyFixPrompt")();
+  await empty.state.commands.get("keenrule.copyFixPrompt")();
   assert.equal(empty.state.clipboardText, null);
   assert.deepEqual(empty.state.infoMessages, [
-    "Hawk: No guardrail diagnostics found for the active file.",
+    "Keenrule: No guardrail diagnostics found for the active file.",
   ]);
 
   const noEditor = loadExtension({ activeTextEditor: null });
   await noEditor.ext.activate({ subscriptions: [] });
-  await noEditor.state.commands.get("hawk.copyFixPrompt")();
+  await noEditor.state.commands.get("keenrule.copyFixPrompt")();
   assert.equal(noEditor.state.clipboardText, null);
   assert.deepEqual(noEditor.state.infoMessages, [
-    "Hawk: No active file editor.",
+    "Keenrule: No active file editor.",
   ]);
 });
 
-test("hawk.checkWorkspace runs argv-only execFile and summarizes clean and failing reports", async () => {
-  const clean = loadExtension({ binaryPath: "/opt/hawk" });
+test("keenrule.checkWorkspace runs argv-only execFile and summarizes clean and failing reports", async () => {
+  const clean = loadExtension({ binaryPath: "/opt/keenrule" });
   await clean.ext.activate({ subscriptions: [] });
-  await clean.state.commands.get("hawk.checkWorkspace")();
+  await clean.state.commands.get("keenrule.checkWorkspace")();
 
   assert.equal(clean.state.execFileCalls.length, 1);
-  assert.equal(clean.state.execFileCalls[0].command, "/opt/hawk");
+  assert.equal(clean.state.execFileCalls[0].command, "/opt/keenrule");
   assert.deepEqual(clean.state.execFileCalls[0].args, [
     "check",
     "--format",
@@ -254,12 +254,12 @@ test("hawk.checkWorkspace runs argv-only execFile and summarizes clean and faili
     "/repo",
   ]);
   assert.deepEqual(clean.state.infoMessages, [
-    "Hawk: 0 error(s), 0 warning(s) in 42ms.",
+    "Keenrule: 0 error(s), 0 warning(s) in 42ms.",
   ]);
   assert.deepEqual(clean.state.warningMessages, []);
 
   const failing = loadExtension({
-    binaryPath: "/opt/hawk",
+    binaryPath: "/opt/keenrule",
     execFileImpl(_cmd, _args, _opts, cb) {
       const err = new Error("exit status 1");
       err.code = 1;
@@ -275,27 +275,27 @@ test("hawk.checkWorkspace runs argv-only execFile and summarizes clean and faili
     },
   });
   await failing.ext.activate({ subscriptions: [] });
-  await failing.state.commands.get("hawk.checkWorkspace")();
+  await failing.state.commands.get("keenrule.checkWorkspace")();
 
   assert.deepEqual(failing.state.warningMessages, [
-    "Hawk: 2 error(s), 1 warning(s) in 88ms.",
+    "Keenrule: 2 error(s), 1 warning(s) in 88ms.",
   ]);
   assert.deepEqual(failing.state.errorMessages, []);
 });
 
-test("hawk.checkWorkspace handles missing binary, invalid output, and missing workspace", async () => {
+test("keenrule.checkWorkspace handles missing binary, invalid output, and missing workspace", async () => {
   const missing = loadExtension({
-    binaryPath: "/missing/hawk",
+    binaryPath: "/missing/keenrule",
     execFileImpl(_cmd, _args, _opts, cb) {
-      const err = new Error("spawn /missing/hawk ENOENT");
+      const err = new Error("spawn /missing/keenrule ENOENT");
       err.code = "ENOENT";
       cb(err, "", "");
     },
   });
   await missing.ext.activate({ subscriptions: [] });
-  await missing.state.commands.get("hawk.checkWorkspace")();
+  await missing.state.commands.get("keenrule.checkWorkspace")();
   assert.deepEqual(missing.state.errorMessages, [
-    "Hawk binary not found: /missing/hawk. Check the hawk.binaryPath setting.",
+    "Keenrule binary not found: /missing/keenrule. Check the keenrule.binaryPath setting.",
   ]);
 
   const badJson = loadExtension({
@@ -304,16 +304,16 @@ test("hawk.checkWorkspace handles missing binary, invalid output, and missing wo
     },
   });
   await badJson.ext.activate({ subscriptions: [] });
-  await badJson.state.commands.get("hawk.checkWorkspace")();
+  await badJson.state.commands.get("keenrule.checkWorkspace")();
   assert.deepEqual(badJson.state.errorMessages, [
-    "Hawk check failed: stderr detail",
+    "Keenrule check failed: stderr detail",
   ]);
 
   const noWorkspace = loadExtension({ workspaceFolders: [] });
   await noWorkspace.ext.activate({ subscriptions: [] });
-  await noWorkspace.state.commands.get("hawk.checkWorkspace")();
+  await noWorkspace.state.commands.get("keenrule.checkWorkspace")();
   assert.equal(noWorkspace.state.execFileCalls.length, 0);
   assert.deepEqual(noWorkspace.state.warningMessages, [
-    "Hawk: Open a workspace folder to run a guardrail check.",
+    "Keenrule: Open a workspace folder to run a guardrail check.",
   ]);
 });

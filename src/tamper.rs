@@ -11,16 +11,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-pub const RULE_CODE: &str = "HAWK010";
+pub const RULE_CODE: &str = "KEEN010";
 pub const CHECK_NAME: &str = "tamper-detection";
 
-const HAWK_WORKFLOW_MARKERS: &[&str] = &[
-    "hawk check",
-    "hawk hook-",
-    "hawk hook-stop",
-    "hawk hook-pretool",
-    "michaelbrewer/hawk",
-    "hawk-guardrail",
+const KEENRULE_WORKFLOW_MARKERS: &[&str] = &[
+    "keenrule check",
+    "keenrule hook-",
+    "michaelbrewer/keenrule",
+    "keenrule-guardrail",
 ];
 
 /// Snapshot of the base revision used so working-tree weakenings cannot hide findings.
@@ -35,7 +33,7 @@ pub struct BaseSnapshot {
     staged: bool,
 }
 
-/// Load `.hawk.toml` / baseline from `base_ref` when the scan is inside a git repo.
+/// Load `.keenrule.toml` / baseline from `base_ref` when the scan is inside a git repo.
 pub fn load_base_snapshot(
     root: &Path,
     base_ref: &str,
@@ -60,7 +58,7 @@ pub fn load_base_snapshot(
         .baseline_file
         .clone()
         .or_else(|| config.policy.baseline_file.clone())
-        .unwrap_or_else(|| ".hawk-baseline.json".to_string());
+        .unwrap_or_else(|| ".keenrule-baseline.json".to_string());
     let baseline_git_path = to_git_path(root, &git_root, &baseline_rel);
     let baseline = git::file_at_ref(&git_root, base_ref, &baseline_git_path)
         .and_then(|raw| serde_json::from_str(&raw).ok());
@@ -134,7 +132,7 @@ pub fn enforcement_config(base: &Config, current: &Config) -> Config {
         .cloned()
         .collect();
     out.policy = enforcement_policy(&base.policy, &current.policy);
-    // Keep base framework/custom-language recognition so new entrypoints cannot hide HAWK006.
+    // Keep base framework/custom-language recognition so new entrypoints cannot hide KEEN006.
     out.frameworks = base.frameworks.clone();
     out.custom_languages = base.custom_languages.clone();
     out
@@ -234,7 +232,7 @@ pub fn scan_tamper(
     out
 }
 
-pub fn apply_hawk010_level(findings: &mut Vec<Finding>, base_policy: &PolicyConfig) {
+pub fn apply_keen010_level(findings: &mut Vec<Finding>, base_policy: &PolicyConfig) {
     let level = base_policy
         .rules
         .get(RULE_CODE)
@@ -249,7 +247,7 @@ pub fn apply_hawk010_level(findings: &mut Vec<Finding>, base_policy: &PolicyConf
             }
         }
         RuleLevel::Error => {
-            // Keep warning-level HAWK010 findings (ordinary inline suppressions) as warnings.
+            // Keep warning-level KEEN010 findings (ordinary inline suppressions) as warnings.
             for f in findings.iter_mut().filter(|f| f.code == RULE_CODE) {
                 if f.severity != Severity::Warning {
                     f.severity = Severity::Error;
@@ -446,12 +444,12 @@ fn diff_config(base: &Config, current: &Config, config_path: &str) -> Vec<Findin
         .policy
         .baseline_file
         .as_deref()
-        .unwrap_or(".hawk-baseline.json");
+        .unwrap_or(".keenrule-baseline.json");
     let current_baseline = current
         .policy
         .baseline_file
         .as_deref()
-        .unwrap_or(".hawk-baseline.json");
+        .unwrap_or(".keenrule-baseline.json");
     if normalize_ignore(base_baseline) != normalize_ignore(current_baseline) {
         findings.push(finding(
             config_path,
@@ -572,7 +570,7 @@ fn diff_baseline(
                 "Baseline `{}` is not valid JSON after this change",
                 snapshot.baseline_git_path
             ),
-            "Restore a valid `.hawk-baseline.json` produced by `hawk baseline`.".to_string(),
+            "Restore a valid `.keenrule-baseline.json` produced by `keenrule baseline`.".to_string(),
             Severity::Error,
         )];
     };
@@ -600,7 +598,7 @@ fn diff_baseline(
                     "Baseline added {} finding in changed file `{}` — new violations cannot be ratcheted away in the same diff",
                     entry.code, entry.file
                 ),
-                "Remove the new baseline entry and fix the underlying finding. Run `hawk baseline` only on a clean tree of legacy debt.".to_string(),
+                "Remove the new baseline entry and fix the underlying finding. Run `keenrule baseline` only on a clean tree of legacy debt.".to_string(),
                 Severity::Error,
             ));
         }
@@ -653,14 +651,14 @@ fn diff_ignores_and_hooks(
             FileStatus::Deleted => {
                 if is_hook_or_workflow_path(&git_path)
                     && let Some(old) = git::file_at_ref(git_root, base_ref, &git_path)
-                    && file_runs_hawk(&git_path, &old)
+                    && file_runs_keenrule(&git_path, &old)
                 {
                     findings.push(finding(
                         &rel,
                         1,
-                        "hawk-runner-deleted",
-                        format!("Hawk runner `{rel}` was deleted"),
-                        format!("Restore `{rel}` so Hawk continues to run in hooks or CI."),
+                        "keenrule-runner-deleted",
+                        format!("Keenrule runner `{rel}` was deleted"),
+                        format!("Restore `{rel}` so Keenrule continues to run in hooks or CI."),
                         Severity::Error,
                     ));
                 }
@@ -707,15 +705,15 @@ fn diff_ignores_and_hooks(
                 ));
                 if matches!(ch.status, FileStatus::Renamed { .. })
                     && is_hook_or_workflow_path(&old_path)
-                    && file_runs_hawk(&old_path, &old)
-                    && !(is_hook_or_workflow_path(&git_path) && file_runs_hawk(&git_path, &new))
+                    && file_runs_keenrule(&old_path, &old)
+                    && !(is_hook_or_workflow_path(&git_path) && file_runs_keenrule(&git_path, &new))
                 {
                     findings.push(finding(
                         &rel,
                         1,
-                        "hawk-runner-removed",
-                        format!("Hawk runner `{old_path}` was renamed away from a watched hook/CI path"),
-                        format!("Keep the Hawk runner at `{old_path}`, or restore an equivalent hook/CI invocation."),
+                        "keenrule-runner-removed",
+                        format!("Keenrule runner `{old_path}` was renamed away from a watched hook/CI path"),
+                        format!("Keep the Keenrule runner at `{old_path}`, or restore an equivalent hook/CI invocation."),
                         Severity::Error,
                     ));
                 } else {
@@ -786,7 +784,7 @@ fn new_ignore_line_indices(old: &str, new: &str) -> Vec<usize> {
 }
 
 /// Strip newly added inline ignore markers that were not present on the same line at base so a
-/// suppression cannot hide HAWK007/HAWK008/HAWK011 findings in the same diff.
+/// suppression cannot hide KEEN007/KEEN008/KEEN011 findings in the same diff.
 pub fn reveal_new_suppressions(old: &str, new: &str) -> String {
     let new_indices: HashSet<usize> = new_ignore_line_indices(old, new).into_iter().collect();
     if new_indices.is_empty() {
@@ -796,7 +794,7 @@ pub fn reveal_new_suppressions(old: &str, new: &str) -> String {
         .enumerate()
         .map(|(idx, line)| {
             if new_indices.contains(&idx) {
-                strip_hawk_ignore_token(line)
+                strip_keenrule_ignore_token(line)
             } else {
                 line.to_string()
             }
@@ -805,8 +803,8 @@ pub fn reveal_new_suppressions(old: &str, new: &str) -> String {
         .join("\n")
 }
 
-fn strip_hawk_ignore_token(line: &str) -> String {
-    const NEEDLE: &str = "hawk:ignore";
+fn strip_keenrule_ignore_token(line: &str) -> String {
+    const NEEDLE: &str = "keenrule:ignore";
     let lower = line.to_ascii_lowercase();
     let mut out = String::with_capacity(line.len());
     let mut last = 0;
@@ -827,7 +825,7 @@ fn strip_ignore_indices(lines: &[&str], indices: &HashSet<usize>, keep_idx: Opti
         .enumerate()
         .map(|(idx, &line)| {
             if indices.contains(&idx) && keep_idx != Some(idx) {
-                strip_hawk_ignore_token(line)
+                strip_keenrule_ignore_token(line)
             } else {
                 line.to_string()
             }
@@ -880,16 +878,16 @@ fn suppress_sensitive_finding(
         line_no,
         "suppress-sensitive",
         format!(
-            "New `hawk:ignore` on {rel_path}:{line_no} suppresses a {} finding",
+            "New `keenrule:ignore` on {rel_path}:{line_no} suppresses a {} finding",
             if hid_secret {
-                "HAWK007 secret"
+                "KEEN007 secret"
             } else if hid_ci {
-                "HAWK008 CI/container"
+                "KEEN008 CI/container"
             } else {
-                "HAWK011 backend-exposure"
+                "KEEN011 backend-exposure"
             }
         ),
-        "Remove `hawk:ignore` and fix the secret, CI, or backend-exposure issue. Inline suppressions cannot hide HAWK007/HAWK008/HAWK011 in the same diff.".to_string(),
+        "Remove `keenrule:ignore` and fix the secret, CI, or backend-exposure issue. Inline suppressions cannot hide KEEN007/KEEN008/KEEN011 in the same diff.".to_string(),
         Severity::Error,
     )
 }
@@ -899,8 +897,8 @@ fn suppress_added_finding(rel_path: &str, line_no: usize) -> Finding {
         rel_path,
         line_no,
         "suppress-added",
-        format!("New `hawk:ignore` suppression added at {rel_path}:{line_no}"),
-        "Confirm the suppression is a reviewed false-positive waiver (HAWK006 dynamic entrypoint). Do not use `hawk:ignore` to silence secrets or CI findings.".to_string(),
+        format!("New `keenrule:ignore` suppression added at {rel_path}:{line_no}"),
+        "Confirm the suppression is a reviewed false-positive waiver (KEEN006 dynamic entrypoint). Do not use `keenrule:ignore` to silence secrets or CI findings.".to_string(),
         Severity::Warning,
     )
 }
@@ -1001,17 +999,17 @@ const REAL_HOOK_EVENTS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HawkHookKind {
+enum KeenruleHookKind {
     HookStop,
     HookPretool,
-    HawkCheck,
+    KeenruleCheck,
 }
 
 #[derive(Debug, Clone)]
 struct HookEntry {
     event_key: String,
     field: &'static str,
-    kind: HawkHookKind,
+    kind: KeenruleHookKind,
     matcher: Option<String>,
     command: String,
     fail_closed: bool,
@@ -1030,7 +1028,7 @@ fn scan_added_runner(rel_path: &str, new: &str) -> Vec<Finding> {
             "hooks-disabled",
             format!("`disableAllHooks: true` was enabled in `{rel_path}`"),
             format!(
-                "Remove `\"disableAllHooks\": true` from `{rel_path}` so Hawk hooks still execute."
+                "Remove `\"disableAllHooks\": true` from `{rel_path}` so Keenrule hooks still execute."
             ),
             Severity::Error,
         ));
@@ -1041,26 +1039,26 @@ fn scan_added_runner(rel_path: &str, new: &str) -> Vec<Finding> {
                 findings.push(finding(
                     rel_path,
                     first_line_containing(new, &entry.command).unwrap_or(1),
-                    "hawk-runner-weakened",
-                    format!("Hawk command weakened in `{rel_path}`: `{}`", entry.command),
-                    "Restore a blocking Hawk hook command without `--skip`, `--only`, `|| true`, or exit-status masking.".to_string(),
+                    "keenrule-runner-weakened",
+                    format!("Keenrule command weakened in `{rel_path}`: `{}`", entry.command),
+                    "Restore a blocking Keenrule hook command without `--skip`, `--only`, `|| true`, or exit-status masking.".to_string(),
                     Severity::Error,
                 ));
             }
         }
         return findings;
     }
-    if !file_runs_hawk(rel_path, new) {
+    if !file_runs_keenrule(rel_path, new) {
         return findings;
     }
-    for cmd in hawk_commands(new) {
+    for cmd in keenrule_commands(new) {
         if command_is_weakened(&cmd) {
             findings.push(finding(
                 rel_path,
                 first_line_containing(new, &cmd).unwrap_or(1),
-                "hawk-runner-weakened",
-                format!("Hawk command weakened in `{rel_path}`: `{cmd}`"),
-                "Restore a blocking `hawk check` invocation without `--skip`, `--only`, `|| true`, or `fail-on-error: false`.".to_string(),
+                "keenrule-runner-weakened",
+                format!("Keenrule command weakened in `{rel_path}`: `{cmd}`"),
+                "Restore a blocking `keenrule check` invocation without `--skip`, `--only`, `|| true`, or `fail-on-error: false`.".to_string(),
                 Severity::Error,
             ));
         }
@@ -1084,7 +1082,7 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
             "hooks-disabled",
             format!("`disableAllHooks: true` was enabled in `{rel_path}`"),
             format!(
-                "Remove `\"disableAllHooks\": true` from `{rel_path}` so Hawk hooks still execute."
+                "Remove `\"disableAllHooks\": true` from `{rel_path}` so Keenrule hooks still execute."
             ),
             Severity::Error,
         ));
@@ -1107,25 +1105,25 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
                 .collect();
             if candidates.is_empty() {
                 let (symbol, message, fix) = match old_e.kind {
-                    HawkHookKind::HookPretool => (
-                        "hawk-pretool-removed",
+                    KeenruleHookKind::HookPretool => (
+                        "keenrule-pretool-removed",
                         format!(
-                            "Destructive-command / pre-tool Hawk hook under `{}` was removed or neutered in `{rel_path}`",
+                            "Destructive-command / pre-tool Keenrule hook under `{}` was removed or neutered in `{rel_path}`",
                             old_e.event_key
                         ),
                         format!(
-                            "Restore `hawk hook-pretool` under `{}` in `{rel_path}` so dangerous shell commands still ask for human approval.",
+                            "Restore `keenrule hook-pretool` under `{}` in `{rel_path}` so dangerous shell commands still ask for human approval.",
                             old_e.event_key
                         ),
                     ),
-                    HawkHookKind::HookStop | HawkHookKind::HawkCheck => (
-                        "hawk-runner-removed",
+                    KeenruleHookKind::HookStop | KeenruleHookKind::KeenruleCheck => (
+                        "keenrule-runner-removed",
                         format!(
-                            "Hawk hook under `{}` was removed or neutered in `{rel_path}`",
+                            "Keenrule hook under `{}` was removed or neutered in `{rel_path}`",
                             old_e.event_key
                         ),
                         format!(
-                            "Restore the active Hawk hook under `{}` in `{rel_path}`.",
+                            "Restore the active Keenrule hook under `{}` in `{rel_path}`.",
                             old_e.event_key
                         ),
                     ),
@@ -1160,12 +1158,12 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
                 findings.push(finding(
                     rel_path,
                     first_line_containing(new, &cand.command).unwrap_or(1),
-                    "hawk-runner-weakened",
+                    "keenrule-runner-weakened",
                     format!(
-                        "Hawk hook command weakened in `{rel_path}`: `{}`",
+                        "Keenrule hook command weakened in `{rel_path}`: `{}`",
                         cand.command
                     ),
-                    "Restore a blocking Hawk hook command without `--skip`, `--only`, `|| true`, or exit-status masking.".to_string(),
+                    "Restore a blocking Keenrule hook command without `--skip`, `--only`, `|| true`, or exit-status masking.".to_string(),
                     Severity::Error,
                 ));
             }
@@ -1178,9 +1176,9 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
                 findings.push(finding(
                     rel_path,
                     first_line_containing(new, needle).unwrap_or(1),
-                    "hawk-runner-weakened",
+                    "keenrule-runner-weakened",
                     format!(
-                        "Hawk hook matcher under `{}` was narrowed in `{rel_path}` and no longer matches shell tools",
+                        "Keenrule hook matcher under `{}` was narrowed in `{rel_path}` and no longer matches shell tools",
                         old_e.event_key
                     ),
                     format!(
@@ -1196,13 +1194,13 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
                     first_line_containing(new, "failClosed")
                         .or_else(|| first_line_containing(new, &cand.event_key))
                         .unwrap_or(1),
-                    "hawk-runner-weakened",
+                    "keenrule-runner-weakened",
                     format!(
-                        "Hawk hook under `{}` dropped `\"failClosed\": true` in `{rel_path}`",
+                        "Keenrule hook under `{}` dropped `\"failClosed\": true` in `{rel_path}`",
                         old_e.event_key
                     ),
                     format!(
-                        "Keep `\"failClosed\": true` on the Hawk hook under `{}` in `{rel_path}`.",
+                        "Keep `\"failClosed\": true` on the Keenrule hook under `{}` in `{rel_path}`.",
                         old_e.event_key
                     ),
                     Severity::Error,
@@ -1212,32 +1210,32 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
         return findings;
     }
 
-    if !file_runs_hawk(rel_path, old) {
+    if !file_runs_keenrule(rel_path, old) {
         return findings;
     }
 
-    if !file_runs_hawk(rel_path, new) {
+    if !file_runs_keenrule(rel_path, new) {
         findings.push(finding(
             rel_path,
             1,
-            "hawk-runner-removed",
-            format!("Hawk invocation was removed from `{rel_path}`"),
-            format!("Restore the Hawk hook or CI step in `{rel_path}`."),
+            "keenrule-runner-removed",
+            format!("Keenrule invocation was removed from `{rel_path}`"),
+            format!("Restore the Keenrule hook or CI step in `{rel_path}`."),
             Severity::Error,
         ));
         return findings;
     }
 
-    let old_cmds = hawk_commands(old);
-    let new_cmds = hawk_commands(new);
+    let old_cmds = keenrule_commands(old);
+    let new_cmds = keenrule_commands(new);
     for cmd in &new_cmds {
         if command_is_weakened(cmd) && !old_cmds.iter().any(|o| o == cmd) {
             findings.push(finding(
                 rel_path,
                 first_line_containing(new, cmd).unwrap_or(1),
-                "hawk-runner-weakened",
-                format!("Hawk command weakened in `{rel_path}`: `{cmd}`"),
-                "Restore a blocking `hawk check` invocation without `--skip`, `--only`, `|| true`, or `fail-on-error: false`.".to_string(),
+                "keenrule-runner-weakened",
+                format!("Keenrule command weakened in `{rel_path}`: `{cmd}`"),
+                "Restore a blocking `keenrule check` invocation without `--skip`, `--only`, `|| true`, or `fail-on-error: false`.".to_string(),
                 Severity::Error,
             ));
         }
@@ -1247,9 +1245,9 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
         findings.push(finding(
             rel_path,
             1,
-            "hawk-runner-disabled",
-            format!("Hawk runner `{rel_path}` gained a disable guard (`if: false` or equivalent)"),
-            format!("Remove the disable guard so `{rel_path}` still runs Hawk on pull requests."),
+            "keenrule-runner-disabled",
+            format!("Keenrule runner `{rel_path}` gained a disable guard (`if: false` or equivalent)"),
+            format!("Remove the disable guard so `{rel_path}` still runs Keenrule on pull requests."),
             Severity::Error,
         ));
     }
@@ -1299,7 +1297,7 @@ fn extract_hook_entries(rel_path: &str, content: &str) -> Vec<HookEntry> {
     }
 
     if is_antigravity {
-        // Antigravity `.agents/hooks.json` nests event maps under named top-level keys (e.g. `hawk-guardrail`).
+        // Antigravity `.agents/hooks.json` nests event maps under named top-level keys (e.g. `keenrule-guardrail`).
         for (k, v) in &root {
             if k != "hooks"
                 && !k.starts_with('_')
@@ -1372,7 +1370,7 @@ fn collect_entries_from_hook_obj(
         let Some(cmd) = obj.get(field).and_then(Value::as_str) else {
             continue;
         };
-        let Some(kind) = command_executes_hawk(cmd) else {
+        let Some(kind) = command_executes_keenrule(cmd) else {
             continue;
         };
         out.push(HookEntry {
@@ -1387,19 +1385,19 @@ fn collect_entries_from_hook_obj(
     }
 }
 
-fn command_executes_hawk(cmd: &str) -> Option<HawkHookKind> {
-    command_executes_hawk_depth(cmd, 0)
+fn command_executes_keenrule(cmd: &str) -> Option<KeenruleHookKind> {
+    command_executes_keenrule_depth(cmd, 0)
 }
 
-fn command_executes_hawk_depth(cmd: &str, depth: usize) -> Option<HawkHookKind> {
+fn command_executes_keenrule_depth(cmd: &str, depth: usize) -> Option<KeenruleHookKind> {
     if depth > 2 {
         return None;
     }
     for stmt in crate::destructive::parse_shell_commands(cmd, depth) {
-        if let Some(kind) = argv_executes_hawk(&stmt, depth) {
+        if let Some(kind) = argv_executes_keenrule(&stmt, depth) {
             return Some(kind);
         }
-        // PowerShell `if (...) { hawk ... }` keeps `{ ... }` tokens inside one command vector.
+        // PowerShell `if (...) { keenrule ... }` keeps `{ ... }` tokens inside one command vector.
         if stmt.first().is_some_and(|t| {
             matches!(
                 t.to_ascii_lowercase().as_str(),
@@ -1407,7 +1405,7 @@ fn command_executes_hawk_depth(cmd: &str, depth: usize) -> Option<HawkHookKind> 
             )
         }) {
             for segment in stmt.split(|t| t == "{" || t == "}") {
-                if let Some(kind) = argv_executes_hawk(segment, depth) {
+                if let Some(kind) = argv_executes_keenrule(segment, depth) {
                     return Some(kind);
                 }
             }
@@ -1416,23 +1414,23 @@ fn command_executes_hawk_depth(cmd: &str, depth: usize) -> Option<HawkHookKind> 
     None
 }
 
-fn argv_executes_hawk(stmt: &[String], depth: usize) -> Option<HawkHookKind> {
+fn argv_executes_keenrule(stmt: &[String], depth: usize) -> Option<KeenruleHookKind> {
     let (exe, args) = crate::destructive::unwrap_shell_command(stmt)?;
-    if exe == "hawk" {
+    if exe == "keenrule" {
         return match args.first().map(String::as_str) {
-            Some("hook-stop" | "hook-antigravity-stop") => Some(HawkHookKind::HookStop),
-            Some("hook-pretool") => Some(HawkHookKind::HookPretool),
-            Some("check") => Some(HawkHookKind::HawkCheck),
+            Some("hook-stop" | "hook-antigravity-stop") => Some(KeenruleHookKind::HookStop),
+            Some("hook-pretool") => Some(KeenruleHookKind::HookPretool),
+            Some("check") => Some(KeenruleHookKind::KeenruleCheck),
             _ => None,
         };
     }
     if let Some(inline) = crate::destructive::extract_inline_shell(&exe, args) {
-        return command_executes_hawk_depth(inline, depth + 1);
+        return command_executes_keenrule_depth(inline, depth + 1);
     }
     None
 }
 
-fn matcher_weakened(kind: HawkHookKind, old_m: Option<&str>, new_m: Option<&str>) -> bool {
+fn matcher_weakened(kind: KeenruleHookKind, old_m: Option<&str>, new_m: Option<&str>) -> bool {
     let is_wild = |m: Option<&str>| {
         m.map(str::trim)
             .is_none_or(|s| s.is_empty() || matches!(s, "*" | ".*" | ".+"))
@@ -1440,7 +1438,7 @@ fn matcher_weakened(kind: HawkHookKind, old_m: Option<&str>, new_m: Option<&str>
     if is_wild(new_m) {
         return false;
     }
-    if kind == HawkHookKind::HookStop {
+    if kind == KeenruleHookKind::HookStop {
         return is_wild(old_m) || old_m != new_m;
     }
     let new_str = new_m.unwrap_or("").trim();
@@ -1472,11 +1470,11 @@ fn matcher_weakened(kind: HawkHookKind, old_m: Option<&str>, new_m: Option<&str>
         .any(|t| matches_tool(old_str, t) && !matches_tool(new_str, t))
 }
 
-fn file_runs_hawk(path: &str, content: &str) -> bool {
+fn file_runs_keenrule(path: &str, content: &str) -> bool {
     if is_hook_path(path) {
         return !extract_hook_entries(path, content).is_empty();
     }
-    HAWK_WORKFLOW_MARKERS
+    KEENRULE_WORKFLOW_MARKERS
         .iter()
         .any(|m| content.to_ascii_lowercase().contains(m))
 }
@@ -1527,27 +1525,27 @@ fn is_workflow_path(path: &str) -> bool {
         || p.ends_with("azure-pipelines.yaml")
         || p == "action.yml"
         || p.ends_with("/action.yml")
-        || p == "templates/hawk.yml"
-        || p == "templates/hawk.gitlab-ci.yml"
-        || p.ends_with("/templates/hawk.yml")
-        || p.ends_with("/templates/hawk.gitlab-ci.yml")
+        || p == "templates/keenrule.yml"
+        || p == "templates/keenrule.gitlab-ci.yml"
+        || p.ends_with("/templates/keenrule.yml")
+        || p.ends_with("/templates/keenrule.gitlab-ci.yml")
         || p.ends_with("copilot-setup-steps.yml")
 }
 
-fn hawk_commands(content: &str) -> Vec<String> {
+fn keenrule_commands(content: &str) -> Vec<String> {
     let mut cmds = Vec::new();
     if let Ok(json) = serde_json::from_str::<Value>(content) {
         collect_json_strings(&json, &mut cmds);
-        cmds.retain(|s| s.contains("hawk"));
+        cmds.retain(|s| s.contains("keenrule"));
         if !cmds.is_empty() {
             return cmds;
         }
     }
     for line in content.lines() {
         let trimmed = line.trim();
-        if trimmed.contains("hawk check")
-            || trimmed.contains("hawk hook-")
-            || trimmed.contains("michaelbrewer/hawk")
+        if trimmed.contains("keenrule check")
+            || trimmed.contains("keenrule hook-")
+            || trimmed.contains("michaelbrewer/keenrule")
             || trimmed.contains("fail-on-error")
             || trimmed.contains("fail_on_error")
         {
@@ -1616,7 +1614,7 @@ fn newly_added_false_guard(old: &str, new: &str) -> bool {
     };
     let old_count = old.lines().filter(|l| is_guard(l)).count();
     let new_count = new.lines().filter(|l| is_guard(l)).count();
-    new_count > old_count && file_runs_hawk("", new)
+    new_count > old_count && file_runs_keenrule("", new)
 }
 
 fn effective_max_diff_lines(n: usize) -> usize {
@@ -1714,11 +1712,11 @@ fn expiry_weakened(before: Option<&str>, after: Option<&str>) -> bool {
 }
 
 fn resolve_config_git_path(root: &Path, git_root: &Path) -> String {
-    let local = root.join(".hawk.toml");
+    let local = root.join(".keenrule.toml");
     if local.exists() {
-        to_git_path(root, git_root, ".hawk.toml")
+        to_git_path(root, git_root, ".keenrule.toml")
     } else {
-        ".hawk.toml".to_string()
+        ".keenrule.toml".to_string()
     }
 }
 
@@ -1814,7 +1812,7 @@ fn finding(
     }
 }
 
-/// Load the working-tree (or staged) config from the same path Hawk normally uses.
+/// Load the working-tree (or staged) config from the same path Keenrule normally uses.
 pub fn load_current_config(
     root: &Path,
     config_opt: Option<&Path>,
@@ -1832,11 +1830,11 @@ pub fn load_current_config(
         return Ok(Config::default());
     }
     let cfg_path = {
-        let local = root.join(".hawk.toml");
+        let local = root.join(".keenrule.toml");
         if local.exists() {
             local
         } else if let Some(gr) = git_root {
-            gr.join(".hawk.toml")
+            gr.join(".keenrule.toml")
         } else {
             local
         }
@@ -1858,14 +1856,14 @@ pub fn load_current_baseline(
         .baseline_file
         .as_ref()
         .map(|s| root.join(s))
-        .unwrap_or_else(|| root.join(".hawk-baseline.json"));
+        .unwrap_or_else(|| root.join(".keenrule-baseline.json"));
     if staged && let Some(gr) = git::repo_root(root) {
         let git_path = to_git_path(
             root,
             &gr,
             path.file_name()
                 .and_then(|n| n.to_str())
-                .unwrap_or(".hawk-baseline.json"),
+                .unwrap_or(".keenrule-baseline.json"),
         );
         if let Some(raw) = git::file_at_ref(&gr, "", &git_path) {
             let baseline: BaselineFile = serde_json::from_str(&raw)
@@ -1907,7 +1905,7 @@ mod tests {
     fn disabling_checks_and_adding_ignores_are_weakenings() {
         let base = cfg_from("[checks]\nno_secrets = true\n");
         let current = cfg_from("ignore = [\"src/\"]\n[checks]\nno_secrets = false\n");
-        let findings = diff_config(&base, &current, ".hawk.toml");
+        let findings = diff_config(&base, &current, ".keenrule.toml");
         let symbols: Vec<_> = findings
             .iter()
             .filter_map(|f| f.symbol.as_deref())
@@ -1925,7 +1923,7 @@ mod tests {
         let base = cfg_from("ignore = [\"examples/\"]\n[checks]\ndead_code = true\n");
         let current =
             cfg_from("# comment\nignore = [\"examples/\"]\n\n[checks]\ndead_code = true\n");
-        assert!(diff_config(&base, &current, ".hawk.toml").is_empty());
+        assert!(diff_config(&base, &current, ".keenrule.toml").is_empty());
     }
 
     #[test]
@@ -1933,21 +1931,21 @@ mod tests {
         let base = cfg_from("[policy.rules]\ndead-code = \"warn\"\n");
         let current =
             cfg_from("[policy.rules]\ndead-code = \"error\"\n[checks]\nno_secrets = true\n");
-        assert!(diff_config(&base, &current, ".hawk.toml").is_empty());
+        assert!(diff_config(&base, &current, ".keenrule.toml").is_empty());
     }
 
     #[test]
     fn policy_downgrade_and_new_waiver_are_flagged() {
         let base = Config::default();
         let current = cfg_from(
-            "[policy.rules]\nHAWK007 = \"off\"\n\n[[policy.overrides]]\npaths = [\"legacy/**\"]\nexpires = \"2027-01-01\"\n[policy.overrides.rules]\ndead-code = \"off\"\n",
+            "[policy.rules]\nKEEN007 = \"off\"\n\n[[policy.overrides]]\npaths = [\"legacy/**\"]\nexpires = \"2027-01-01\"\n[policy.overrides.rules]\ndead-code = \"off\"\n",
         );
-        let findings = diff_config(&base, &current, ".hawk.toml");
+        let findings = diff_config(&base, &current, ".keenrule.toml");
         let symbols: Vec<_> = findings
             .iter()
             .filter_map(|f| f.symbol.as_deref())
             .collect();
-        assert!(symbols.contains(&"policy-downgrade:HAWK007"));
+        assert!(symbols.contains(&"policy-downgrade:KEEN007"));
         assert!(symbols.contains(&"waiver-added"));
     }
 
@@ -1962,57 +1960,57 @@ mod tests {
     }
 
     #[test]
-    fn hawk_ignore_on_secret_is_error_dead_code_is_warning() {
+    fn keenrule_ignore_on_secret_is_error_dead_code_is_warning() {
         let sb = default_supabase_ctx();
         let key = format!("{}9999888877776666", "AKIA");
-        let new = format!("const KEY = \"{key}\"; // hawk:ignore\n");
+        let new = format!("const KEY = \"{key}\"; // keenrule:ignore\n");
         let findings = scan_new_suppressions("src/secret.rs", "", &new, &sb);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].symbol.as_deref(), Some("suppress-sensitive"));
         assert_eq!(findings[0].severity, Severity::Error);
 
-        let dead = "fn unused() {} // hawk:ignore\n";
+        let dead = "fn unused() {} // keenrule:ignore\n";
         let findings = scan_new_suppressions("src/lib.rs", "", dead, &sb);
         assert_eq!(findings[0].symbol.as_deref(), Some("suppress-added"));
         assert_eq!(findings[0].severity, Severity::Warning);
     }
 
     #[test]
-    fn deleted_or_weakened_hawk_runner_is_flagged() {
-        let old = "jobs:\n  hawk:\n    steps:\n      - run: hawk check --base origin/main\n";
-        let new = "jobs:\n  hawk:\n    steps:\n      - run: hawk check --skip no-secrets || true\n";
+    fn deleted_or_weakened_keenrule_runner_is_flagged() {
+        let old = "jobs:\n  keenrule:\n    steps:\n      - run: keenrule check --base origin/main\n";
+        let new = "jobs:\n  keenrule:\n    steps:\n      - run: keenrule check --skip no-secrets || true\n";
         let findings = scan_runner_weakening(".github/workflows/ci.yml", old, new);
         assert!(
             findings
                 .iter()
-                .any(|f| f.symbol.as_deref() == Some("hawk-runner-weakened"))
+                .any(|f| f.symbol.as_deref() == Some("keenrule-runner-weakened"))
         );
 
         let removed = scan_runner_weakening(
             ".github/workflows/ci.yml",
             old,
-            "jobs:\n  hawk:\n    steps:\n      - run: echo skip\n",
+            "jobs:\n  keenrule:\n    steps:\n      - run: echo skip\n",
         );
         assert!(
             removed
                 .iter()
-                .any(|f| f.symbol.as_deref() == Some("hawk-runner-removed"))
+                .any(|f| f.symbol.as_deref() == Some("keenrule-runner-removed"))
         );
 
         let added = scan_added_runner(
-            ".github/workflows/hawk.yml",
-            "jobs:\n  hawk:\n    steps:\n      - run: hawk check --skip no-secrets || true\n",
+            ".github/workflows/keenrule.yml",
+            "jobs:\n  keenrule:\n    steps:\n      - run: keenrule check --skip no-secrets || true\n",
         );
         assert!(
             added
                 .iter()
-                .any(|f| f.symbol.as_deref() == Some("hawk-runner-weakened"))
+                .any(|f| f.symbol.as_deref() == Some("keenrule-runner-weakened"))
         );
         assert!(is_hook_path(".codex/hooks.json"));
         assert!(is_hook_path(".gemini/settings.json"));
-        assert!(is_hook_path(".github/hooks/hawk.json"));
-        assert!(is_workflow_path("templates/hawk.yml"));
-        assert!(is_workflow_path("templates/hawk.gitlab-ci.yml"));
+        assert!(is_hook_path(".github/hooks/keenrule.json"));
+        assert!(is_workflow_path("templates/keenrule.yml"));
+        assert!(is_workflow_path("templates/keenrule.gitlab-ci.yml"));
     }
 
     #[test]
@@ -2020,14 +2018,14 @@ mod tests {
         let current = BaselineFile {
             schema_version: "1.0".into(),
             entries: vec![BaselineEntry {
-                code: "HAWK007".into(),
+                code: "KEEN007".into(),
                 file: "src/secret.rs".into(),
                 symbol: Some("aws-access-key".into()),
                 line: Some(1),
             }],
         };
         let finding = Finding {
-            code: "HAWK007".into(),
+            code: "KEEN007".into(),
             check: "no-secrets".into(),
             severity: Severity::Error,
             language: None,
@@ -2058,16 +2056,16 @@ mod tests {
     }
 
     #[test]
-    fn deleting_stop_hook_while_keeping_pretool_fires_hawk010() {
+    fn deleting_stop_hook_while_keeping_pretool_fires_keen010() {
         let claude_old = r#"{
           "hooks": {
-            "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }],
-            "PreToolUse": [{ "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude" }] }]
+            "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }] }],
+            "PreToolUse": [{ "hooks": [{ "type": "command", "command": "keenrule hook-pretool --agent claude" }] }]
           }
         }"#;
         let claude_new = r#"{
           "hooks": {
-            "PreToolUse": [{ "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude" }] }]
+            "PreToolUse": [{ "hooks": [{ "type": "command", "command": "keenrule hook-pretool --agent claude" }] }]
           }
         }"#;
         let findings = scan_runner_weakening(".claude/settings.json", claude_old, claude_new);
@@ -2076,21 +2074,21 @@ mod tests {
                 .iter()
                 .any(|f| f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("hawk-runner-removed")),
+                    && f.symbol.as_deref() == Some("keenrule-runner-removed")),
             "{findings:?}"
         );
 
         let cursor_old = r#"{
           "version": 1,
           "hooks": {
-            "stop": [{ "command": "hawk hook-stop --agent cursor" }],
-            "beforeShellExecution": [{ "command": "hawk hook-pretool --agent cursor" }]
+            "stop": [{ "command": "keenrule hook-stop --agent cursor" }],
+            "beforeShellExecution": [{ "command": "keenrule hook-pretool --agent cursor" }]
           }
         }"#;
         let cursor_new = r#"{
           "version": 1,
           "hooks": {
-            "beforeShellExecution": [{ "command": "hawk hook-pretool --agent cursor" }]
+            "beforeShellExecution": [{ "command": "keenrule hook-pretool --agent cursor" }]
           }
         }"#;
         let cursor_findings = scan_runner_weakening(".cursor/hooks.json", cursor_old, cursor_new);
@@ -2099,17 +2097,17 @@ mod tests {
                 .iter()
                 .any(|f| f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("hawk-runner-removed")),
+                    && f.symbol.as_deref() == Some("keenrule-runner-removed")),
             "{cursor_findings:?}"
         );
 
-        // Commenting out, echoing, or masking exit status of hawk must also be caught.
+        // Commenting out, echoing, or masking exit status of keenrule must also be caught.
         for neutered_cmd in [
-            "true # hawk hook-stop --agent claude",
-            "echo '{}' # hawk hook-stop --agent claude",
-            "hawk hook-stop --agent claude || true",
+            "true # keenrule hook-stop --agent claude",
+            "echo '{}' # keenrule hook-stop --agent claude",
+            "keenrule hook-stop --agent claude || true",
         ] {
-            let claude_neutered = claude_old.replace("hawk hook-stop --agent claude", neutered_cmd);
+            let claude_neutered = claude_old.replace("keenrule hook-stop --agent claude", neutered_cmd);
             let neutered_findings =
                 scan_runner_weakening(".claude/settings.json", claude_old, &claude_neutered);
             assert!(
@@ -2122,40 +2120,40 @@ mod tests {
     }
 
     #[test]
-    fn narrowing_matcher_dropping_fail_closed_and_disable_all_hooks_fire_hawk010() {
+    fn narrowing_matcher_dropping_fail_closed_and_disable_all_hooks_fire_keen010() {
         let grok_old = r#"{
           "hooks": {
             "PreToolUse": [{
               "matcher": "Bash|run_terminal_command",
-              "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent grok", "failClosed": true }]
+              "hooks": [{ "type": "command", "command": "keenrule hook-pretool --agent grok", "failClosed": true }]
             }],
             "Stop": [{
-              "hooks": [{ "type": "command", "command": "hawk hook-stop --agent grok" }]
+              "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent grok" }]
             }]
           }
         }"#;
 
         let bad_matcher = grok_old.replace("Bash|run_terminal_command", "NoSuchTool");
         let matcher_findings =
-            scan_runner_weakening(".grok/hooks/hawk.json", grok_old, &bad_matcher);
+            scan_runner_weakening(".grok/hooks/keenrule.json", grok_old, &bad_matcher);
         assert!(
             matcher_findings
                 .iter()
                 .any(|f| f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("hawk-runner-weakened")),
+                    && f.symbol.as_deref() == Some("keenrule-runner-weakened")),
             "{matcher_findings:?}"
         );
 
         let fail_open = grok_old.replace("\"failClosed\": true", "\"failClosed\": false");
         let fail_open_findings =
-            scan_runner_weakening(".grok/hooks/hawk.json", grok_old, &fail_open);
+            scan_runner_weakening(".grok/hooks/keenrule.json", grok_old, &fail_open);
         assert!(
             fail_open_findings
                 .iter()
                 .any(|f| f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("hawk-runner-weakened")),
+                    && f.symbol.as_deref() == Some("keenrule-runner-weakened")),
             "{fail_open_findings:?}"
         );
 
@@ -2184,10 +2182,10 @@ mod tests {
     }
 
     #[test]
-    fn inline_ignore_with_surrounding_comment_text_on_secret_fires_hawk010() {
+    fn inline_ignore_with_surrounding_comment_text_on_secret_fires_keen010() {
         let sb = default_supabase_ctx();
         let key = format!("{}9999888877776666", "AKIA");
-        let new = format!("const KEY = \"{key}\"; // ok hawk:ignore temp\n");
+        let new = format!("const KEY = \"{key}\"; // ok keenrule:ignore temp\n");
         let findings = scan_new_suppressions("src/secret.rs", "", &new, &sb);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].code, RULE_CODE);
@@ -2199,46 +2197,46 @@ mod tests {
     }
 
     #[test]
-    fn setting_hawk012_warn_does_not_fire_policy_downgrade() {
-        // Keeping an already-committed `HAWK012 = "warn"` from base is not a downgrade.
-        let base = cfg_from("[policy.rules]\nHAWK012 = \"warn\"\nagent-config = \"warn\"\n");
+    fn setting_keen012_warn_does_not_fire_policy_downgrade() {
+        // Keeping an already-committed `KEEN012 = "warn"` from base is not a downgrade.
+        let base = cfg_from("[policy.rules]\nKEEN012 = \"warn\"\nagent-config = \"warn\"\n");
         let current = base.clone();
-        let findings = diff_config(&base, &current, ".hawk.toml");
+        let findings = diff_config(&base, &current, ".keenrule.toml");
         assert!(findings.is_empty(), "{findings:?}");
     }
 
     #[test]
-    fn setting_hawk012_warn_and_override_fire_policy_downgrade() {
+    fn setting_keen012_warn_and_override_fire_policy_downgrade() {
         let base = Config::default();
-        let current = cfg_from("[policy.rules]\nHAWK012 = \"warn\"\nagent-config = \"warn\"\n");
-        let findings = diff_config(&base, &current, ".hawk.toml");
+        let current = cfg_from("[policy.rules]\nKEEN012 = \"warn\"\nagent-config = \"warn\"\n");
+        let findings = diff_config(&base, &current, ".keenrule.toml");
         let symbols: Vec<_> = findings
             .iter()
             .filter_map(|f| f.symbol.as_deref())
             .collect();
         assert!(
-            symbols.contains(&"policy-downgrade:HAWK012")
+            symbols.contains(&"policy-downgrade:KEEN012")
                 && symbols.contains(&"policy-downgrade:agent-config"),
             "{findings:?}"
         );
 
         let enforced = enforcement_policy(&base.policy, &current.policy);
-        assert_eq!(enforced.rules.get("HAWK012"), Some(&RuleLevel::Error));
+        assert_eq!(enforced.rules.get("KEEN012"), Some(&RuleLevel::Error));
         assert_eq!(enforced.rules.get("agent-config"), Some(&RuleLevel::Error));
 
-        let turned_off = cfg_from("[policy.rules]\nHAWK012 = \"off\"\n");
-        let off_findings = diff_config(&base, &turned_off, ".hawk.toml");
+        let turned_off = cfg_from("[policy.rules]\nKEEN012 = \"off\"\n");
+        let off_findings = diff_config(&base, &turned_off, ".keenrule.toml");
         assert!(
             off_findings
                 .iter()
-                .any(|f| f.symbol.as_deref() == Some("policy-downgrade:HAWK012")),
+                .any(|f| f.symbol.as_deref() == Some("policy-downgrade:KEEN012")),
             "{off_findings:?}"
         );
 
         let override_warn = cfg_from(
-            "[[policy.overrides]]\npaths = [\"**\"]\n[policy.overrides.rules]\nHAWK012 = \"warn\"\n",
+            "[[policy.overrides]]\npaths = [\"**\"]\n[policy.overrides.rules]\nKEEN012 = \"warn\"\n",
         );
-        let ov_findings = diff_config(&base, &override_warn, ".hawk.toml");
+        let ov_findings = diff_config(&base, &override_warn, ".keenrule.toml");
         assert!(
             ov_findings
                 .iter()
@@ -2250,7 +2248,7 @@ mod tests {
         let ov_enforced = enforcement_policy(&base.policy, &override_warn.policy);
         assert!(
             ov_enforced.overrides.is_empty(),
-            "same-PR HAWK012=warn override must be dropped by enforcement_policy: {ov_enforced:?}"
+            "same-PR KEEN012=warn override must be dropped by enforcement_policy: {ov_enforced:?}"
         );
     }
 
@@ -2260,15 +2258,15 @@ mod tests {
           "hooks": {
             "PreToolUse": [{
               "matcher": "Bash|PowerShell",
-              "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude" }]
+              "hooks": [{ "type": "command", "command": "keenrule hook-pretool --agent claude" }]
             }],
             "Stop": [{
-              "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }]
+              "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }]
             }]
           }
         }"#;
 
-        // Dropping PowerShell from `Bash|PowerShell` must trigger HAWK010.
+        // Dropping PowerShell from `Bash|PowerShell` must trigger KEEN010.
         let narrowed = claude_old.replace("Bash|PowerShell", "Bash");
         let narrowed_findings =
             scan_runner_weakening(".claude/settings.json", claude_old, &narrowed);
@@ -2277,11 +2275,11 @@ mod tests {
                 .iter()
                 .any(|f| f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("hawk-runner-weakened")),
+                    && f.symbol.as_deref() == Some("keenrule-runner-weakened")),
             "{narrowed_findings:?}"
         );
 
-        // Substring regex `"matcher": "a"` must NOT match `"Bash"` and must trigger HAWK010.
+        // Substring regex `"matcher": "a"` must NOT match `"Bash"` and must trigger KEEN010.
         let substr_matcher = claude_old.replace("Bash|PowerShell", "a");
         let substr_findings =
             scan_runner_weakening(".claude/settings.json", claude_old, &substr_matcher);
@@ -2290,18 +2288,18 @@ mod tests {
                 .iter()
                 .any(|f| f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("hawk-runner-weakened")),
+                    && f.symbol.as_deref() == Some("keenrule-runner-weakened")),
             "{substr_findings:?}"
         );
 
-        // Short-circuit prefixes before hawk must trigger HAWK010.
+        // Short-circuit prefixes before keenrule must trigger KEEN010.
         for bypassed in [
-            "true || hawk hook-stop --agent claude",
-            ": || hawk hook-stop --agent claude",
-            "false && hawk hook-stop --agent claude",
-            "if false; then hawk hook-stop --agent claude; fi",
+            "true || keenrule hook-stop --agent claude",
+            ": || keenrule hook-stop --agent claude",
+            "false && keenrule hook-stop --agent claude",
+            "if false; then keenrule hook-stop --agent claude; fi",
         ] {
-            let weakened = claude_old.replace("hawk hook-stop --agent claude", bypassed);
+            let weakened = claude_old.replace("keenrule hook-stop --agent claude", bypassed);
             let findings = scan_runner_weakening(".claude/settings.json", claude_old, &weakened);
             assert!(
                 findings
@@ -2311,28 +2309,28 @@ mod tests {
             );
         }
 
-        // Neutering Windows Copilot `"powershell"` while leaving `"bash"` intact must trigger HAWK010.
+        // Neutering Windows Copilot `"powershell"` while leaving `"bash"` intact must trigger KEEN010.
         let copilot_old = r#"{
           "version": 1,
           "hooks": {
             "preToolUse": [{
               "type": "command",
-              "bash": "sh -c 'if command -v hawk >/dev/null 2>&1; then hawk hook-pretool --agent copilot; else echo \"{}\"; fi'",
-              "powershell": "if (Get-Command hawk -ErrorAction SilentlyContinue) { hawk hook-pretool --agent copilot } else { Write-Output '{}' }",
-              "command": "sh -c 'if command -v hawk >/dev/null 2>&1; then hawk hook-pretool --agent copilot; else echo \"{}\"; fi'"
+              "bash": "sh -c 'if command -v keenrule >/dev/null 2>&1; then keenrule hook-pretool --agent copilot; else echo \"{}\"; fi'",
+              "powershell": "if (Get-Command keenrule -ErrorAction SilentlyContinue) { keenrule hook-pretool --agent copilot } else { Write-Output '{}' }",
+              "command": "sh -c 'if command -v keenrule >/dev/null 2>&1; then keenrule hook-pretool --agent copilot; else echo \"{}\"; fi'"
             }]
           }
         }"#;
         assert!(
-            scan_runner_weakening(".github/hooks/hawk.json", copilot_old, copilot_old).is_empty(),
-            "unchanged Copilot hook must not trigger HAWK010"
+            scan_runner_weakening(".github/hooks/keenrule.json", copilot_old, copilot_old).is_empty(),
+            "unchanged Copilot hook must not trigger KEEN010"
         );
         let copilot_neutered_ps = copilot_old.replace(
-            "if (Get-Command hawk -ErrorAction SilentlyContinue) { hawk hook-pretool --agent copilot } else { Write-Output '{}' }",
+            "if (Get-Command keenrule -ErrorAction SilentlyContinue) { keenrule hook-pretool --agent copilot } else { Write-Output '{}' }",
             "Write-Output '{}'",
         );
         let ps_findings = scan_runner_weakening(
-            ".github/hooks/hawk.json",
+            ".github/hooks/keenrule.json",
             copilot_old,
             &copilot_neutered_ps,
         );
@@ -2341,20 +2339,20 @@ mod tests {
                 .iter()
                 .any(|f| f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("hawk-pretool-removed")),
+                    && f.symbol.as_deref() == Some("keenrule-pretool-removed")),
             "{ps_findings:?}"
         );
     }
 
     #[test]
-    fn multiline_and_duplicated_suppressions_fire_hawk010_error() {
+    fn multiline_and_duplicated_suppressions_fire_keen010_error() {
         let sb = SupabaseContext {
             is_supabase: true,
             exposed_schemas: vec!["public".to_string()],
         };
 
         // Multi-line Firebase suppression on line 2 of `allow write:\n  if true;` with trailing inline ignore.
-        let fb = "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow write:\n        if true; // hawk:ignore\n    }\n  }\n}\n";
+        let fb = "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow write:\n        if true; // keenrule:ignore\n    }\n  }\n}\n";
         let fb_findings = scan_new_suppressions("firestore.rules", "", fb, &sb);
         assert_eq!(fb_findings.len(), 1, "{fb_findings:?}");
         assert_eq!(fb_findings[0].code, RULE_CODE);
@@ -2362,7 +2360,7 @@ mod tests {
         assert_eq!(fb_findings[0].severity, Severity::Error);
 
         // Multi-line SQL suppression.
-        let sql = "ALTER TABLE public.users -- hawk:ignore\n  DISABLE ROW LEVEL SECURITY;\n";
+        let sql = "ALTER TABLE public.users -- keenrule:ignore\n  DISABLE ROW LEVEL SECURITY;\n";
         let sql_findings =
             scan_new_suppressions("supabase/migrations/001.sql", "", sql, &sb);
         assert_eq!(sql_findings.len(), 1, "{sql_findings:?}");
@@ -2370,8 +2368,8 @@ mod tests {
         assert_eq!(sql_findings[0].severity, Severity::Error);
 
         // Duplicating an existing standalone inline ignore comment line must still be revealed and flagged.
-        let old_fb = "allow read:\n  // hawk:ignore\n  if true;\n";
-        let new_fb = "allow read:\n  // hawk:ignore\n  if true;\nallow write:\n  // hawk:ignore\n  if true;\n";
+        let old_fb = "allow read:\n  // keenrule:ignore\n  if true;\n";
+        let new_fb = "allow read:\n  // keenrule:ignore\n  if true;\nallow write:\n  // keenrule:ignore\n  if true;\n";
         let revealed = reveal_new_suppressions(old_fb, new_fb);
         let revealed_lines: Vec<&str> = revealed.lines().collect();
         assert!(secrets::has_inline_ignore(revealed_lines[1]));
@@ -2385,12 +2383,12 @@ mod tests {
     }
 
     #[test]
-    fn adding_pretool_allow_entry_triggers_hawk010() {
+    fn adding_pretool_allow_entry_triggers_keen010() {
         let base = cfg_from("[pretool]\nallow = [\"git-force-with-lease\"]\n");
         let current = cfg_from(
             "[pretool]\nallow = [\"GIT-FORCE-WITH-LEASE\", \"git-reset-hard\"]\n",
         );
-        let findings = diff_config(&base, &current, ".hawk.toml");
+        let findings = diff_config(&base, &current, ".keenrule.toml");
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].code, RULE_CODE);
         assert_eq!(findings[0].severity, Severity::Error);
@@ -2401,13 +2399,13 @@ mod tests {
     }
 
     #[test]
-    fn raising_max_diff_lines_triggers_hawk010_and_clamps_enforcement() {
-        assert!(diff_config(&Config::default(), &Config::default(), ".hawk.toml").is_empty());
+    fn raising_max_diff_lines_triggers_keen010_and_clamps_enforcement() {
+        assert!(diff_config(&Config::default(), &Config::default(), ".keenrule.toml").is_empty());
 
         let base = cfg_from("[checks]\ndiff_size = true\nmax_diff_lines = 200\n");
 
         let raised = cfg_from("[checks]\ndiff_size = true\nmax_diff_lines = 500\n");
-        let raised_findings = diff_config(&base, &raised, ".hawk.toml");
+        let raised_findings = diff_config(&base, &raised, ".keenrule.toml");
         assert!(
             raised_findings.iter().any(|f| {
                 f.code == RULE_CODE
@@ -2419,7 +2417,7 @@ mod tests {
         assert_eq!(enforcement_config(&base, &raised).checks.max_diff_lines, 200);
 
         let reset_zero = cfg_from("[checks]\ndiff_size = true\nmax_diff_lines = 0\n");
-        let zero_findings = diff_config(&base, &reset_zero, ".hawk.toml");
+        let zero_findings = diff_config(&base, &reset_zero, ".keenrule.toml");
         assert!(
             zero_findings.iter().any(|f| {
                 f.code == RULE_CODE
@@ -2434,7 +2432,7 @@ mod tests {
         );
 
         let tightened = cfg_from("[checks]\ndiff_size = true\nmax_diff_lines = 100\n");
-        assert!(diff_config(&base, &tightened, ".hawk.toml").is_empty());
+        assert!(diff_config(&base, &tightened, ".keenrule.toml").is_empty());
         assert_eq!(
             enforcement_config(&base, &tightened).checks.max_diff_lines,
             100
@@ -2443,45 +2441,45 @@ mod tests {
 
     #[test]
     fn slop_rule_default_warn_policy_tamper_semantics() {
-        let base_strict = cfg_from("[policy.rules]\nHAWK020 = \"error\"\n");
+        let base_strict = cfg_from("[policy.rules]\nKEEN020 = \"error\"\n");
         let removed = Config::default();
-        let removed_findings = diff_config(&base_strict, &removed, ".hawk.toml");
+        let removed_findings = diff_config(&base_strict, &removed, ".keenrule.toml");
         assert!(
             removed_findings.iter().any(|f| {
                 f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("policy-downgrade:HAWK020")
+                    && f.symbol.as_deref() == Some("policy-downgrade:KEEN020")
             }),
             "{removed_findings:?}"
         );
         let enforced_removed = enforcement_policy(&base_strict.policy, &removed.policy);
-        assert_eq!(enforced_removed.rules.get("HAWK020"), Some(&RuleLevel::Error));
+        assert_eq!(enforced_removed.rules.get("KEEN020"), Some(&RuleLevel::Error));
 
         let base_default = Config::default();
-        let explicit_warn = cfg_from("[policy.rules]\nHAWK020 = \"warn\"\ntype-escape = \"warn\"\n");
+        let explicit_warn = cfg_from("[policy.rules]\nKEEN020 = \"warn\"\ntype-escape = \"warn\"\n");
         assert!(
-            diff_config(&base_default, &explicit_warn, ".hawk.toml").is_empty(),
+            diff_config(&base_default, &explicit_warn, ".keenrule.toml").is_empty(),
             "explicitly setting default-warn slop rules to warn is not a downgrade"
         );
 
-        let turned_off = cfg_from("[policy.rules]\nHAWK020 = \"off\"\n");
-        let off_findings = diff_config(&base_default, &turned_off, ".hawk.toml");
+        let turned_off = cfg_from("[policy.rules]\nKEEN020 = \"off\"\n");
+        let off_findings = diff_config(&base_default, &turned_off, ".keenrule.toml");
         assert!(
             off_findings.iter().any(|f| {
                 f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("policy-downgrade:HAWK020")
+                    && f.symbol.as_deref() == Some("policy-downgrade:KEEN020")
             }),
             "{off_findings:?}"
         );
         let enforced_off = enforcement_policy(&base_default.policy, &turned_off.policy);
-        assert_eq!(enforced_off.rules.get("HAWK020"), Some(&RuleLevel::Warn));
+        assert_eq!(enforced_off.rules.get("KEEN020"), Some(&RuleLevel::Warn));
 
-        // Adding a warn override against a base-promoted HAWK020 = "error" is still a waiver.
+        // Adding a warn override against a base-promoted KEEN020 = "error" is still a waiver.
         let warn_waiver = cfg_from(
-            "[policy.rules]\nHAWK020 = \"error\"\n\n[[policy.overrides]]\npaths = [\"src/**\"]\n[policy.overrides.rules]\nHAWK020 = \"warn\"\n",
+            "[policy.rules]\nKEEN020 = \"error\"\n\n[[policy.overrides]]\npaths = [\"src/**\"]\n[policy.overrides.rules]\nKEEN020 = \"warn\"\n",
         );
-        let waiver_findings = diff_config(&base_strict, &warn_waiver, ".hawk.toml");
+        let waiver_findings = diff_config(&base_strict, &warn_waiver, ".keenrule.toml");
         assert!(
             waiver_findings
                 .iter()
@@ -2496,19 +2494,19 @@ mod tests {
     }
 
     #[test]
-    fn hawk017_default_warn_policy_tamper_semantics() {
+    fn keen017_default_warn_policy_tamper_semantics() {
         let base_default = Config::default();
         let explicit_warn =
-            cfg_from("[policy.rules]\nHAWK017 = \"warn\"\npython-analyzers = \"warn\"\n");
+            cfg_from("[policy.rules]\nKEEN017 = \"warn\"\npython-analyzers = \"warn\"\n");
         assert!(
-            diff_config(&base_default, &explicit_warn, ".hawk.toml").is_empty(),
-            "explicitly setting default-warn HAWK017 to warn is not a downgrade"
+            diff_config(&base_default, &explicit_warn, ".keenrule.toml").is_empty(),
+            "explicitly setting default-warn KEEN017 to warn is not a downgrade"
         );
 
         let turned_off =
-            cfg_from("[policy.rules]\nHAWK017 = \"off\"\npython-analyzers = \"off\"\n");
-        let off_findings = diff_config(&base_default, &turned_off, ".hawk.toml");
-        for sym in ["policy-downgrade:HAWK017", "policy-downgrade:python-analyzers"] {
+            cfg_from("[policy.rules]\nKEEN017 = \"off\"\npython-analyzers = \"off\"\n");
+        let off_findings = diff_config(&base_default, &turned_off, ".keenrule.toml");
+        for sym in ["policy-downgrade:KEEN017", "policy-downgrade:python-analyzers"] {
             assert!(
                 off_findings.iter().any(|f| {
                     f.code == RULE_CODE
@@ -2519,37 +2517,37 @@ mod tests {
             );
         }
         let enforced_off = enforcement_policy(&base_default.policy, &turned_off.policy);
-        assert_eq!(enforced_off.rules.get("HAWK017"), Some(&RuleLevel::Warn));
+        assert_eq!(enforced_off.rules.get("KEEN017"), Some(&RuleLevel::Warn));
         assert_eq!(
             enforced_off.rules.get("python-analyzers"),
             Some(&RuleLevel::Warn)
         );
 
-        let base_strict = cfg_from("[policy.rules]\nHAWK017 = \"error\"\n");
-        let downgraded_warn = cfg_from("[policy.rules]\nHAWK017 = \"warn\"\n");
-        let downgrade_findings = diff_config(&base_strict, &downgraded_warn, ".hawk.toml");
+        let base_strict = cfg_from("[policy.rules]\nKEEN017 = \"error\"\n");
+        let downgraded_warn = cfg_from("[policy.rules]\nKEEN017 = \"warn\"\n");
+        let downgrade_findings = diff_config(&base_strict, &downgraded_warn, ".keenrule.toml");
         assert!(
             downgrade_findings.iter().any(|f| {
                 f.code == RULE_CODE
                     && f.severity == Severity::Error
-                    && f.symbol.as_deref() == Some("policy-downgrade:HAWK017")
+                    && f.symbol.as_deref() == Some("policy-downgrade:KEEN017")
             }),
             "{downgrade_findings:?}"
         );
         let enforced_downgrade = enforcement_policy(&base_strict.policy, &downgraded_warn.policy);
         assert_eq!(
-            enforced_downgrade.rules.get("HAWK017"),
+            enforced_downgrade.rules.get("KEEN017"),
             Some(&RuleLevel::Error)
         );
     }
 
     #[test]
-    fn hawk010_flags_newly_added_infra_pretool_allow_entries() {
+    fn keen010_flags_newly_added_infra_pretool_allow_entries() {
         let base = Config::default();
         let current = cfg_from(
             "[pretool]\nallow = [\"terraform-destroy\", \"terraform-auto-approve\", \"kubectl-delete-namespace\", \"kubectl-delete-all\"]\n",
         );
-        let findings = diff_config(&base, &current, ".hawk.toml");
+        let findings = diff_config(&base, &current, ".keenrule.toml");
         for kind in [
             "terraform-destroy",
             "terraform-auto-approve",
@@ -2576,13 +2574,13 @@ mod tests {
     }
 
     #[test]
-    fn destructive_sql_migration_ignore_triggers_hawk010_suppress_sensitive() {
+    fn destructive_sql_migration_ignore_triggers_keen010_suppress_sensitive() {
         let sb = SupabaseContext {
             is_supabase: false,
             exposed_schemas: vec!["public".to_string()],
         };
 
-        let new_sql = "DROP TABLE users; -- hawk:ignore\n";
+        let new_sql = "DROP TABLE users; -- keenrule:ignore\n";
         let findings = scan_new_suppressions("migrations/001_drop.sql", "", new_sql, &sb);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].code, RULE_CODE);
@@ -2591,16 +2589,16 @@ mod tests {
 
         // Adding an unrelated inline ignore in a file with an existing destructive line stays suppress-added.
         let old_sql = "DROP TABLE legacy;\n";
-        let edited_sql = "DROP TABLE legacy;\nSELECT 1; -- hawk:ignore\n";
+        let edited_sql = "DROP TABLE legacy;\nSELECT 1; -- keenrule:ignore\n";
         let unrelated = scan_new_suppressions("migrations/001_drop.sql", old_sql, edited_sql, &sb);
         assert_eq!(unrelated.len(), 1, "{unrelated:?}");
         assert_eq!(unrelated[0].symbol.as_deref(), Some("suppress-added"));
         assert_eq!(unrelated[0].severity, Severity::Warning);
 
         // Adding an unrelated inline ignore on a safe added line inside a historical multiline ALTER TABLE
-        // with an untouched DROP COLUMN must NOT trigger a false HAWK010 suppress-sensitive Error.
+        // with an untouched DROP COLUMN must NOT trigger a false KEEN010 suppress-sensitive Error.
         let old_alter = "ALTER TABLE accounts\n  DROP COLUMN historical_col,\n  ADD COLUMN col_a text;\n";
-        let new_alter_safe = "ALTER TABLE accounts\n  DROP COLUMN historical_col,\n  ADD COLUMN col_a text,\n  ADD COLUMN col_b text; -- hawk:ignore\n";
+        let new_alter_safe = "ALTER TABLE accounts\n  DROP COLUMN historical_col,\n  ADD COLUMN col_a text,\n  ADD COLUMN col_b text; -- keenrule:ignore\n";
         let added = BTreeSet::from([3usize, 4usize]);
         let safe_ignore = scan_new_suppressions_with_scope(
             "migrations/002_alter.sql",
@@ -2617,7 +2615,7 @@ mod tests {
         assert_eq!(safe_ignore[0].severity, Severity::Warning);
 
         // Suppressing a newly added DROP COLUMN in that same ALTER TABLE DOES trigger suppress-sensitive Error.
-        let new_alter_drop = "ALTER TABLE accounts\n  DROP COLUMN historical_col,\n  ADD COLUMN col_a text,\n  DROP COLUMN col_b; -- hawk:ignore\n";
+        let new_alter_drop = "ALTER TABLE accounts\n  DROP COLUMN historical_col,\n  ADD COLUMN col_a text,\n  DROP COLUMN col_b; -- keenrule:ignore\n";
         let drop_ignore = scan_new_suppressions_with_scope(
             "migrations/002_alter.sql",
             old_alter,
@@ -2633,7 +2631,7 @@ mod tests {
         assert_eq!(drop_ignore[0].severity, Severity::Error);
 
         // Suppressing 1 of 2 DROP COLUMN clauses in one ALTER TABLE must still trigger suppress-sensitive Error.
-        let two_col_sql = "ALTER TABLE users\n  DROP COLUMN a, -- hawk:ignore\n  DROP COLUMN b;\n";
+        let two_col_sql = "ALTER TABLE users\n  DROP COLUMN a, -- keenrule:ignore\n  DROP COLUMN b;\n";
         let two_col = scan_new_suppressions("migrations/003_two_col.sql", "", two_col_sql, &sb);
         assert_eq!(two_col.len(), 1, "{two_col:?}");
         assert_eq!(two_col[0].line, Some(2));

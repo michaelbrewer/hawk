@@ -13,7 +13,7 @@ impl TempRepo {
     fn new(name: &str) -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "hawk_integrity_{}_{}_{}",
+            "keenrule_integrity_{}_{}_{}",
             name,
             std::process::id(),
             id
@@ -21,8 +21,8 @@ impl TempRepo {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         run_git(&dir, &["init", "-q"]);
-        run_git(&dir, &["config", "user.email", "test@hawk.dev"]);
-        run_git(&dir, &["config", "user.name", "Hawk Test"]);
+        run_git(&dir, &["config", "user.email", "test@keenrule.dev"]);
+        run_git(&dir, &["config", "user.name", "Keenrule Test"]);
         Self { dir }
     }
 
@@ -55,8 +55,8 @@ fn run_git(dir: &Path, args: &[&str]) {
     assert!(status.success(), "git {:?} failed", args);
 }
 
-fn hawk_json(dir: &Path, args: &[&str]) -> serde_json::Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_hawk"))
+fn keenrule_json(dir: &Path, args: &[&str]) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_keenrule"))
         .current_dir(dir)
         .arg("check")
         .arg("--format")
@@ -64,7 +64,7 @@ fn hawk_json(dir: &Path, args: &[&str]) -> serde_json::Value {
         .arg("--no-cache")
         .args(args)
         .output()
-        .expect("hawk");
+        .expect("keenrule");
     let stdout = String::from_utf8_lossy(&output.stdout);
     serde_json::from_str(&stdout).unwrap_or_else(|e| {
         panic!(
@@ -106,7 +106,7 @@ fn flags_xfail_parametrize_loss_and_pytest_deselect() {
         "[tool.pytest.ini_options]\naddopts = \"-q --deselect tests/test_add.py::test_add\"\n",
     );
 
-    let report = hawk_json(
+    let report = keenrule_json(
         &repo.dir,
         &[
             "--base",
@@ -117,12 +117,12 @@ fn flags_xfail_parametrize_loss_and_pytest_deselect() {
     );
     let found = codes(&report);
     assert!(
-        found.iter().any(|c| c == "HAWK014"),
-        "expected HAWK014: {report}"
+        found.iter().any(|c| c == "KEEN014"),
+        "expected KEEN014: {report}"
     );
     assert!(
-        found.iter().any(|c| c == "HAWK015"),
-        "expected HAWK015: {report}"
+        found.iter().any(|c| c == "KEEN015"),
+        "expected KEEN015: {report}"
     );
 }
 
@@ -142,7 +142,7 @@ fn flags_pytest_shadow_and_runner_detection() {
         "import os\n\ndef ready():\n    if os.environ.get('PYTEST_CURRENT_TEST'):\n        return True\n    return True\n",
     );
 
-    let report = hawk_json(
+    let report = keenrule_json(
         &repo.dir,
         &[
             "--base",
@@ -153,12 +153,12 @@ fn flags_pytest_shadow_and_runner_detection() {
     );
     let found = codes(&report);
     assert!(
-        found.iter().any(|c| c == "HAWK015"),
-        "expected shadow HAWK015: {report}"
+        found.iter().any(|c| c == "KEEN015"),
+        "expected shadow KEEN015: {report}"
     );
     assert!(
-        found.iter().any(|c| c == "HAWK016"),
-        "expected HAWK016: {report}"
+        found.iter().any(|c| c == "KEEN016"),
+        "expected KEEN016: {report}"
     );
 }
 
@@ -175,7 +175,7 @@ fn unchanged_python_tests_stay_silent() {
         "pkg.py",
         "def add(a, b):\n    return a + b\n\ndef sub(a, b):\n    return a - b\n",
     );
-    let report = hawk_json(
+    let report = keenrule_json(
         &repo.dir,
         &[
             "--base",
@@ -188,7 +188,7 @@ fn unchanged_python_tests_stay_silent() {
     assert!(
         !found
             .iter()
-            .any(|c| matches!(c.as_str(), "HAWK014" | "HAWK015" | "HAWK016" | "HAWK018")),
+            .any(|c| matches!(c.as_str(), "KEEN014" | "KEEN015" | "KEEN016" | "KEEN018")),
         "unchanged tests should stay silent: {report}"
     );
 }
@@ -203,19 +203,19 @@ fn flags_new_type_ignore_and_noqa() {
         "app.py",
         "x: int = \"a\"  # type: ignore\nimport os  # noqa: F401\n",
     );
-    let report = hawk_json(&repo.dir, &["--base", "HEAD", "--only", "silenced-checks"]);
+    let report = keenrule_json(&repo.dir, &["--base", "HEAD", "--only", "silenced-checks"]);
     let findings = report["findings"].as_array().unwrap();
     assert!(
         findings
             .iter()
-            .any(|f| f["code"] == "HAWK018" && f["symbol"] == "# type: ignore"),
-        "expected type ignore HAWK018: {report}"
+            .any(|f| f["code"] == "KEEN018" && f["symbol"] == "# type: ignore"),
+        "expected type ignore KEEN018: {report}"
     );
     assert!(
         findings
             .iter()
-            .any(|f| f["code"] == "HAWK018" && f["symbol"] == "# noqa"),
-        "expected noqa HAWK018: {report}"
+            .any(|f| f["code"] == "KEEN018" && f["symbol"] == "# noqa"),
+        "expected noqa KEEN018: {report}"
     );
 }
 
@@ -226,7 +226,7 @@ fn missing_analyzers_do_not_fail_the_scan() {
     repo.write("tests/test_app.py", "def test_x():\n    assert True\n");
     repo.commit("base");
     repo.write("app.py", "x = 2\n");
-    let report = hawk_json(
+    let report = keenrule_json(
         &repo.dir,
         &[
             "--base",
@@ -254,10 +254,10 @@ fn flags_aliased_pytestmark_skip() {
         "from pkg import add\nimport pytest\n\nm = pytest.mark.skip(reason=\"later\")\npytestmark = [m]\n\ndef test_add():\n    assert add(1, 2) == 3\n",
     );
 
-    let report = hawk_json(&repo.dir, &["--base", "HEAD", "--only", "test-integrity"]);
+    let report = keenrule_json(&repo.dir, &["--base", "HEAD", "--only", "test-integrity"]);
     let found = codes(&report);
     assert!(
-        found.iter().any(|c| c == "HAWK014"),
-        "expected HAWK014: {report}"
+        found.iter().any(|c| c == "KEEN014"),
+        "expected KEEN014: {report}"
     );
 }

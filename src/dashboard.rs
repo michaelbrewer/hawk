@@ -2,13 +2,13 @@ use crate::report::CheckReport;
 use std::fs;
 use std::path::Path;
 
-const REPORT_JSON_PLACEHOLDER: &str = "__HAWK_REPORT_JSON__";
-const TITLE_PLACEHOLDER: &str = "__HAWK_TITLE__";
+const REPORT_JSON_PLACEHOLDER: &str = "__KEENRULE_REPORT_JSON__";
+const TITLE_PLACEHOLDER: &str = "__KEENRULE_TITLE__";
 
 /// Renders a self-contained, offline-capable HTML5 dashboard for a [`CheckReport`].
 pub fn render_html(report: &CheckReport) -> Result<String, String> {
     let safe_json = serialize_safe_json(report)?;
-    let title = format!("Hawk Report — {}", escape_html(&report.repo_name));
+    let title = format!("Keenrule Report — {}", escape_html(&report.repo_name));
 
     Ok(DASHBOARD_TEMPLATE
         .replace(TITLE_PLACEHOLDER, &title)
@@ -68,7 +68,7 @@ mod tests {
     fn sample_report() -> CheckReport {
         CheckReport {
             schema_version: "1.0".into(),
-            tool: "hawk 0.1.0".into(),
+            tool: "keenrule 0.1.0".into(),
             repo_name: "acme/<script>repo".into(),
             base_ref: Some("HEAD".into()),
             passed: false,
@@ -85,7 +85,7 @@ mod tests {
             ],
             summary: ReportSummary::default(),
             findings: vec![Finding {
-                code: "HAWK004".into(),
+                code: "KEEN004".into(),
                 check: "require-assertions".into(),
                 severity: Severity::Error,
                 language: Some("TypeScript".into()),
@@ -103,7 +103,8 @@ mod tests {
     fn renders_self_contained_html_and_escapes_script_tag() {
         let html = render_html(&sample_report()).expect("render should succeed");
         assert!(html.starts_with("<!DOCTYPE html>"));
-        assert!(html.contains("<title>Hawk Report — acme/&lt;script&gt;repo</title>"));
+        assert!(html.contains("<title>Keenrule Report — acme/&lt;script&gt;repo</title>"));
+        assert!(html.contains("#060d1c") && html.contains("#0ed2dc") && html.contains("#f25422"));
         assert!(html.contains(r"<\/script>"));
         // Only the two intentional closing script tags should exist in the entire document.
         assert_eq!(html.matches("</script>").count(), 2);
@@ -111,11 +112,11 @@ mod tests {
 
     #[test]
     fn writes_dashboard_file_to_disk() {
-        let dir = std::env::temp_dir().join("hawk-dashboard-test");
+        let dir = std::env::temp_dir().join("keenrule-dashboard-test");
         let path = dir.join("nested").join("report.html");
         write_dashboard(&sample_report(), &path).expect("write should succeed");
         let content = fs::read_to_string(&path).expect("file should be readable");
-        assert!(content.contains("HAWK004"));
+        assert!(content.contains("KEEN004"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

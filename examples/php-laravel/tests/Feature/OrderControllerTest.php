@@ -19,7 +19,7 @@ final class OrderControllerTest extends TestCase
         $this->assertSame('created', $order['status']);
     }
 
-    // Intentional assertion-free test to exercise HAWK004.
+    // Intentional assertion-free test to exercise KEEN004.
     public function testOrderEndpointSmoke(): void
     {
         $controller = new OrderController();

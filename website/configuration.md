@@ -1,11 +1,11 @@
 ---
 title: Configuration
-description: .hawk.toml checks, ignores, policy overrides, frameworks, custom languages, and plugins.
+description: .keenrule.toml checks, ignores, policy overrides, frameworks, custom languages, and plugins.
 ---
 
 # Configuration
 
-Hawk runs with zero config. `hawk init` writes a starter `.hawk.toml`. `hawk init --detect` fills languages, monorepo roots, and installed plugins. Pass `--dry-run` to preview changes before writing, and `--agents-md` to opt into adding Hawk guidance to `AGENTS.md`.
+Keenrule runs with zero config. `keenrule init` writes a starter `.keenrule.toml`. `keenrule init --detect` fills languages, monorepo roots, and installed plugins. Pass `--dry-run` to preview changes before writing, and `--agents-md` to opt into adding Keenrule guidance to `AGENTS.md`.
 
 ## Checks and ignores
 
@@ -35,27 +35,27 @@ swallowed_errors = true
 over_mocking = true
 strictness_weakening = true
 unvalidated_parse = true
-# Opt-in oversized-diff review flag (HAWK023). Off by default.
+# Opt-in oversized-diff review flag (KEEN023). Off by default.
 # diff_size = true
 # max_diff_lines = 800
 ```
 
-`HAWK017` invokes already-installed local analyzers and skips any tool that is not on `PATH`. It does not install Ruff or ty.
+`KEEN017` invokes already-installed local analyzers and skips any tool that is not on `PATH`. It does not install Ruff or ty.
 
-On diff scans, `HAWK010` evaluates this file against the base revision. A working-tree edit that disables a check (including `backend_exposure`, `agent_config`, `dependency_review`, or `HAWK020`–`HAWK025`), weakens policy defaults, raises `max_diff_lines`, adds an ignore, or adds a `[pretool].allow` entry is itself a finding, and the rest of the scan keeps the base policy.
+On diff scans, `KEEN010` evaluates this file against the base revision. A working-tree edit that disables a check (including `backend_exposure`, `agent_config`, `dependency_review`, or `KEEN020`–`KEEN025`), weakens policy defaults, raises `max_diff_lines`, adds an ignore, or adds a `[pretool].allow` entry is itself a finding, and the rest of the scan keeps the base policy.
 
 ## Policy, baselines, and waivers
 
 ```toml
 [policy]
-baseline_file = ".hawk-baseline.json"
+baseline_file = ".keenrule-baseline.json"
 
 [policy.rules]
 dead-code = "warn"
-HAWK011 = "error"
-HAWK012 = "warn"
-HAWK013 = "error"
-HAWK020 = "error"
+KEEN011 = "error"
+KEEN012 = "warn"
+KEEN013 = "error"
+KEEN020 = "error"
 
 [[policy.overrides]]
 paths = ["legacy/**"]
@@ -68,10 +68,10 @@ dead-code = "off"
 backend-exposure = "warn"
 ```
 
-Rules can be keyed by either rule code (`HAWK008`, `HAWK011`–`HAWK013`, `HAWK017`, `HAWK020`–`HAWK025`) or check name (`ci-supply-chain`, `backend-exposure`, `agent-config`, `dependency-review`, `python-analyzers`, `type-escape`, `swallowed-errors`, `over-mocking`, `diff-size`, `strictness-weakening`, `unvalidated-parse`). By default, critical `HAWK008` findings (including PR/MR-triggered `ci-terraform-auto-approve-pr`), high-risk `HAWK012` findings (`mcp-server-modified`, `permission-bypass`, `hooks-disabled`, `permission-deny-removed`, `sandbox-disabled`, `sandbox-weakened`), `HAWK013`, and critical `HAWK011` findings emit `error`, while ungated non-PR CI `terraform`/`tofu apply -auto-approve` (`HAWK008` `ci-terraform-auto-approve-ungated`), lower-risk `HAWK012` findings (`mcp-server-added`, `skill-added`, `skill-modified`, `auto-run`, `mcp-auto-enable`), Supabase missing-RLS / Firebase open-read / destructive-migration `HAWK011` findings, `HAWK017`, and `HAWK020`–`HAWK025` emit `warn` (`HAWK023` is off unless `diff_size = true`). You can escalate any of `HAWK008`, `HAWK011`, `HAWK012`, `HAWK017`, or `HAWK020`–`HAWK025` to `"error"` in `[policy.rules]` (same-PR `hawk:ignore` comments cannot hide `HAWK008`, `HAWK011`, or `HAWK020`–`HAWK025` once promoted to `error`) or scope temporary waivers in `[[policy.overrides]]`.
+Rules can be keyed by either rule code (`KEEN008`, `KEEN011`–`KEEN013`, `KEEN017`, `KEEN020`–`KEEN025`) or check name (`ci-supply-chain`, `backend-exposure`, `agent-config`, `dependency-review`, `python-analyzers`, `type-escape`, `swallowed-errors`, `over-mocking`, `diff-size`, `strictness-weakening`, `unvalidated-parse`). By default, critical `KEEN008` findings (including PR/MR-triggered `ci-terraform-auto-approve-pr`), high-risk `KEEN012` findings (`mcp-server-modified`, `permission-bypass`, `hooks-disabled`, `permission-deny-removed`, `sandbox-disabled`, `sandbox-weakened`), `KEEN013`, and critical `KEEN011` findings emit `error`, while ungated non-PR CI `terraform`/`tofu apply -auto-approve` (`KEEN008` `ci-terraform-auto-approve-ungated`), lower-risk `KEEN012` findings (`mcp-server-added`, `skill-added`, `skill-modified`, `auto-run`, `mcp-auto-enable`), Supabase missing-RLS / Firebase open-read / destructive-migration `KEEN011` findings, `KEEN017`, and `KEEN020`–`KEEN025` emit `warn` (`KEEN023` is off unless `diff_size = true`). You can escalate any of `KEEN008`, `KEEN011`, `KEEN012`, `KEEN017`, or `KEEN020`–`KEEN025` to `"error"` in `[policy.rules]` (same-PR `keenrule:ignore` comments cannot hide `KEEN008`, `KEEN011`, or `KEEN020`–`KEEN025` once promoted to `error`) or scope temporary waivers in `[[policy.overrides]]`.
 
-1. Run `hawk baseline` once to commit `.hawk-baseline.json`.
-2. On every PR, `hawk check --base origin/main` blocks only new violations.
+1. Run `keenrule baseline` once to commit `.keenrule-baseline.json`.
+2. On every PR, `keenrule check --base origin/main` blocks only new violations.
 3. Waivers need a strict `YYYY-MM-DD` `expires` date.
 
 ## Pre-tool destructive-command guard
@@ -81,7 +81,7 @@ Rules can be keyed by either rule code (`HAWK008`, `HAWK011`–`HAWK013`, `HAWK0
 allow = ["git-force-with-lease", "supabase-db-reset"]
 ```
 
-`hawk hook-pretool` reads `[pretool].allow` from the repository's `.hawk.toml` (walking up to the git root) so teams can opt out specific destructive-command rules (or `"all"`) without disabling the rest of the pre-tool guard. Inside a git repository, only entries already committed in `HEAD` and still present in the working tree take effect, so an agent cannot self-allow a destructive command in the same turn. Supported pre-tool rule IDs:
+`keenrule hook-pretool` reads `[pretool].allow` from the repository's `.keenrule.toml` (walking up to the git root) so teams can opt out specific destructive-command rules (or `"all"`) without disabling the rest of the pre-tool guard. Inside a git repository, only entries already committed in `HEAD` and still present in the working tree take effect, so an agent cannot self-allow a destructive command in the same turn. Supported pre-tool rule IDs:
 
 - `recursive-delete`
 - `git-reset-hard`
@@ -98,7 +98,7 @@ allow = ["git-force-with-lease", "supabase-db-reset"]
 - `kubectl-delete-namespace`
 - `kubectl-delete-all`
 
-`HAWK010` flags newly added `[pretool].allow` entries in PR diffs (`pretool-allow-added:<rule>`) so an agent cannot self-whitelist destructive commands mid-PR. Commit intentional opt-outs on the base branch after human review.
+`KEEN010` flags newly added `[pretool].allow` entries in PR diffs (`pretool-allow-added:<rule>`) so an agent cannot self-whitelist destructive commands mid-PR. Commit intentional opt-outs on the base branch after human review.
 
 ## Frameworks and custom languages
 
@@ -107,7 +107,7 @@ allow = ["git-force-with-lease", "supabase-db-reset"]
 entrypoint_annotations = ["@my_app.task"]
 
 [[custom_languages]]
-# See `hawk init` output and src/lang.rs for the full LanguageSpec shape.
+# See `keenrule init` output and src/lang.rs for the full LanguageSpec shape.
 ```
 
 Built-in languages: TypeScript, JavaScript, Python, Java, Kotlin, C#, Go, Rust, PHP, C/C++, SQL (Postgres), Terraform (HCL), Swift, Ruby, Bash/Shell, and PowerShell.
@@ -125,10 +125,10 @@ name = "knip"
 name = "jscpd"
 ```
 
-Hawk includes 17 built-in opt-in SARIF/JSON presets (see [rules](rules.md#hawk_plugin)). `knip` emits SARIF on stdout; `jscpd` writes its SARIF report to an isolated temporary directory without modifying the repository.
+Keenrule includes 17 built-in opt-in SARIF/JSON presets (see [rules](rules.md#keen_plugin)). `knip` emits SARIF on stdout; `jscpd` writes its SARIF report to an isolated temporary directory without modifying the repository.
 
 Plugins execute argv-only, never through a shell. Treat `[[plugins]]` as a trust boundary when scanning untrusted repositories.
 
 ## Cache
 
-Hawk writes `.hawk/cache.json`. Disable it with `--no-cache`. The cache is a local speedup, not an integrity attestation.
+Keenrule writes `.keenrule/cache.json`. Disable it with `--no-cache`. The cache is a local speedup, not an integrity attestation.

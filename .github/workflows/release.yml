@@ -53,18 +53,18 @@ jobs:
         if: matrix.ext == 'tar.gz'
         run: |
           mkdir -p dist
-          tar -czf "dist/hawk-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" hawk
+          tar -czf "dist/keenrule-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" keenrule
       - name: Package archive (Windows)
         if: matrix.ext == 'zip'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "target/${{ matrix.target }}/release/hawk.exe" -DestinationPath "dist/hawk-${{ matrix.target }}.zip"
+          Compress-Archive -Path "target/${{ matrix.target }}/release/keenrule.exe" -DestinationPath "dist/keenrule-${{ matrix.target }}.zip"
       - name: Upload release artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hawk-${{ matrix.target }}
-          path: dist/hawk-${{ matrix.target }}.${{ matrix.ext }}
+          name: keenrule-${{ matrix.target }}
+          path: dist/keenrule-${{ matrix.target }}.${{ matrix.ext }}
 
   release:
     name: Publish GitHub Release
@@ -79,7 +79,7 @@ jobs:
           merge-multiple: true
       - name: Generate SHA256SUMS.txt
         working-directory: dist
-        run: sha256sum hawk-* > SHA256SUMS.txt
+        run: sha256sum keenrule-* > SHA256SUMS.txt
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:

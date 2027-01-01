@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const CHECK_INTEGRITY: &str = "test-integrity";
 pub const CHECK_SETTINGS: &str = "test-settings";
-pub const CODE_INTEGRITY: &str = "HAWK014";
-pub const CODE_SETTINGS: &str = "HAWK015";
+pub const CODE_INTEGRITY: &str = "KEEN014";
+pub const CODE_SETTINGS: &str = "KEEN015";
 
 /// One collected test, independent of language.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +118,7 @@ fn read_head(
     std::fs::read_to_string(root.join(rel_path)).ok()
 }
 
-/// Compare base and head inventories for one file. Rename matching is left to HAWK002.
+/// Compare base and head inventories for one file. Rename matching is left to KEEN002.
 pub fn diff_inventories(
     file: &str,
     language: &str,

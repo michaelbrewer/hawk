@@ -1,4 +1,4 @@
-//! `HAWK020`: type-escape hatches on newly added lines.
+//! `KEEN020`: type-escape hatches on newly added lines.
 //!
 //! Python `# type: ignore` / `# noqa` are intentionally omitted; another change
 //! owns those suppressions.
@@ -11,7 +11,7 @@ use crate::slop::{self, SlopFile};
 use regex::Regex;
 use std::sync::OnceLock;
 
-pub const RULE_CODE: &str = "HAWK020";
+pub const RULE_CODE: &str = "KEEN020";
 pub const CHECK_NAME: &str = "type-escape";
 
 pub fn scan_files(files: &[SlopFile<'_>]) -> Vec<Finding> {
@@ -68,7 +68,7 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-// Kept local rather than in lang.rs::test_file_matchers so HAWK004 does not false-positive
+// Kept local rather than in lang.rs::test_file_matchers so KEEN004 does not false-positive
 // on type-only assertions like `expectTypeOf` / `assertType`.
 fn is_type_test_path(rel_path: &str) -> bool {
     const TYPE_TEST_SUFFIXES: &[&str] = &[
@@ -349,7 +349,7 @@ mod tests {
         added.insert(2);
         let findings = scan_files(&[file(&registry, "src/a.ts", src, Some(added))]);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].code, "HAWK020");
+        assert_eq!(findings[0].code, "KEEN020");
         assert_eq!(findings[0].symbol.as_deref(), Some("as any"));
         assert_eq!(findings[0].severity, Severity::Warning);
 
@@ -604,16 +604,16 @@ mod tests {
         ]);
         let files: Vec<&str> = findings.iter().map(|f| f.file.as_str()).collect();
         assert_eq!(files, vec!["src/app.ts", "src/app-test-d.ts"], "{findings:?}");
-        assert!(findings.iter().all(|f| f.code == "HAWK020"));
+        assert!(findings.iter().all(|f| f.code == "KEEN020"));
     }
 
     #[test]
-    fn hawk_ignore_waives_escape() {
+    fn keenrule_ignore_waives_escape() {
         let registry = registry();
         let findings = scan_files(&[file(
             &registry,
             "src/a.ts",
-            "const b = value as any; // hawk:ignore\n",
+            "const b = value as any; // keenrule:ignore\n",
             None,
         )]);
         assert!(findings.is_empty());

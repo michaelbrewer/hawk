@@ -24,7 +24,7 @@ BEFORE UPDATE ON invoices
 FOR EACH ROW
 EXECUTE FUNCTION set_updated_at();
 
--- Intentional dead function to exercise HAWK006.
+-- Intentional dead function to exercise KEEN006.
 CREATE OR REPLACE FUNCTION legacy_cleanup(cutoff TIMESTAMPTZ)
 RETURNS INTEGER AS $$
 DECLARE

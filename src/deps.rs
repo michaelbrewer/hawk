@@ -2,7 +2,7 @@ use crate::report::{Finding, Severity};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub const RULE_CODE: &str = "HAWK013";
+pub const RULE_CODE: &str = "KEEN013";
 pub const CHECK_NAME: &str = "dependency-review";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

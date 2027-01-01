@@ -1,6 +1,6 @@
-# Contributing to Hawk
+# Contributing to Keenrule
 
-Thanks for helping improve Hawk. Keep changes minimal, root-cause focused, and fast to build—see [CODING_STANDARDS.md](CODING_STANDARDS.md) and [docs/adr/](docs/adr/) before opening a PR.
+Thanks for helping improve Keenrule. Keep changes minimal, root-cause focused, and fast to build—see [CODING_STANDARDS.md](CODING_STANDARDS.md) and [docs/adr/](docs/adr/) before opening a PR.
 
 ## Local Setup
 
@@ -9,13 +9,13 @@ Requirements:
 - `git` (used by diff-scoped checks and file discovery)
 
 ```bash
-git clone https://github.com/michaelbrewer/hawk.git && cd hawk
+git clone https://github.com/michaelbrewer/keenrule.git && cd keenrule
 cargo build
-# Optional: install the `hawk` binary locally
+# Optional: install the `keenrule` binary locally
 cargo install --path .
 ```
 
-Hawk has only 6 direct crates (`clap`, `regex`, `serde`, `serde_json`, `toml`, `walkdir`). Prefer `std` over adding new dependencies; record non-obvious architectural trade-offs in `docs/adr/NNNN-slug.md`.
+Keenrule has only 6 direct crates (`clap`, `regex`, `serde`, `serde_json`, `toml`, `walkdir`). Prefer `std` over adding new dependencies; record non-obvious architectural trade-offs in `docs/adr/NNNN-slug.md`.
 
 ## Before You Push
 
@@ -24,8 +24,8 @@ Every PR must pass the same checks CI enforces:
 ```bash
 cargo clippy --all-targets -- -D warnings
 cargo test --locked
-# Dogfood Hawk on itself (debug or release build)
-./target/debug/hawk check --all
+# Dogfood Keenrule on itself (debug or release build)
+./target/debug/keenrule check --all
 ```
 
 If you touch `editors/vscode/`, run its test suite as well (`node --test editors/vscode/extension.test.js`).
@@ -34,7 +34,7 @@ If you touch `editors/vscode/`, run its test suite as well (`node --test editors
 
 The public site is built with [Zensical](https://zensical.org/) from `website/`, `zensical.toml`, and `overrides/`. Architecture Decision Records stay in `docs/adr/` and are published through the `website/adr` symlink.
 
-**User-facing changes must update the site docs in the same PR.** That includes new or changed rule codes, CLI flags, install paths, hooks, CI templates, configuration keys, and landing-page claims. Update `website/rules.md` whenever `src/sarif.rs` gains a built-in `HAWK` code. Do not publish `docs/LAUNCH_KIT.md` or other internal launch material.
+**User-facing changes must update the site docs in the same PR.** That includes new or changed rule codes, CLI flags, install paths, hooks, CI templates, configuration keys, and landing-page claims. Update `website/rules.md` whenever `src/sarif.rs` gains a built-in `KEEN` code. Do not publish `docs/LAUNCH_KIT.md` or other internal launch material.
 
 ```bash
 python3 -m pip install "zensical==0.1.8"
@@ -60,7 +60,7 @@ The build writes `site/`. Do not commit that directory.
 
 ### Add a rule or a page
 
-1. Add the rule in the CLI and give it a `HAWK` code in `src/sarif.rs`.
+1. Add the rule in the CLI and give it a `KEEN` code in `src/sarif.rs`.
 2. Document the code in `website/rules.md`. `python3 scripts/check-site-rules.py` fails if a built-in code is missing.
 3. Update landing copy in `website/index.md` when the public rule range or behavior changes.
 4. For a new docs page, add `website/<page>.md` and list it in `zensical.toml` `nav`.
@@ -84,8 +84,8 @@ After the Pages source switch:
 
 1. Open **Actions → Documentation → Run workflow** on `main`.
 2. Wait for **Build and deploy docs** to finish.
-3. Confirm `https://michaelbrewer.github.io/hawk/` shows the Zensical landing page, and that `/rules/` and `/install/` load.
-4. Confirm the social preview image still resolves at `https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png`.
+3. Confirm `https://michaelbrewer.github.io/keenrule/` shows the Zensical landing page, and that `/rules/` and `/install/` load.
+4. Confirm the social preview image still resolves at `https://michaelbrewer.github.io/keenrule/assets/keenrule-social-preview.png`.
 
 Later deploys happen automatically on matching pushes to `main`. Pull requests only run **Documentation CI**; they do not publish.
 
@@ -112,16 +112,16 @@ Examples:
 
 ## Adding a Language or Framework
 
-- **Project-local (no fork needed):** Extend any built-in language with `[frameworks.<lang>]` or register a new stack with `[[custom_languages]]` in `.hawk.toml`.
+- **Project-local (no fork needed):** Extend any built-in language with `[frameworks.<lang>]` or register a new stack with `[[custom_languages]]` in `.keenrule.toml`.
 - **Built-in support:**
   1. Add or update the `LanguageSpec` entry in [src/lang.rs](src/lang.rs) (test file patterns, test/entrypoint annotations, skip markers, assertion and tautology patterns, and `suggested_test_hint`).
   2. Fix shared lexer/scanner gaps in [src/parse.rs](src/parse.rs) rather than adding language-specific hacks in [src/checks.rs](src/checks.rs).
   3. Add a focused regression test in [tests/guardrails.rs](tests/guardrails.rs) covering both a true positive and a clean pass.
-  4. Verify with `hawk languages` and `hawk check --all`.
+  4. Verify with `keenrule languages` and `keenrule check --all`.
 
 ## Adding a Structured Plugin Preset
 
-External analyzers are opt-in via `[[plugins]]` in `.hawk.toml` and execute strictly **argv-only** (never via a shell) in [src/plugins.rs](src/plugins.rs). Diff scans also run installed `ruff` and `ty` (and configured pyright/mypy/bandit/vulture) through `src/analyzers.rs`, reporting only findings that are new versus the base and skipping any tool that is not on `PATH`:
+External analyzers are opt-in via `[[plugins]]` in `.keenrule.toml` and execute strictly **argv-only** (never via a shell) in [src/plugins.rs](src/plugins.rs). Diff scans also run installed `ruff` and `ty` (and configured pyright/mypy/bandit/vulture) through `src/analyzers.rs`, reporting only findings that are new versus the base and skipping any tool that is not on `PATH`:
 
 1. Add a `PluginPreset` entry to `BUILTIN_PRESETS` (name, command, default args, languages, `PluginFormat`, description).
 2. Reuse `PluginFormat::Sarif` whenever the tool supports SARIF output; otherwise add a JSON parser returning `Finding` values using the canonical schema (`src/report.rs`).

@@ -2,6 +2,6 @@
 /cloud-poc
 /site
 .cache
-.hawk-baseline.json
+.keenrule-baseline.json
 .DS_Store
 

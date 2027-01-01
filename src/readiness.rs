@@ -29,13 +29,13 @@ const RANK_TRACKED_SECRETS: u8 = 10;
 const RANK_PERMISSION_BYPASS: u8 = 11;
 const RANK_GITIGNORE_MISSING: u8 = 12;
 const RANK_ZERO_TESTS: u8 = 13;
-const RANK_HAWK_HOOKS: u8 = 20;
-const RANK_HAWK008: u8 = 30;
+const RANK_KEENRULE_HOOKS: u8 = 20;
+const RANK_KEEN008: u8 = 30;
 const RANK_CLAUDE_DENY: u8 = 31;
 const RANK_PR_CI: u8 = 32;
 const RANK_LOCKFILE: u8 = 33;
 const RANK_GITIGNORE_PARTIAL: u8 = 40;
-const RANK_HAWK_CONFIG: u8 = 41;
+const RANK_KEENRULE_CONFIG: u8 = 41;
 const RANK_CODEOWNERS: u8 = 42;
 const RANK_DIFF_SIZE: u8 = 43;
 const RANK_INSTRUCTIONS: u8 = 44;
@@ -50,8 +50,8 @@ const AGENT_HOOK_FILES: &[(&str, &str)] = &[
     (".cursor/hooks.json", "cursor"),
     (".codex/hooks.json", "codex"),
     (".gemini/settings.json", "gemini"),
-    (".github/hooks/hawk.json", "copilot"),
-    (".grok/hooks/hawk.json", "grok"),
+    (".github/hooks/keenrule.json", "copilot"),
+    (".grok/hooks/keenrule.json", "grok"),
     (".agents/hooks.json", "antigravity"),
 ];
 
@@ -161,8 +161,8 @@ fn push_step(
 }
 
 struct ReadinessRegexes {
-    hawk_hook_cmd: Regex,
-    hawk_ci_cmd: Regex,
+    keenrule_hook_cmd: Regex,
+    keenrule_ci_cmd: Regex,
     ci_test_cmd: Regex,
     ci_install_cmd: Regex,
     pr_trigger: Regex,
@@ -179,11 +179,11 @@ fn regexes() -> &'static ReadinessRegexes {
     RE.get_or_init(|| {
         let compile = |pat: &str| Regex::new(pat).expect("built-in readiness regex must compile");
         ReadinessRegexes {
-            hawk_hook_cmd: compile(
-                r"\bhawk\s+(?:hook-stop|hook-pretool|hook-antigravity-stop|check)\b",
+            keenrule_hook_cmd: compile(
+                r"\bkeenrule\s+(?:hook-stop|hook-pretool|hook-antigravity-stop|check)\b",
             ),
-            hawk_ci_cmd: compile(
-                r#"(?i)(?:\bhawk\s+check\b|^\s*(?:-\s*)?uses\s*:\s*["']?michaelbrewer/hawk(?:@|/|\s|$)|michaelbrewer/hawk/[^\s"']*hawk(?:\.gitlab-ci)?\.ya?ml)"#,
+            keenrule_ci_cmd: compile(
+                r#"(?i)(?:\bkeenrule\s+check\b|^\s*(?:-\s*)?uses\s*:\s*["']?michaelbrewer/keenrule(?:@|/|\s|$)|michaelbrewer/keenrule/[^\s"']*keenrule(?:\.gitlab-ci)?\.ya?ml)"#,
             ),
             ci_test_cmd: compile(
                 r"(?i)\b(?:cargo\s+(?:test|nextest)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test(?::|\b)|pytest|python3?\s+-m\s+(?:pytest|unittest)|go\s+test|vitest|jest|playwright\s+test|cypress\s+run|mvn\s+(?:test|verify)|(?:\./)?gradlew?\s+(?:test|check)|dotnet\s+test|rspec|bundle\s+exec\s+(?:rspec|rake\s+test)|phpunit|pest|swift\s+test|ctest|bats|make\s+test|terraform\s+test|tofu\s+test|node\s+--test)\b",
@@ -245,12 +245,12 @@ pub fn assess_repo(
     let scanned = scan_repo(root, git_root.as_deref(), cfg, registry);
     let mut steps: Vec<RankedStep> = Vec::new();
 
-    let has_hawk_toml = config_path.is_some_and(Path::is_file)
-        || root.join(".hawk.toml").is_file()
-        || git_root.as_deref().is_some_and(|gr| gr.join(".hawk.toml").is_file());
+    let has_keenrule_toml = config_path.is_some_and(Path::is_file)
+        || root.join(".keenrule.toml").is_file()
+        || git_root.as_deref().is_some_and(|gr| gr.join(".keenrule.toml").is_file());
 
     // 1. Agent Containment
-    let agent = assess_agent_containment(root, git_root.as_deref(), has_hawk_toml, &mut steps);
+    let agent = assess_agent_containment(root, git_root.as_deref(), has_keenrule_toml, &mut steps);
     // 2. Secret & State Hygiene
     let has_terraform = scanned.languages.contains("terraform") || !scanned.tf_by_dir.is_empty();
     let secret_hygiene =
@@ -261,7 +261,7 @@ pub fn assess_repo(
         git_root.as_deref(),
         cfg,
         registry,
-        has_hawk_toml,
+        has_keenrule_toml,
         &scanned,
         &mut steps,
     );
@@ -287,7 +287,7 @@ pub fn assess_repo(
         verification.total_code_scopes == 0 || verification.has_any_tests || scanned.truncated;
 
     let tier1_met = !tier0_failed
-        && agent.has_hawk_hook
+        && agent.has_keenrule_hook
         && secret_hygiene.gitignore_bare_ok
         && tests_prereq_met;
 
@@ -295,8 +295,8 @@ pub fn assess_repo(
     let tier2_met = tier1_met
         && ci_gate.has_pr_ci
         && ci_tests_ok
-        && ci_gate.ci_runs_hawk
-        && ci_gate.hawk008_errors == 0
+        && ci_gate.ci_runs_keenrule
+        && ci_gate.keen008_errors == 0
         && repro.lockfiles_ok
         && agent.claude_deny_ok;
 
@@ -340,7 +340,7 @@ pub fn assess_repo(
 
     ReadinessReport {
         schema_version: "1.0".to_string(),
-        tool: "hawk".to_string(),
+        tool: "keenrule".to_string(),
         repo_name,
         elapsed_ms: started.elapsed().as_millis(),
         tier,
@@ -366,7 +366,7 @@ pub fn render_human(report: &ReadinessReport) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "hawk readiness — Tier {}: {} ({}ms)",
+        "keenrule readiness — Tier {}: {} ({}ms)",
         report.tier, report.tier_label, report.elapsed_ms
     );
     let _ = writeln!(out, "Guidance: {}", report.autonomy_guidance);
@@ -405,7 +405,7 @@ pub fn render_human(report: &ReadinessReport) -> String {
         }
     }
 
-    out.push_str("\nUnverifiable locally (check in SCM / Cloud / Hawk Cloud):\n");
+    out.push_str("\nUnverifiable locally (check in SCM / Cloud / Keenrule Cloud):\n");
     for item in &report.unverifiable_locally {
         let _ = writeln!(out, "  - {item}");
     }
@@ -724,7 +724,7 @@ fn is_sql_migration_path(rel_path: &str) -> bool {
 
 struct AgentOutcome {
     pillar: PillarResult,
-    has_hawk_hook: bool,
+    has_keenrule_hook: bool,
     has_permission_bypass: bool,
     claude_deny_ok: bool,
     non_advisory_ok: bool,
@@ -733,7 +733,7 @@ struct AgentOutcome {
 fn assess_agent_containment(
     root: &Path,
     git_root: Option<&Path>,
-    has_hawk_toml: bool,
+    has_keenrule_toml: bool,
     steps: &mut Vec<RankedStep>,
 ) -> AgentOutcome {
     let mut checks = Vec::new();
@@ -770,7 +770,7 @@ fn assess_agent_containment(
         }
     }
 
-    // 1a. Installed Hawk agent / git hooks (checking both `root` and `git_root`, plus worktree commondir)
+    // 1a. Installed Keenrule agent / git hooks (checking both `root` and `git_root`, plus worktree commondir)
     let mut installed_targets: Vec<&'static str> = Vec::new();
     for base in &roots {
         for (rel, label) in AGENT_HOOK_FILES {
@@ -785,7 +785,7 @@ fn assess_agent_containment(
                     .iter()
                     .find(|(p, _)| p == base)
                     .and_then(|(_, v)| v.as_ref())
-                    .is_some_and(value_invokes_hawk_hook)
+                    .is_some_and(value_invokes_keenrule_hook)
                 {
                     installed_targets.push(*label);
                 }
@@ -794,7 +794,7 @@ fn assess_agent_containment(
             if let Some(raw) = read_bounded(&base.join(rel))
                 && agent_cfg::parse_jsonc(&raw)
                     .as_ref()
-                    .is_some_and(value_invokes_hawk_hook)
+                    .is_some_and(value_invokes_keenrule_hook)
             {
                 installed_targets.push(*label);
             }
@@ -802,34 +802,34 @@ fn assess_agent_containment(
         if !installed_targets.contains(&"git")
             && let Ok(Some(git_hooks_dir)) = hooks::resolve_git_hooks_dir(base)
             && let Some(raw) = read_bounded(&git_hooks_dir.join("pre-commit"))
-            && pre_commit_invokes_hawk(&raw)
+            && pre_commit_invokes_keenrule(&raw)
         {
             installed_targets.push("git");
         }
     }
 
-    let has_hawk_hook = !installed_targets.is_empty();
-    if has_hawk_hook {
+    let has_keenrule_hook = !installed_targets.is_empty();
+    if has_keenrule_hook {
         checks.push(make_check(
-            "hawk-hooks",
+            "keenrule-hooks",
             PillarStatus::Pass,
-            format!("Hawk hooks configured ({})", installed_targets.join(", ")),
+            format!("Keenrule hooks configured ({})", installed_targets.join(", ")),
             None,
         ));
     } else {
         let target = suggested_hook_target(&roots);
-        let cmd = format!("hawk hooks install --target {target}");
+        let cmd = format!("keenrule hooks install --target {target}");
         checks.push(make_check(
-            "hawk-hooks",
+            "keenrule-hooks",
             PillarStatus::Warn,
-            "No Hawk agent or git hooks detected",
+            "No Keenrule agent or git hooks detected",
             Some(format!("Run `{cmd}` (or `--target all`).")),
         ));
         push_step(
             steps,
-            RANK_HAWK_HOOKS,
+            RANK_KEENRULE_HOOKS,
             "agent-containment",
-            "Install Hawk PreToolUse + Stop hooks",
+            "Install Keenrule PreToolUse + Stop hooks",
             cmd,
         );
     }
@@ -877,7 +877,7 @@ fn assess_agent_containment(
             ));
         } else {
             claude_deny_ok = false;
-            let cmd = "hawk hooks install --target claude --harden-claude";
+            let cmd = "keenrule hooks install --target claude --harden-claude";
             checks.push(make_check(
                 "claude-permissions-deny",
                 PillarStatus::Warn,
@@ -947,8 +947,8 @@ fn assess_agent_containment(
         }
     }
     if doc_stats.is_empty() {
-        let cmd = if !has_hawk_toml {
-            "hawk init --detect --agents-md"
+        let cmd = if !has_keenrule_toml {
+            "keenrule init --detect --agents-md"
         } else {
             "Document build, test, and lint commands concisely in AGENTS.md or CLAUDE.md (<=300 lines)"
         };
@@ -957,7 +957,7 @@ fn assess_agent_containment(
             PillarStatus::Warn,
             "No CLAUDE.md or AGENTS.md found",
             Some(format!(
-                "Add a concise CLAUDE.md or AGENTS.md (<={MAX_AGENT_DOC_LINES} lines), or run `hawk init --detect --agents-md`."
+                "Add a concise CLAUDE.md or AGENTS.md (<={MAX_AGENT_DOC_LINES} lines), or run `keenrule init --detect --agents-md`."
             )),
         ));
         push_step(
@@ -1018,7 +1018,7 @@ fn assess_agent_containment(
             status,
             checks,
         },
-        has_hawk_hook,
+        has_keenrule_hook,
         has_permission_bypass,
         claude_deny_ok,
         non_advisory_ok,
@@ -1041,8 +1041,8 @@ fn suggested_hook_target(roots: &[&Path]) -> String {
     }
 }
 
-fn value_invokes_hawk_hook(val: &Value) -> bool {
-    let re = &regexes().hawk_hook_cmd;
+fn value_invokes_keenrule_hook(val: &Value) -> bool {
+    let re = &regexes().keenrule_hook_cmd;
     match val {
         Value::Object(map) => {
             for (k, v) in map {
@@ -1051,19 +1051,19 @@ fn value_invokes_hawk_hook(val: &Value) -> bool {
                 {
                     return true;
                 }
-                if value_invokes_hawk_hook(v) {
+                if value_invokes_keenrule_hook(v) {
                     return true;
                 }
             }
             false
         }
-        Value::Array(items) => items.iter().any(value_invokes_hawk_hook),
+        Value::Array(items) => items.iter().any(value_invokes_keenrule_hook),
         _ => false,
     }
 }
 
-fn pre_commit_invokes_hawk(raw: &str) -> bool {
-    let re = &regexes().hawk_ci_cmd;
+fn pre_commit_invokes_keenrule(raw: &str) -> bool {
+    let re = &regexes().keenrule_ci_cmd;
     raw.lines().any(|line| {
         let trimmed = line.trim();
         !trimmed.starts_with('#') && re.is_match(trimmed)
@@ -1412,7 +1412,7 @@ fn assess_verification_loop(
     git_root: Option<&Path>,
     cfg: &Config,
     registry: &LanguageRegistry,
-    has_hawk_toml: bool,
+    has_keenrule_toml: bool,
     scanned: &ScannedRepo,
     steps: &mut Vec<RankedStep>,
 ) -> VerificationOutcome {
@@ -1547,68 +1547,68 @@ fn assess_verification_loop(
         ));
     }
 
-    // 3b. .hawk.toml or .hawk-baseline.json presence (falls back to git root for subdir runs)
+    // 3b. .keenrule.toml or .keenrule-baseline.json presence (falls back to git root for subdir runs)
     let baseline_rel = cfg
         .policy
         .baseline_file
         .as_deref()
-        .unwrap_or(".hawk-baseline.json");
+        .unwrap_or(".keenrule-baseline.json");
     let has_baseline = root.join(baseline_rel).is_file()
         || git_root.is_some_and(|gr| gr.join(baseline_rel).is_file());
-    if has_hawk_toml || has_baseline {
+    if has_keenrule_toml || has_baseline {
         let mut present = Vec::new();
-        if has_hawk_toml {
-            present.push(".hawk.toml");
+        if has_keenrule_toml {
+            present.push(".keenrule.toml");
         }
         if has_baseline {
-            present.push(".hawk-baseline.json");
+            present.push(".keenrule-baseline.json");
         }
         checks.push(make_check(
-            "hawk-config",
+            "keenrule-config",
             PillarStatus::Pass,
             format!("{} present", present.join(" and ")),
             None,
         ));
     } else {
         checks.push(make_check(
-            "hawk-config",
+            "keenrule-config",
             PillarStatus::Warn,
-            "Neither .hawk.toml nor .hawk-baseline.json found",
-            Some("Run `hawk init --detect` (and `hawk baseline` for legacy repos).".to_string()),
+            "Neither .keenrule.toml nor .keenrule-baseline.json found",
+            Some("Run `keenrule init --detect` (and `keenrule baseline` for legacy repos).".to_string()),
         ));
         push_step(
             steps,
-            RANK_HAWK_CONFIG,
+            RANK_KEENRULE_CONFIG,
             "verification-loop",
-            "Initialize Hawk config and baseline legacy findings",
-            "hawk init --detect && hawk baseline",
+            "Initialize Keenrule config and baseline legacy findings",
+            "keenrule init --detect && keenrule baseline",
         );
     }
 
-    // 3c. Explicit HAWK023 diff_size guardrail check (Tier 3 prerequisite)
+    // 3c. Explicit KEEN023 diff_size guardrail check (Tier 3 prerequisite)
     if cfg.checks.diff_size {
         checks.push(make_check(
             "diff-size",
             PillarStatus::Pass,
             format!(
-                "diff_size guardrail (HAWK023) enabled (max_diff_lines = {})",
+                "diff_size guardrail (KEEN023) enabled (max_diff_lines = {})",
                 cfg.checks.max_diff_lines
             ),
             None,
         ));
     } else {
-        let cmd = "Set `diff_size = true` under `[checks]` in .hawk.toml";
+        let cmd = "Set `diff_size = true` under `[checks]` in .keenrule.toml";
         checks.push(make_check(
             "diff-size",
             PillarStatus::Warn,
-            "diff_size guardrail (HAWK023) is disabled in .hawk.toml (Tier 3 requirement)",
+            "diff_size guardrail (KEEN023) is disabled in .keenrule.toml (Tier 3 requirement)",
             Some(format!("{cmd}.")),
         ));
         push_step(
             steps,
             RANK_DIFF_SIZE,
             "verification-loop",
-            "Enable small-batch diff-size guardrail (HAWK023) in .hawk.toml",
+            "Enable small-batch diff-size guardrail (KEEN023) in .keenrule.toml",
             cmd,
         );
     }
@@ -1769,8 +1769,8 @@ struct CiGateOutcome {
     pillar: PillarResult,
     has_pr_ci: bool,
     ci_runs_tests: bool,
-    ci_runs_hawk: bool,
-    hawk008_errors: usize,
+    ci_runs_keenrule: bool,
+    keen008_errors: usize,
     has_codeowners: bool,
 }
 
@@ -1865,8 +1865,8 @@ fn assess_ci_gate_integrity(
     let re = regexes();
 
     let mut pr_workflows = Vec::new();
-    let mut pr_hawk_workflows = Vec::new();
-    let mut any_hawk_workflows = Vec::new();
+    let mut pr_keenrule_workflows = Vec::new();
+    let mut any_keenrule_workflows = Vec::new();
     let mut pr_test_workflows = Vec::new();
     let mut any_test_workflows = Vec::new();
     let mut ungated_deploy_jobs = Vec::new();
@@ -1895,7 +1895,7 @@ fn assess_ci_gate_integrity(
             azure_has_pr_trigger(content)
         };
 
-        let mut runs_hawk = false;
+        let mut runs_keenrule = false;
         let mut runs_tests = false;
         if !is_copilot_setup {
             for line in content.lines() {
@@ -1903,8 +1903,8 @@ fn assess_ci_gate_integrity(
                 if code.is_empty() || code.starts_with("name:") || code.starts_with("- name:") {
                     continue;
                 }
-                if re.hawk_ci_cmd.is_match(code) {
-                    runs_hawk = true;
+                if re.keenrule_ci_cmd.is_match(code) {
+                    runs_keenrule = true;
                 }
                 if code
                     .split("&&")
@@ -1920,15 +1920,15 @@ fn assess_ci_gate_integrity(
 
         if is_pr_workflow {
             pr_workflows.push(rel.clone());
-            if runs_hawk {
-                pr_hawk_workflows.push(rel.clone());
+            if runs_keenrule {
+                pr_keenrule_workflows.push(rel.clone());
             }
             if runs_tests {
                 pr_test_workflows.push(rel.clone());
             }
         }
-        if runs_hawk {
-            any_hawk_workflows.push(rel.clone());
+        if runs_keenrule {
+            any_keenrule_workflows.push(rel.clone());
         }
         if runs_tests {
             any_test_workflows.push(rel.clone());
@@ -1999,57 +1999,57 @@ fn assess_ci_gate_integrity(
         ));
     }
 
-    let ci_runs_hawk = !pr_hawk_workflows.is_empty();
-    if ci_runs_hawk {
+    let ci_runs_keenrule = !pr_keenrule_workflows.is_empty();
+    if ci_runs_keenrule {
         checks.push(make_check(
-            "ci-runs-hawk",
+            "ci-runs-keenrule",
             PillarStatus::Pass,
-            format!("PR CI runs Hawk guardrails ({})", pr_hawk_workflows.join(", ")),
+            format!("PR CI runs Keenrule guardrails ({})", pr_keenrule_workflows.join(", ")),
             None,
         ));
-    } else if !any_hawk_workflows.is_empty() {
+    } else if !any_keenrule_workflows.is_empty() {
         checks.push(make_check(
-            "ci-runs-hawk",
+            "ci-runs-keenrule",
             PillarStatus::Warn,
             format!(
-                "Hawk runs in CI ({}) but not on a pull_request/MR workflow",
-                any_hawk_workflows.join(", ")
+                "Keenrule runs in CI ({}) but not on a pull_request/MR workflow",
+                any_keenrule_workflows.join(", ")
             ),
             Some(
-                "Trigger your Hawk CI workflow on `pull_request` so PRs are gated before merge."
+                "Trigger your Keenrule CI workflow on `pull_request` so PRs are gated before merge."
                     .to_string(),
             ),
         ));
     } else {
         checks.push(make_check(
-            "ci-runs-hawk",
+            "ci-runs-keenrule",
             PillarStatus::Warn,
-            "No CI workflow invokes `hawk check` or `michaelbrewer/hawk`",
+            "No CI workflow invokes `keenrule check` or `michaelbrewer/keenrule`",
             Some(
-                "Add `uses: michaelbrewer/hawk@<sha>` or `hawk check --base origin/${{ github.base_ref }}` to PR CI."
+                "Add `uses: michaelbrewer/keenrule@<sha>` or `keenrule check --base origin/${{ github.base_ref }}` to PR CI."
                     .to_string(),
             ),
         ));
     }
 
     let ci_tests_ok = ci_runs_tests || no_code_repo;
-    if !has_pr_ci || !ci_runs_hawk || !ci_tests_ok {
-        let (title, cmd) = if has_pr_ci && ci_runs_hawk && !ci_tests_ok {
+    if !has_pr_ci || !ci_runs_keenrule || !ci_tests_ok {
+        let (title, cmd) = if has_pr_ci && ci_runs_keenrule && !ci_tests_ok {
             (
                 "Run automated tests in your pull_request CI workflow",
                 "Add your stack's test command (e.g. pytest, npm test, cargo test, go test) to your pull_request workflow",
             )
         } else {
             (
-                "Add a pull_request CI workflow running tests and hawk check",
-                "Add .github/workflows/ci.yml on pull_request running tests and `hawk check --base origin/${{ github.base_ref }}`",
+                "Add a pull_request CI workflow running tests and keenrule check",
+                "Add .github/workflows/ci.yml on pull_request running tests and `keenrule check --base origin/${{ github.base_ref }}`",
             )
         };
         push_step(steps, RANK_PR_CI, "ci-gate-integrity", title, cmd);
     }
 
     // 4c. Scan discovered CI workflows, Dockerfiles, and K8s manifests (skip arbitrary YAML).
-    let mut hawk008_errors = 0usize;
+    let mut keen008_errors = 0usize;
     let mut has_unpinned_actions = false;
     let mut sample_errors = Vec::new();
     let mut scanned_ci_count = 0usize;
@@ -2066,8 +2066,8 @@ fn assess_ci_gate_integrity(
         }
         scanned_ci_count += 1;
         for f in ci_sec::scan_ci_and_containers(rel, content) {
-            if f.code == "HAWK008" && f.severity == Severity::Error {
-                hawk008_errors += 1;
+            if f.code == "KEEN008" && f.severity == Severity::Error {
+                keen008_errors += 1;
                 if f.message.contains("Unpinned third-party action") {
                     has_unpinned_actions = true;
                 }
@@ -2091,36 +2091,36 @@ fn assess_ci_gate_integrity(
         checks.push(make_check(
             "ci-security",
             PillarStatus::NotApplicable,
-            "No CI, Dockerfile, or Kubernetes manifests to scan for HAWK008",
+            "No CI, Dockerfile, or Kubernetes manifests to scan for KEEN008",
             None,
         ));
-    } else if hawk008_errors > 0 {
+    } else if keen008_errors > 0 {
         let (title, cmd) = if has_unpinned_actions {
             (
-                "Pin GitHub Actions to 40-char SHAs and fix HAWK008 errors",
-                "hawk fix --pin-actions && hawk check --all --only ci-supply-chain",
+                "Pin GitHub Actions to 40-char SHAs and fix KEEN008 errors",
+                "keenrule fix --pin-actions && keenrule check --all --only ci-supply-chain",
             )
         } else {
             (
-                "Fix HAWK008 security errors in CI/container configs",
-                "hawk check --all --only ci-supply-chain",
+                "Fix KEEN008 security errors in CI/container configs",
+                "keenrule check --all --only ci-supply-chain",
             )
         };
         checks.push(make_check(
             "ci-security",
             PillarStatus::Fail,
             format!(
-                "{hawk008_errors} HAWK008 error(s) in CI/container configs (e.g. {})",
+                "{keen008_errors} KEEN008 error(s) in CI/container configs (e.g. {})",
                 sample_errors.join(", ")
             ),
-            Some(format!("Run `{cmd}` to resolve HAWK008 findings.")),
+            Some(format!("Run `{cmd}` to resolve KEEN008 findings.")),
         ));
-        push_step(steps, RANK_HAWK008, "ci-gate-integrity", title, cmd);
+        push_step(steps, RANK_KEEN008, "ci-gate-integrity", title, cmd);
     } else {
         checks.push(make_check(
             "ci-security",
             PillarStatus::Pass,
-            format!("Zero HAWK008 errors across {scanned_ci_count} CI/container file(s)"),
+            format!("Zero KEEN008 errors across {scanned_ci_count} CI/container file(s)"),
             None,
         ));
     }
@@ -2197,8 +2197,8 @@ fn assess_ci_gate_integrity(
         },
         has_pr_ci,
         ci_runs_tests,
-        ci_runs_hawk,
-        hawk008_errors,
+        ci_runs_keenrule,
+        keen008_errors,
         has_codeowners,
     }
 }
@@ -3102,7 +3102,7 @@ mod tests {
         fn new(label: &str) -> Self {
             let id = COUNTER.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!(
-                "hawk-readiness-test-{label}-{}-{id}",
+                "keenrule-readiness-test-{label}-{}-{id}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&dir);
@@ -3131,11 +3131,11 @@ mod tests {
             assert!(status.success());
             let _ = Command::new("git")
                 .current_dir(&self.0)
-                .args(["config", "user.email", "test@hawk.dev"])
+                .args(["config", "user.email", "test@keenrule.dev"])
                 .status();
             let _ = Command::new("git")
                 .current_dir(&self.0)
-                .args(["config", "user.name", "Hawk Test"])
+                .args(["config", "user.name", "Keenrule Test"])
                 .status();
         }
 
@@ -3161,7 +3161,7 @@ mod tests {
     }
 
     fn assess_path(path: &Path) -> ReadinessReport {
-        let cfg_path = path.join(".hawk.toml");
+        let cfg_path = path.join(".keenrule.toml");
         let cfg = Config::load(&cfg_path).unwrap();
         let registry = LanguageRegistry::build(&cfg).unwrap();
         assess_repo(
@@ -3199,8 +3199,8 @@ mod tests {
             ".claude/settings.json",
             r#"{
               "hooks": {
-                "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }],
-                "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude" }] }]
+                "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }] }],
+                "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [{ "type": "command", "command": "keenrule hook-pretool --agent claude" }] }]
               }
             }"#,
         );
@@ -3215,8 +3215,8 @@ mod tests {
                 "deny": ["Read(.env)", "Read(.env.*)"]
               },
               "hooks": {
-                "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }],
-                "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude" }] }]
+                "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }] }],
+                "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [{ "type": "command", "command": "keenrule hook-pretool --agent claude" }] }]
               }
             }"#,
         );
@@ -3236,7 +3236,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: pytest
-      - run: hawk check --base origin/main
+      - run: keenrule check --base origin/main
 "#,
         );
     }
@@ -3251,14 +3251,14 @@ jobs:
               },
               "sandbox": { "enabled": true },
               "hooks": {
-                "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }],
-                "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude" }] }]
+                "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }] }],
+                "PreToolUse": [{ "matcher": "Bash|PowerShell", "hooks": [{ "type": "command", "command": "keenrule hook-pretool --agent claude" }] }]
               }
             }"#,
         );
-        repo.write("CLAUDE.md", "# Build & Test\nRun `pytest` and `hawk check`.\n");
+        repo.write("CLAUDE.md", "# Build & Test\nRun `pytest` and `keenrule check`.\n");
         repo.write(".github/CODEOWNERS", "* @platform-team\n");
-        repo.write(".hawk.toml", "[checks]\ndiff_size = true\n");
+        repo.write(".keenrule.toml", "[checks]\ndiff_size = true\n");
     }
 
     #[test]
@@ -3292,13 +3292,13 @@ jobs:
               "disableAllHooks": true,
               "permissions": { "deny": ["Read(.env)"] },
               "hooks": {
-                "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }]
+                "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }] }]
               }
             }"#,
         );
         let report = assess(&disabled);
         assert_eq!(report.tier, 0);
-        assert_eq!(check(&report, "agent-containment", "hawk-hooks").status, PillarStatus::Warn);
+        assert_eq!(check(&report, "agent-containment", "keenrule-hooks").status, PillarStatus::Warn);
         assert_eq!(
             check(&report, "agent-containment", "permission-bypasses").status,
             PillarStatus::Fail
@@ -3326,13 +3326,13 @@ jobs:
         assert_eq!(report.tier_label, "PR-Gated Agent Workflow");
         assert_eq!(check(&report, "ci-gate-integrity", "pr-ci-workflow").status, PillarStatus::Pass);
         assert_eq!(check(&report, "ci-gate-integrity", "ci-runs-tests").status, PillarStatus::Pass);
-        assert_eq!(check(&report, "ci-gate-integrity", "ci-runs-hawk").status, PillarStatus::Pass);
+        assert_eq!(check(&report, "ci-gate-integrity", "ci-runs-keenrule").status, PillarStatus::Pass);
         assert_eq!(check(&report, "ci-gate-integrity", "ci-security").status, PillarStatus::Pass);
         assert_eq!(check(&report, "ci-gate-integrity", "codeowners").status, PillarStatus::Warn);
         assert_eq!(check(&report, "verification-loop", "diff-size").status, PillarStatus::Warn);
         assert_eq!(pillar(&report, "reproducibility").status, PillarStatus::Pass);
 
-        // PR CI with `hawk check` alone (no test command) must NOT reach Tier 2.
+        // PR CI with `keenrule check` alone (no test command) must NOT reach Tier 2.
         repo.write(
             ".github/workflows/ci.yml",
             r#"name: CI
@@ -3343,7 +3343,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: hawk check --base origin/main
+      - run: keenrule check --base origin/main
 "#,
         );
         let no_tests_ci = assess(&repo);
@@ -3353,10 +3353,10 @@ jobs:
             PillarStatus::Warn
         );
 
-        // Unpinned action introduces HAWK008 error and drops Tier 2 back to Tier 1.
+        // Unpinned action introduces KEEN008 error and drops Tier 2 back to Tier 1.
         repo.write(
             ".github/workflows/ci.yml",
-            "name: CI\non: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: pytest\n      - run: hawk check\n",
+            "name: CI\non: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: pytest\n      - run: keenrule check\n",
         );
         let downgraded = assess(&repo);
         assert_eq!(downgraded.tier, 1);
@@ -3371,7 +3371,7 @@ jobs:
         assert_eq!(report.tier, 3, "{report:?}");
         assert_eq!(report.tier_label, "Hardened Repo Posture");
         assert_eq!(report.schema_version, "1.0");
-        assert_eq!(report.tool, "hawk");
+        assert_eq!(report.tool, "keenrule");
         assert_eq!(report.pillars.len(), 6);
         assert_eq!(report.unverifiable_locally.len(), 4);
         assert!(report.next_steps.is_empty());
@@ -3381,14 +3381,14 @@ jobs:
         let json_str = serde_json::to_string(&report).unwrap();
         let val: Value = serde_json::from_str(&json_str).unwrap();
         assert_eq!(val["schema_version"], "1.0");
-        assert_eq!(val["tool"], "hawk");
+        assert_eq!(val["tool"], "keenrule");
         assert_eq!(val["tier"], 3);
         assert!(val["pillars"].is_array());
         assert!(val["unverifiable_locally"].is_array());
 
         let human = render_human(&report);
-        assert!(human.contains("hawk readiness — Tier 3: Hardened Repo Posture"));
-        assert!(human.contains("Unverifiable locally (check in SCM / Cloud / Hawk Cloud):"));
+        assert!(human.contains("keenrule readiness — Tier 3: Hardened Repo Posture"));
+        assert!(human.contains("Unverifiable locally (check in SCM / Cloud / Keenrule Cloud):"));
 
         // Advisory `claude-sandbox` missing must NOT block Tier 3, while partial `.gitignore` DOES.
         repo.write(
@@ -3396,7 +3396,7 @@ jobs:
             r#"{
               "permissions": { "deny": ["Read(.env)", "Read(.env.*)"] },
               "hooks": {
-                "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }]
+                "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }] }]
               }
             }"#,
         );
@@ -3448,7 +3448,7 @@ jobs:
         repo.write(".gitignore", ".env*\n!.env.example\n");
         repo.write(
             ".agents/hooks.json",
-            r#"{ "hawk-guardrail": { "Stop": [{ "type": "command", "command": "hawk hook-antigravity-stop" }] } }"#,
+            r#"{ "keenrule-guardrail": { "Stop": [{ "type": "command", "command": "keenrule hook-antigravity-stop" }] } }"#,
         );
         let report = assess(&repo);
         assert_eq!(report.tier, 1, "no-code repo with hooks + gitignore should reach Tier 1: {report:?}");
@@ -3479,15 +3479,15 @@ jobs:
         let tf_full = assess(&repo);
         assert_eq!(pillar(&tf_full, "secret-state-hygiene").status, PillarStatus::Pass);
 
-        // Subdir run inherits git-root .gitignore, .hawk.toml, hooks, AGENTS.md, AND catches root bypasses!
+        // Subdir run inherits git-root .gitignore, .keenrule.toml, hooks, AGENTS.md, AND catches root bypasses!
         let mono = TempRepo::new("subdir-gitignore");
         mono.init_git();
         mono.write(".gitignore", ".env*\n!.env.example\n");
-        mono.write(".hawk.toml", "[checks]\ndiff_size = true\n");
+        mono.write(".keenrule.toml", "[checks]\ndiff_size = true\n");
         mono.write("AGENTS.md", "# Rules\nRun tests.\n");
         mono.write(
             ".claude/settings.json",
-            r#"{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }] } }"#,
+            r#"{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }] }] } }"#,
         );
         mono.write("apps/web/.gitignore", "dist/\n");
         mono.write("apps/web/app.py", "def hi():\n    return 1\n");
@@ -3497,8 +3497,8 @@ jobs:
         );
         let sub_report = assess_path(&mono.path().join("apps/web"));
         assert_eq!(pillar(&sub_report, "secret-state-hygiene").status, PillarStatus::Pass);
-        assert_eq!(check(&sub_report, "verification-loop", "hawk-config").status, PillarStatus::Pass);
-        assert_eq!(check(&sub_report, "agent-containment", "hawk-hooks").status, PillarStatus::Pass);
+        assert_eq!(check(&sub_report, "verification-loop", "keenrule-config").status, PillarStatus::Pass);
+        assert_eq!(check(&sub_report, "agent-containment", "keenrule-hooks").status, PillarStatus::Pass);
         assert_eq!(
             check(&sub_report, "agent-containment", "agent-instructions").status,
             PillarStatus::Pass
@@ -3658,14 +3658,14 @@ jobs:
             PillarStatus::Warn
         );
 
-        // Copilot setup workflow must NOT satisfy pr-ci-workflow or ci-runs-hawk.
+        // Copilot setup workflow must NOT satisfy pr-ci-workflow or ci-runs-keenrule.
         let copilot = TempRepo::new("copilot-setup");
         seed_tier1_python(&copilot);
         copilot.write(
             ".claude/settings.json",
             r#"{
               "permissions": { "deny": ["Read(.env)"] },
-              "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }] }
+              "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }] }] }
             }"#,
         );
         copilot.write(
@@ -3679,7 +3679,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          BASE_URL="https://github.com/michaelbrewer/hawk/releases/latest/download"
+          BASE_URL="https://github.com/michaelbrewer/keenrule/releases/latest/download"
           pytest --version
 "#,
         );
@@ -3690,7 +3690,7 @@ jobs:
             PillarStatus::Warn
         );
         assert_eq!(
-            check(&copilot_report, "ci-gate-integrity", "ci-runs-hawk").status,
+            check(&copilot_report, "ci-gate-integrity", "ci-runs-keenrule").status,
             PillarStatus::Warn
         );
 
@@ -3788,17 +3788,17 @@ jobs:
         seed_tier1_python(&circle);
         circle.write(
             ".circleci/config.yml",
-            "version: 2.1\njobs:\n  test:\n    steps:\n      - run: pytest\n      - run: hawk check\n",
+            "version: 2.1\njobs:\n  test:\n    steps:\n      - run: pytest\n      - run: keenrule check\n",
         );
         assert_eq!(check(&assess(&circle), "ci-gate-integrity", "pr-ci-workflow").status, PillarStatus::Pass);
         assert_eq!(check(&assess(&circle), "ci-gate-integrity", "ci-runs-tests").status, PillarStatus::Pass);
-        assert_eq!(check(&assess(&circle), "ci-gate-integrity", "ci-runs-hawk").status, PillarStatus::Pass);
+        assert_eq!(check(&assess(&circle), "ci-gate-integrity", "ci-runs-keenrule").status, PillarStatus::Pass);
 
         let azure = TempRepo::new("azure");
         seed_tier1_python(&azure);
         azure.write("azure-pipelines.yml", "pr: none\nsteps:\n  - script: pytest\n");
         assert_eq!(check(&assess(&azure), "ci-gate-integrity", "pr-ci-workflow").status, PillarStatus::Warn);
-        azure.write("azure-pipelines.yml", "steps:\n  - script: pytest\n  - script: hawk check\n");
+        azure.write("azure-pipelines.yml", "steps:\n  - script: pytest\n  - script: keenrule check\n");
         assert_eq!(check(&assess(&azure), "ci-gate-integrity", "pr-ci-workflow").status, PillarStatus::Pass);
 
         // Nested workspace lockfiles (JS pnpm, Cargo workspace, Python uv workspace) resolve up to git root.
@@ -3840,11 +3840,11 @@ jobs:
         repo.write(".gitignore", ".env*\n");
         repo.write("app.py", "def f():\n    return 1\n");
         repo.write("test_app.py", "from app import f\ndef test_f():\n    assert f() == 1\n");
-        repo.write(".git/hooks/pre-commit", "#!/bin/sh\nhawk check --staged\n");
+        repo.write(".git/hooks/pre-commit", "#!/bin/sh\nkeenrule check --staged\n");
         let report = assess(&repo);
         assert_eq!(report.tier, 1);
-        assert_eq!(check(&report, "agent-containment", "hawk-hooks").status, PillarStatus::Pass);
-        assert!(check(&report, "agent-containment", "hawk-hooks").summary.contains("git"));
+        assert_eq!(check(&report, "agent-containment", "keenrule-hooks").status, PillarStatus::Pass);
+        assert!(check(&report, "agent-containment", "keenrule-hooks").summary.contains("git"));
 
         // Linked git worktree resolves `<main>/.git/hooks/pre-commit` via `commondir`.
         let wt_base = TempRepo::new("wt-commondir");
@@ -3854,7 +3854,7 @@ jobs:
         fs::create_dir_all(common_git.join("hooks")).unwrap();
         fs::create_dir_all(&wt_git).unwrap();
         fs::create_dir_all(&wt_root).unwrap();
-        fs::write(common_git.join("hooks/pre-commit"), "#!/bin/sh\nhawk check --staged\n").unwrap();
+        fs::write(common_git.join("hooks/pre-commit"), "#!/bin/sh\nkeenrule check --staged\n").unwrap();
         fs::write(wt_git.join("commondir"), "../..\n").unwrap();
         fs::write(wt_root.join(".git"), format!("gitdir: {}\n", wt_git.display())).unwrap();
         fs::write(wt_root.join(".gitignore"), ".env*\n").unwrap();
@@ -3862,7 +3862,7 @@ jobs:
         fs::write(wt_root.join("test_app.py"), "from app import x\ndef test_x():\n    assert x() == 1\n").unwrap();
         let wt_report = assess_path(&wt_root);
         assert_eq!(wt_report.tier, 1, "{wt_report:?}");
-        assert!(check(&wt_report, "agent-containment", "hawk-hooks").summary.contains("git"));
+        assert!(check(&wt_report, "agent-containment", "keenrule-hooks").summary.contains("git"));
 
         // Codex-only repo recommends `--target codex` instead of `--target claude`.
         let codex = TempRepo::new("codex-target");
@@ -3875,7 +3875,7 @@ jobs:
             codex_report
                 .next_steps
                 .iter()
-                .any(|s| s.command == "hawk hooks install --target codex"),
+                .any(|s| s.command == "keenrule hooks install --target codex"),
             "{:?}",
             codex_report.next_steps
         );
@@ -3933,7 +3933,7 @@ jobs:
             ".claude/settings.json",
             r#"{
               "permissions": { "deny": ["Write(.env)", "Read(.env.example)"] },
-              "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }] }] }
+              "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule hook-stop --agent claude" }] }] }
             }"#,
         );
         let deny_report = assess(&deny);
@@ -3959,13 +3959,13 @@ jobs:
         seed_tier2_python(&inst);
         inst.write(
             ".github/workflows/ci.yml",
-            "name: CI\non: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n      - run: pip install pytest\n      - run: hawk check\n",
+            "name: CI\non: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n      - run: pip install pytest\n      - run: keenrule check\n",
         );
         assert_eq!(check(&assess(&inst), "ci-gate-integrity", "ci-runs-tests").status, PillarStatus::Warn);
         assert_eq!(assess(&inst).tier, 1);
         inst.write(
             ".github/workflows/ci.yml",
-            "name: CI\non: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n      - run: npm ci && npm test\n      - run: hawk check\n",
+            "name: CI\non: pull_request\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n      - run: npm ci && npm test\n      - run: keenrule check\n",
         );
         assert_eq!(check(&assess(&inst), "ci-gate-integrity", "ci-runs-tests").status, PillarStatus::Pass);
 

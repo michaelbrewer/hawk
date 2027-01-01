@@ -1,11 +1,11 @@
 ---
 title: Architecture Decision Records
-description: Durable design decisions for the Hawk CLI, schema, plugins, and tamper detection.
+description: Durable design decisions for the Keenrule CLI, schema, plugins, tamper detection, readiness tiers, and unified identifiers.
 ---
 
 # Architecture Decision Records
 
-These records capture decisions that are hard to reverse, surprising without context, and the result of a real trade-off. The source files live in [`docs/adr/`](https://github.com/michaelbrewer/hawk/tree/main/docs/adr) so the website and repository stay on the same text.
+These records capture decisions that are hard to reverse, surprising without context, and the result of a real trade-off. The source files live in [`docs/adr/`](https://github.com/michaelbrewer/keenrule/tree/main/docs/adr) so the website and repository stay on the same text.
 
 | ADR | Decision |
 | --- | --- |
@@ -18,3 +18,4 @@ These records capture decisions that are hard to reverse, surprising without con
 | [0007](0007-base-revision-tamper-detection.md) | Base-revision tamper detection for agent-edited policy |
 | [0008](0008-python-integrity-inventory-and-external-analyzers.md) | Python integrity inventory without embedding Ruff's parser |
 | [0009](0009-readiness-posture-schema-and-tier-model.md) | Sibling `ReadinessReport` schema and Tier 0–3 posture model |
+| [0010](0010-keenrule-brand-and-identifier-unification.md) | Keenrule brand, packaging, and identifier unification |

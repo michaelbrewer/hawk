@@ -1,29 +1,29 @@
-# Ready-to-use GitLab CI job for Hawk guardrails.
-# Copy into `.gitlab-ci.yml`, or include this file from the Hawk repository:
+# Ready-to-use GitLab CI job for Keenrule guardrails.
+# Copy into `.gitlab-ci.yml`, or include this file from the Keenrule repository:
 #
 #   include:
-#     - remote: https://raw.githubusercontent.com/michaelbrewer/hawk/main/templates/hawk.gitlab-ci.yml
+#     - remote: https://raw.githubusercontent.com/michaelbrewer/keenrule/main/templates/keenrule.gitlab-ci.yml
 #
-# Prefer the CI/CD component in `templates/hawk.yml` when your GitLab instance
+# Prefer the CI/CD component in `templates/keenrule.yml` when your GitLab instance
 # can resolve it.
 
-hawk_guardrails:
+keenrule_guardrails:
   stage: test
   image: debian:bookworm-slim
   variables:
     GIT_DEPTH: "0"
-    HAWK_VERSION: latest
+    KEENRULE_VERSION: latest
   before_script:
     - apt-get update
     - apt-get install -y --no-install-recommends ca-certificates curl git
     - |
       set -eu
       TARGET="x86_64-unknown-linux-gnu"
-      ARCHIVE="hawk-${TARGET}.tar.gz"
-      if [ "$HAWK_VERSION" = "latest" ]; then
-        BASE_URL="https://github.com/michaelbrewer/hawk/releases/latest/download"
+      ARCHIVE="keenrule-${TARGET}.tar.gz"
+      if [ "$KEENRULE_VERSION" = "latest" ]; then
+        BASE_URL="https://github.com/michaelbrewer/keenrule/releases/latest/download"
       else
-        BASE_URL="https://github.com/michaelbrewer/hawk/releases/download/${HAWK_VERSION}"
+        BASE_URL="https://github.com/michaelbrewer/keenrule/releases/download/${KEENRULE_VERSION}"
       fi
       DL_DIR="$(mktemp -d)"
       curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}"
@@ -31,11 +31,11 @@ hawk_guardrails:
       EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")"
       ACTUAL="$(sha256sum "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')"
       if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
-        echo "Hawk checksum verification failed" >&2
+        echo "Keenrule checksum verification failed" >&2
         exit 1
       fi
       tar -xzf "${DL_DIR}/${ARCHIVE}" -C "$DL_DIR"
-      install -m 755 "${DL_DIR}/hawk" /usr/local/bin/hawk
+      install -m 755 "${DL_DIR}/keenrule" /usr/local/bin/keenrule
   script:
     - |
       set -eu
@@ -44,7 +44,7 @@ hawk_guardrails:
       else
         BASE_REF="HEAD~1"
       fi
-      hawk check --base "$BASE_REF"
+      keenrule check --base "$BASE_REF"
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

@@ -15,8 +15,8 @@ use std::process::{Command, Stdio};
 
 pub const CHECK_ANALYZERS: &str = "python-analyzers";
 pub const CHECK_SILENCED: &str = "silenced-checks";
-pub const CODE_ANALYZERS: &str = "HAWK017";
-pub const CODE_SILENCED: &str = "HAWK018";
+pub const CODE_ANALYZERS: &str = "KEEN017";
+pub const CODE_SILENCED: &str = "KEEN018";
 
 const MAX_ANALYZER_FINDINGS: usize = 50;
 
@@ -231,7 +231,7 @@ fn run_tool_on_base_worktree(
     files: &[String],
 ) -> Option<Vec<ToolHit>> {
     let tmp = std::env::temp_dir().join(format!(
-        "hawk-analyzer-base-{}-{}",
+        "keenrule-analyzer-base-{}-{}",
         std::process::id(),
         tool.name
     ));
@@ -723,7 +723,7 @@ mod tests {
 
     #[test]
     fn scan_new_suppressions_reports_exact_line_numbers() {
-        let tmp = std::env::temp_dir().join(format!("hawk_analyzers_sup_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("keenrule_analyzers_sup_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
 

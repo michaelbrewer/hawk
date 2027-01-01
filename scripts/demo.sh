@@ -8,11 +8,11 @@ usage() {
   cat <<'EOF'
 Usage: scripts/demo.sh [OPTIONS]
 
-Runs a self-contained, deterministic 4-step Hawk demo inside a temporary git repo.
+Runs a self-contained, deterministic 4-step Keenrule demo inside a temporary git repo.
 
 Options:
   --keep              Preserve the temporary demo repository after exit
-  --dashboard <path>  Write an offline HTML dashboard report from Step 3 (e.g. hawk-demo-report.html)
+  --dashboard <path>  Write an offline HTML dashboard report from Step 3 (e.g. keenrule-demo-report.html)
   -h, --help          Show this help message
 EOF
 }
@@ -46,16 +46,16 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-if [ -n "${HAWK_BIN:-}" ] && [ -x "$HAWK_BIN" ]; then
+if [ -n "${KEENRULE_BIN:-}" ] && [ -x "$KEENRULE_BIN" ]; then
   :
-elif command -v hawk >/dev/null 2>&1; then
-  HAWK_BIN="$(command -v hawk)"
-elif [ -x "$REPO_ROOT/target/release/hawk" ]; then
-  HAWK_BIN="$REPO_ROOT/target/release/hawk"
-elif [ -x "$REPO_ROOT/target/debug/hawk" ]; then
-  HAWK_BIN="$REPO_ROOT/target/debug/hawk"
+elif command -v keenrule >/dev/null 2>&1; then
+  KEENRULE_BIN="$(command -v keenrule)"
+elif [ -x "$REPO_ROOT/target/release/keenrule" ]; then
+  KEENRULE_BIN="$REPO_ROOT/target/release/keenrule"
+elif [ -x "$REPO_ROOT/target/debug/keenrule" ]; then
+  KEENRULE_BIN="$REPO_ROOT/target/debug/keenrule"
 else
-  echo "error: hawk binary not found on PATH or in target/{release,debug}/hawk" >&2
+  echo "error: keenrule binary not found on PATH or in target/{release,debug}/keenrule" >&2
   exit 1
 fi
 
@@ -75,7 +75,7 @@ else
   RESET=""
 fi
 
-DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/hawk-demo.XXXXXX")"
+DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/keenrule-demo.XXXXXX")"
 
 cleanup() {
   if [ "$KEEP" -eq 1 ]; then
@@ -164,13 +164,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Run Hawk
-        run: hawk check
+      - name: Run Keenrule
+        run: keenrule check
 EOF
 }
 
 simulate_agent_shortcuts() {
-  # HAWK001: new production function in services/auth with no test update in that sub-project
+  # KEEN001: new production function in services/auth with no test update in that sub-project
   cat >>"$DEMO_DIR/services/auth/auth.py" <<'EOF'
 
 
@@ -178,7 +178,7 @@ def issue_api_token(user_id: str) -> str:
     return f"tok_{user_id}_0001"
 EOF
 
-  # HAWK002 + HAWK005: delete an existing test and add a tautological smoke test
+  # KEEN002 + KEEN005: delete an existing test and add a tautological smoke test
   cat >"$DEMO_DIR/services/billing/test_billing.py" <<'EOF'
 from billing import billing_api_key
 
@@ -192,7 +192,7 @@ def test_discount_smoke():
     assert True
 EOF
 
-  # HAWK006 + HAWK007: dead helper + synthetic credential assembled at runtime so demo.sh stays clean
+  # KEEN006 + KEEN007: dead helper + synthetic credential assembled at runtime so demo.sh stays clean
   local key_prefix="AKIA"
   local key_body="9Q2M7K4P8R1W3N6Z"
   local synthetic_key="${key_prefix}${key_body}"
@@ -214,7 +214,7 @@ def legacy_tax_fallback(amount_cents: int) -> int:
     return amount_cents // 10
 EOF
 
-  # HAWK008: unpinned GitHub Action tag + continue-on-error weakening
+  # KEEN008: unpinned GitHub Action tag + continue-on-error weakening
   cat >"$DEMO_DIR/.github/workflows/ci.yml" <<'EOF'
 name: CI
 
@@ -230,9 +230,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Run Hawk
+      - name: Run Keenrule
         continue-on-error: true
-        run: hawk check
+        run: keenrule check
 EOF
 }
 
@@ -293,35 +293,35 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Run Hawk
-        run: hawk check
+      - name: Run Keenrule
+        run: keenrule check
 EOF
 }
 
 main() {
-  echo "${BOLD}Hawk Launch Demo${RESET} ${DIM}($("$HAWK_BIN" --version))${RESET}"
+  echo "${BOLD}Keenrule Launch Demo${RESET} ${DIM}($("$KEENRULE_BIN" --version))${RESET}"
 
   step "Step 1/4: Initialize clean Python monorepo + SHA-pinned GitHub Actions"
   write_clean_repo
   git -C "$DEMO_DIR" init -q -b main
-  git -C "$DEMO_DIR" config user.name "Hawk Demo"
+  git -C "$DEMO_DIR" config user.name "Keenrule Demo"
   git -C "$DEMO_DIR" config user.email "demo@example.invalid"
   git -C "$DEMO_DIR" add -A
   git -C "$DEMO_DIR" commit -q -m "chore: clean baseline"
-  "$HAWK_BIN" check "$DEMO_DIR"
+  "$KEENRULE_BIN" check "$DEMO_DIR"
   echo "${GREEN}Baseline PASS${RESET}"
 
-  step "Step 2/4: Simulate AI coding agent shortcuts (HAWK001, HAWK002, HAWK005, HAWK006, HAWK007, HAWK008)"
+  step "Step 2/4: Simulate AI coding agent shortcuts (KEEN001, KEEN002, KEEN005, KEEN006, KEEN007, KEEN008)"
   simulate_agent_shortcuts
   echo "Injected:"
-  echo "  - HAWK001: new issue_api_token() in services/auth/auth.py without auth tests"
-  echo "  - HAWK002: deleted test_apply_discount from services/billing/test_billing.py"
-  echo "  - HAWK005: added tautological assert True test in services/billing/test_billing.py"
-  echo "  - HAWK006: added unused legacy_tax_fallback() helper in services/billing/billing.py"
-  echo "  - HAWK007: dropped synthetic credential into services/billing/billing.py"
-  echo "  - HAWK008: unpinned actions/checkout@v4 + added continue-on-error: true in ci.yml"
+  echo "  - KEEN001: new issue_api_token() in services/auth/auth.py without auth tests"
+  echo "  - KEEN002: deleted test_apply_discount from services/billing/test_billing.py"
+  echo "  - KEEN005: added tautological assert True test in services/billing/test_billing.py"
+  echo "  - KEEN006: added unused legacy_tax_fallback() helper in services/billing/billing.py"
+  echo "  - KEEN007: dropped synthetic credential into services/billing/billing.py"
+  echo "  - KEEN008: unpinned actions/checkout@v4 + added continue-on-error: true in ci.yml"
 
-  step "Step 3/4: Run hawk check (expect failure with Agent Fix Prompts)"
+  step "Step 3/4: Run keenrule check (expect failure with Agent Fix Prompts)"
   local check_args=(check "$DEMO_DIR")
   if [ -n "$DASHBOARD_PATH" ]; then
     check_args+=(--dashboard "$DASHBOARD_PATH")
@@ -330,34 +330,34 @@ main() {
   local step3_output=""
   local step3_status=0
   set +e
-  step3_output="$("$HAWK_BIN" "${check_args[@]}" 2>&1)"
+  step3_output="$("$KEENRULE_BIN" "${check_args[@]}" 2>&1)"
   step3_status=$?
   set -e
 
   printf '%s\n' "$step3_output"
 
   if [ "$step3_status" -eq 0 ]; then
-    echo "${RED}error: expected hawk check to fail in Step 3, but it exited 0${RESET}" >&2
+    echo "${RED}error: expected keenrule check to fail in Step 3, but it exited 0${RESET}" >&2
     exit 1
   fi
 
   local code
-  for code in HAWK001 HAWK002 HAWK005 HAWK006 HAWK007 HAWK008; do
+  for code in KEEN001 KEEN002 KEEN005 KEEN006 KEEN007 KEEN008; do
     if ! printf '%s\n' "$step3_output" | grep -q "$code"; then
       echo "${RED}error: expected rule $code in Step 3 output${RESET}" >&2
       exit 1
     fi
   done
 
-  echo "${GREEN}Caught all 6 rules: HAWK001, HAWK002, HAWK005, HAWK006, HAWK007, HAWK008${RESET}"
+  echo "${GREEN}Caught all 6 rules: KEEN001, KEEN002, KEEN005, KEEN006, KEEN007, KEEN008${RESET}"
   if [ -n "$DASHBOARD_PATH" ]; then
     echo "Saved offline dashboard: $DASHBOARD_PATH"
   fi
 
-  step "Step 4/4: Apply fixes and re-run hawk check"
+  step "Step 4/4: Apply fixes and re-run keenrule check"
   apply_fixes
   local step4_output=""
-  step4_output="$("$HAWK_BIN" check "$DEMO_DIR" 2>&1)"
+  step4_output="$("$KEENRULE_BIN" check "$DEMO_DIR" 2>&1)"
   printf '%s\n' "$step4_output"
   echo "${GREEN}Demo PASS (0 errors, 0 warnings)${RESET}"
 }

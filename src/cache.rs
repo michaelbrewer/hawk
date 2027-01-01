@@ -16,7 +16,7 @@ const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn cache_path(root: &Path) -> PathBuf {
-    root.join(".hawk").join("cache.json")
+    root.join(".keenrule").join("cache.json")
 }
 
 /// Fast, deterministic 64-bit FNV-1a hash with zero external dependencies.
@@ -33,8 +33,8 @@ fn fnv1a_update(hash: &mut u64, bytes: &[u8]) {
     }
 }
 
-/// Fingerprints Hawk's version, cache schema version, and serialized config/registry signature
-/// so upgrades or `.hawk.toml` edits automatically invalidate stale cache entries.
+/// Fingerprints Keenrule's version, cache schema version, and serialized config/registry signature
+/// so upgrades or `.keenrule.toml` edits automatically invalidate stale cache entries.
 pub fn config_fingerprint(config_toml_or_serialized: &str) -> u64 {
     let mut hash = FNV1A_OFFSET_BASIS;
     fnv1a_update(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
@@ -130,7 +130,7 @@ pub struct CachedFileEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanCache {
     pub schema_version: u32,
-    pub hawk_version: String,
+    pub keenrule_version: String,
     pub config_fingerprint: u64,
     pub files: HashMap<String, CachedFileEntry>,
 }
@@ -139,14 +139,14 @@ impl ScanCache {
     pub fn empty(config_fingerprint: u64) -> Self {
         Self {
             schema_version: CACHE_SCHEMA_VERSION,
-            hawk_version: env!("CARGO_PKG_VERSION").to_string(),
+            keenrule_version: env!("CARGO_PKG_VERSION").to_string(),
             config_fingerprint,
             files: HashMap::new(),
         }
     }
 
     /// Loads the cache from `path`, falling back to an empty cache on any read, parse,
-    /// schema, Hawk version, or config fingerprint mismatch so scans never fail on cache issues.
+    /// schema, Keenrule version, or config fingerprint mismatch so scans never fail on cache issues.
     pub fn load(path: &Path, config_fingerprint: u64) -> Self {
         let Ok(bytes) = fs::read(path) else {
             return Self::empty(config_fingerprint);
@@ -155,7 +155,7 @@ impl ScanCache {
             return Self::empty(config_fingerprint);
         };
         if cache.schema_version != CACHE_SCHEMA_VERSION
-            || cache.hawk_version != env!("CARGO_PKG_VERSION")
+            || cache.keenrule_version != env!("CARGO_PKG_VERSION")
             || cache.config_fingerprint != config_fingerprint
         {
             return Self::empty(config_fingerprint);
@@ -271,7 +271,7 @@ mod tests {
             .map_or(0, |d| d.as_nanos());
         let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "hawk-cache-test-{label}-{}-{nanos}-{seq}",
+            "keenrule-cache-test-{label}-{}-{nanos}-{seq}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).expect("create temp test dir");
@@ -303,7 +303,7 @@ mod tests {
             }],
             asserting_helpers: vec!["check_ok".to_string()],
             secret_findings: vec![Finding {
-                code: "HAWK006".to_string(),
+                code: "KEEN006".to_string(),
                 check: "no-secrets".to_string(),
                 severity: Severity::Error,
                 language: Some(lang_id.to_string()),
@@ -329,7 +329,7 @@ mod tests {
         );
         cache.save(&path).expect("save cache");
 
-        let gitignore_path = root.join(".hawk").join(".gitignore");
+        let gitignore_path = root.join(".keenrule").join(".gitignore");
         assert_eq!(
             fs::read_to_string(&gitignore_path).expect("read .gitignore"),
             "*\n"
@@ -337,7 +337,7 @@ mod tests {
 
         let loaded = ScanCache::load(&path, fp);
         assert_eq!(loaded.schema_version, CACHE_SCHEMA_VERSION);
-        assert_eq!(loaded.hawk_version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(loaded.keenrule_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(loaded.config_fingerprint, fp);
         let entry = loaded.files.get("src/lib.rs").expect("cached entry");
         assert_eq!(entry.lang_id, "rust");
@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(entry.tests[0].name, "test_compute");
         assert_eq!(entry.asserting_helpers, vec!["check_ok".to_string()]);
         assert_eq!(entry.secret_findings.len(), 1);
-        assert_eq!(entry.secret_findings[0].code, "HAWK006");
+        assert_eq!(entry.secret_findings[0].code, "KEEN006");
 
         // Existing .gitignore must not be overwritten by subsequent saves.
         fs::write(&gitignore_path, "cache.json\n").expect("customize .gitignore");
@@ -359,8 +359,8 @@ mod tests {
         );
 
         // No sibling temp files should remain after atomic rename.
-        let leftover_tmp = fs::read_dir(root.join(".hawk"))
-            .expect("read .hawk dir")
+        let leftover_tmp = fs::read_dir(root.join(".keenrule"))
+            .expect("read .keenrule dir")
             .filter_map(Result::ok)
             .any(|e| e.file_name().to_string_lossy().contains(".tmp."));
         assert!(!leftover_tmp);
@@ -378,7 +378,7 @@ mod tests {
         assert!(missing.files.is_empty());
         assert_eq!(missing.config_fingerprint, fp);
 
-        fs::create_dir_all(path.parent().expect("parent")).expect("create .hawk");
+        fs::create_dir_all(path.parent().expect("parent")).expect("create .keenrule");
         fs::write(&path, "{not valid json").expect("write corrupt cache");
 
         let corrupt = ScanCache::load(&path, fp);
@@ -390,7 +390,7 @@ mod tests {
     }
 
     #[test]
-    fn invalidates_on_fingerprint_schema_or_hawk_version_mismatch() {
+    fn invalidates_on_fingerprint_schema_or_keenrule_version_mismatch() {
         let root = unique_temp_dir("invalidate");
         let path = cache_path(&root);
         let fp = config_fingerprint("v1");
@@ -408,9 +408,9 @@ mod tests {
         wrong_schema.save(&path).expect("save wrong schema");
         assert!(ScanCache::load(&path, fp).files.is_empty());
 
-        let mut wrong_hawk = cache;
-        wrong_hawk.hawk_version = "0.0.0-old".to_string();
-        wrong_hawk.save(&path).expect("save wrong hawk version");
+        let mut wrong_keenrule = cache;
+        wrong_keenrule.keenrule_version = "0.0.0-old".to_string();
+        wrong_keenrule.save(&path).expect("save wrong keenrule version");
         assert!(ScanCache::load(&path, fp).files.is_empty());
 
         let _ = fs::remove_dir_all(&root);
@@ -464,8 +464,8 @@ mod tests {
         assert!(ScanCache::file_meta(&root.join("nope.rs")).is_none());
 
         assert_eq!(fnv1a_64(b""), FNV1A_OFFSET_BASIS);
-        assert_eq!(fnv1a_64(b"hawk"), fnv1a_64(b"hawk"));
-        assert_ne!(fnv1a_64(b"hawk"), fnv1a_64(b"Hawk"));
+        assert_eq!(fnv1a_64(b"keenrule"), fnv1a_64(b"keenrule"));
+        assert_ne!(fnv1a_64(b"keenrule"), fnv1a_64(b"Keenrule"));
 
         let _ = fs::remove_dir_all(&root);
     }

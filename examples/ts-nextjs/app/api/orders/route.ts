@@ -7,7 +7,7 @@ function formatTotal(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-// Intentional dead helper to exercise HAWK006.
+// Intentional dead helper to exercise KEEN006.
 function unusedFormatter(cents: number): string {
   return `${cents} cents`;
 }

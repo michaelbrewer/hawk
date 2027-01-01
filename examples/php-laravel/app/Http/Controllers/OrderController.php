@@ -34,7 +34,7 @@ final class OrderController
         return sprintf('$%.2f', $cents / 100);
     }
 
-    // Intentional dead helper to exercise HAWK006.
+    // Intentional dead helper to exercise KEEN006.
     private function legacyDiscount(int $cents): int
     {
         return (int) round($cents * 0.9);

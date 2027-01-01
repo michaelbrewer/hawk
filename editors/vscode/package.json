@@ -1,15 +1,15 @@
 {
-  "name": "hawk-lsp",
-  "displayName": "Hawk Guardrails",
-  "description": "Inline Hawk guardrail diagnostics and fix hints via LSP.",
-  "version": "0.5.0",
-  "publisher": "hawk",
+  "name": "keenrule-lsp",
+  "displayName": "Keenrule Guardrails",
+  "description": "Inline Keenrule guardrail diagnostics and fix hints via LSP.",
+  "version": "0.6.0",
+  "publisher": "keenrule",
   "license": "MIT",
-  "repository": "https://github.com/michaelbrewer/hawk",
-  "homepage": "https://github.com/michaelbrewer/hawk#readme",
-  "bugs": "https://github.com/michaelbrewer/hawk/issues",
+  "repository": "https://github.com/michaelbrewer/keenrule",
+  "homepage": "https://github.com/michaelbrewer/keenrule#readme",
+  "bugs": "https://github.com/michaelbrewer/keenrule/issues",
   "keywords": [
-    "hawk",
+    "keenrule",
     "guardrails",
     "ai-agents",
     "lsp",
@@ -26,7 +26,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": false,
-      "description": "Hawk LSP reads local repository configuration and runs checks on workspace files."
+      "description": "Keenrule LSP reads local repository configuration and runs checks on workspace files."
     }
   },
   "activationEvents": [
@@ -40,21 +40,21 @@
   "contributes": {
     "commands": [
       {
-        "command": "hawk.checkWorkspace",
-        "title": "Hawk: Run Guardrail Check"
+        "command": "keenrule.checkWorkspace",
+        "title": "Keenrule: Run Guardrail Check"
       },
       {
-        "command": "hawk.copyFixPrompt",
-        "title": "Hawk: Copy Agent Fix Prompts for Active File"
+        "command": "keenrule.copyFixPrompt",
+        "title": "Keenrule: Copy Agent Fix Prompts for Active File"
       }
     ],
     "configuration": {
-      "title": "Hawk",
+      "title": "Keenrule",
       "properties": {
-        "hawk.binaryPath": {
+        "keenrule.binaryPath": {
           "type": "string",
-          "default": "hawk",
-          "description": "Path to the hawk CLI binary."
+          "default": "keenrule",
+          "description": "Path to the keenrule CLI binary."
         }
       }
     }

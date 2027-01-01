@@ -19,7 +19,7 @@ main() {
   check_env "$target"
 }
 
-# Intentional dead helper to exercise HAWK006.
+# Intentional dead helper to exercise KEEN006.
 legacy_cleanup() {
   rm -rf "${TMPDIR:-/tmp}/acme-old-release"
 }

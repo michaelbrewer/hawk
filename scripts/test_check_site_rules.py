@@ -22,14 +22,14 @@ class CheckSiteRulesTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("HAWK001", proc.stdout)
-        self.assertIn("HAWK010", proc.stdout)
+        self.assertIn("KEEN001", proc.stdout)
+        self.assertIn("KEEN010", proc.stdout)
 
     def test_checker_fails_when_rules_file_is_missing_a_code(self) -> None:
         rules = ROOT / "website" / "rules.md"
         original = rules.read_text(encoding="utf-8")
         try:
-            rules.write_text(original.replace("HAWK010", "HAWKXXX"), encoding="utf-8")
+            rules.write_text(original.replace("KEEN010", "KEENXXX"), encoding="utf-8")
             proc = subprocess.run(
                 [sys.executable, str(SCRIPT)],
                 cwd=ROOT,
@@ -38,7 +38,7 @@ class CheckSiteRulesTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(proc.returncode, 1)
-            self.assertIn("HAWK010", proc.stderr)
+            self.assertIn("KEEN010", proc.stderr)
         finally:
             rules.write_text(original, encoding="utf-8")
 

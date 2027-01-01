@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail if a built-in HAWK rule code from src/sarif.rs is missing in website/rules.md."""
+"""Fail if a built-in KEEN rule code from src/sarif.rs is missing in website/rules.md."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SARIF = ROOT / "src" / "sarif.rs"
 RULES = ROOT / "website" / "rules.md"
-CODE_RE = re.compile(r'"(HAWK\d{3})"\s*=>')
+CODE_RE = re.compile(r'"(KEEN\d{3})"\s*=>')
 
 
 def main() -> int:
@@ -18,7 +18,7 @@ def main() -> int:
     rules = RULES.read_text(encoding="utf-8")
     codes = CODE_RE.findall(sarif)
     if not codes:
-        print(f"no built-in HAWK rule codes found in {SARIF}", file=sys.stderr)
+        print(f"no built-in KEEN rule codes found in {SARIF}", file=sys.stderr)
         return 1
 
     missing = [code for code in codes if re.search(rf"\b{code}\b", rules) is None]

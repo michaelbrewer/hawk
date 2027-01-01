@@ -7,6 +7,6 @@ def test_health_and_score_recording() -> None:
     assert result == {"player": "ada", "points": 42}
 
 
-# Intentional tautological assertion to exercise HAWK005.
+# Intentional tautological assertion to exercise KEEN005.
 def test_placeholder_always_passes() -> None:
     assert True

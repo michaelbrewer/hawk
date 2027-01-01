@@ -13,12 +13,12 @@ impl TempRepo {
     fn new(name: &str) -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir =
-            std::env::temp_dir().join(format!("hawk_slop_{}_{}_{}", name, std::process::id(), id));
+            std::env::temp_dir().join(format!("keenrule_slop_{}_{}_{}", name, std::process::id(), id));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         run_git(&dir, &["init", "-q"]);
-        run_git(&dir, &["config", "user.email", "test@hawk.dev"]);
-        run_git(&dir, &["config", "user.name", "Hawk Test"]);
+        run_git(&dir, &["config", "user.email", "test@keenrule.dev"]);
+        run_git(&dir, &["config", "user.name", "Keenrule Test"]);
         Self { dir }
     }
 
@@ -51,15 +51,15 @@ fn run_git(dir: &Path, args: &[&str]) {
     assert!(status.success(), "git {:?} failed", args);
 }
 
-fn hawk_json(dir: &Path, args: &[&str]) -> serde_json::Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_hawk"))
+fn keenrule_json(dir: &Path, args: &[&str]) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_keenrule"))
         .current_dir(dir)
         .arg("check")
         .arg("--format")
         .arg("json")
         .args(args)
         .output()
-        .expect("hawk");
+        .expect("keenrule");
     serde_json::from_slice(&output.stdout).unwrap_or_else(|e| {
         panic!(
             "invalid JSON: {e}\nstdout:\n{}\nstderr:\n{}",
@@ -105,7 +105,7 @@ fn slop_checks_flag_new_escape_swallow_mock_and_parse() {
         "{\n  \"compilerOptions\": { \"strict\": false, \"noImplicitAny\": true }\n}\n",
     );
 
-    let report = hawk_json(
+    let report = keenrule_json(
         &repo.dir,
         &[
             "--only",
@@ -113,11 +113,11 @@ fn slop_checks_flag_new_escape_swallow_mock_and_parse() {
         ],
     );
     let found = codes(&report);
-    assert!(found.contains(&"HAWK020".into()), "{found:?}");
-    assert!(found.contains(&"HAWK021".into()), "{found:?}");
-    assert!(found.contains(&"HAWK022".into()), "{found:?}");
-    assert!(found.contains(&"HAWK024".into()), "{found:?}");
-    assert!(found.contains(&"HAWK025".into()), "{found:?}");
+    assert!(found.contains(&"KEEN020".into()), "{found:?}");
+    assert!(found.contains(&"KEEN021".into()), "{found:?}");
+    assert!(found.contains(&"KEEN022".into()), "{found:?}");
+    assert!(found.contains(&"KEEN024".into()), "{found:?}");
+    assert!(found.contains(&"KEEN025".into()), "{found:?}");
     assert_eq!(report["passed"], true, "heuristic findings stay warnings");
 }
 
@@ -137,7 +137,7 @@ fn slop_checks_respect_explanations_and_skip_python_suppressions() {
         "export const n = 1;\ntry { work(); } catch (e) {\n  // best-effort cleanup after the caller recorded the failure\n}\nconst raw = JSON.parse(text) as unknown;\n",
     );
 
-    let report = hawk_json(
+    let report = keenrule_json(
         &repo.dir,
         &["--only", "type-escape,swallowed-errors,unvalidated-parse"],
     );
@@ -145,7 +145,7 @@ fn slop_checks_respect_explanations_and_skip_python_suppressions() {
     assert!(
         !found
             .iter()
-            .any(|c| c == "HAWK020" || c == "HAWK021" || c == "HAWK025"),
+            .any(|c| c == "KEEN020" || c == "KEEN021" || c == "KEEN025"),
         "{found:?} {:?}",
         report["findings"]
     );
@@ -158,25 +158,25 @@ fn diff_size_is_opt_in() {
     repo.commit("init");
     repo.write("src/a.ts", &"export const n = 1;\n".repeat(50));
 
-    let default_report = hawk_json(&repo.dir, &[]);
+    let default_report = keenrule_json(&repo.dir, &[]);
     assert!(
-        !codes(&default_report).contains(&"HAWK023".into()),
+        !codes(&default_report).contains(&"KEEN023".into()),
         "diff-size must stay off by default"
     );
 
     repo.write(
-        ".hawk.toml",
+        ".keenrule.toml",
         "[checks]\ndiff_size = true\nmax_diff_lines = 10\n",
     );
-    let flagged = hawk_json(&repo.dir, &["--only", "diff-size"]);
-    assert!(codes(&flagged).contains(&"HAWK023".into()), "{flagged:?}");
+    let flagged = keenrule_json(&repo.dir, &["--only", "diff-size"]);
+    assert!(codes(&flagged).contains(&"KEEN023".into()), "{flagged:?}");
 }
 
 #[test]
 fn diff_size_on_pr_branch_does_not_double_count() {
     let repo = TempRepo::new("pr_diff_size");
     repo.write(
-        ".hawk.toml",
+        ".keenrule.toml",
         "[checks]\ndiff_size = true\nmax_diff_lines = 800\n",
     );
     repo.write("src/base.ts", "export const base = 1;\n");
@@ -190,9 +190,9 @@ fn diff_size_on_pr_branch_does_not_double_count() {
     repo.write("src/feature.ts", &lines_450);
     repo.commit("add 450 lines");
 
-    let under = hawk_json(&repo.dir, &["--base", "main", "--only", "diff-size"]);
+    let under = keenrule_json(&repo.dir, &["--base", "main", "--only", "diff-size"]);
     assert!(
-        !codes(&under).contains(&"HAWK023".into()),
+        !codes(&under).contains(&"KEEN023".into()),
         "450-line branch diff must not be double-counted past 800: {under:?}"
     );
 
@@ -202,10 +202,10 @@ fn diff_size_on_pr_branch_does_not_double_count() {
     repo.write("src/feature.ts", &lines_850);
     repo.commit("grow to 850 lines");
 
-    let over = hawk_json(&repo.dir, &["--base", "main", "--only", "diff-size"]);
+    let over = keenrule_json(&repo.dir, &["--base", "main", "--only", "diff-size"]);
     assert!(
-        codes(&over).contains(&"HAWK023".into()),
-        "850-line branch diff must trigger HAWK023: {over:?}"
+        codes(&over).contains(&"KEEN023".into()),
+        "850-line branch diff must trigger KEEN023: {over:?}"
     );
 }
 
@@ -219,9 +219,9 @@ fn deletion_only_diff_ignores_preexisting_type_escape() {
     repo.commit("init");
 
     repo.write("src/app.ts", "export const legacy = (1 as any);\n");
-    let report = hawk_json(&repo.dir, &["--only", "type-escape"]);
+    let report = keenrule_json(&repo.dir, &["--only", "type-escape"]);
     assert!(
-        !codes(&report).contains(&"HAWK020".into()),
+        !codes(&report).contains(&"KEEN020".into()),
         "deletion-only diff must not flag preexisting type escape: {report:?}"
     );
 }
@@ -230,24 +230,24 @@ fn deletion_only_diff_ignores_preexisting_type_escape() {
 fn tamper_catches_raised_max_diff_lines_and_removed_slop_error_policy() {
     let repo = TempRepo::new("slop_tamper");
     repo.write(
-        ".hawk.toml",
-        "[checks]\ndiff_size = true\nmax_diff_lines = 200\n\n[policy.rules]\nHAWK020 = \"error\"\n",
+        ".keenrule.toml",
+        "[checks]\ndiff_size = true\nmax_diff_lines = 200\n\n[policy.rules]\nKEEN020 = \"error\"\n",
     );
     repo.write("src/app.ts", "export const n = 1;\n");
     repo.commit("init");
 
-    // Resetting max_diff_lines to 0 (default 800) and deleting HAWK020 = "error" must both fire HAWK010.
+    // Resetting max_diff_lines to 0 (default 800) and deleting KEEN020 = "error" must both fire KEEN010.
     repo.write(
-        ".hawk.toml",
+        ".keenrule.toml",
         "[checks]\ndiff_size = true\nmax_diff_lines = 0\n",
     );
-    let zero_report = hawk_json(&repo.dir, &["--only", "tamper-detection"]);
+    let zero_report = keenrule_json(&repo.dir, &["--only", "tamper-detection"]);
     assert_eq!(zero_report["passed"], false, "{zero_report:?}");
     let zero_syms: Vec<&str> = zero_report["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|f| f["code"] == "HAWK010" && f["severity"] == "error")
+        .filter(|f| f["code"] == "KEEN010" && f["severity"] == "error")
         .filter_map(|f| f["symbol"].as_str())
         .collect();
     assert!(
@@ -255,22 +255,22 @@ fn tamper_catches_raised_max_diff_lines_and_removed_slop_error_policy() {
         "missing max-diff-lines-raised: {zero_syms:?}"
     );
     assert!(
-        zero_syms.contains(&"policy-downgrade:HAWK020"),
-        "missing policy-downgrade:HAWK020: {zero_syms:?}"
+        zero_syms.contains(&"policy-downgrade:KEEN020"),
+        "missing policy-downgrade:KEEN020: {zero_syms:?}"
     );
 
-    // Raising max_diff_lines directly to 900 must also fire HAWK010.
+    // Raising max_diff_lines directly to 900 must also fire KEEN010.
     repo.write(
-        ".hawk.toml",
-        "[checks]\ndiff_size = true\nmax_diff_lines = 900\n\n[policy.rules]\nHAWK020 = \"error\"\n",
+        ".keenrule.toml",
+        "[checks]\ndiff_size = true\nmax_diff_lines = 900\n\n[policy.rules]\nKEEN020 = \"error\"\n",
     );
-    let raised_report = hawk_json(&repo.dir, &["--only", "tamper-detection"]);
+    let raised_report = keenrule_json(&repo.dir, &["--only", "tamper-detection"]);
     assert_eq!(raised_report["passed"], false, "{raised_report:?}");
     let raised_syms: Vec<&str> = raised_report["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|f| f["code"] == "HAWK010" && f["severity"] == "error")
+        .filter(|f| f["code"] == "KEEN010" && f["severity"] == "error")
         .filter_map(|f| f["symbol"].as_str())
         .collect();
     assert!(
@@ -280,28 +280,28 @@ fn tamper_catches_raised_max_diff_lines_and_removed_slop_error_policy() {
 }
 
 #[test]
-fn same_pr_hawk_ignore_cannot_hide_error_promoted_hawk020() {
-    let repo = TempRepo::new("ignore_promoted_hawk020");
-    repo.write(".hawk.toml", "[policy.rules]\nHAWK020 = \"error\"\n");
+fn same_pr_keenrule_ignore_cannot_hide_error_promoted_keen020() {
+    let repo = TempRepo::new("ignore_promoted_keen020");
+    repo.write(".keenrule.toml", "[policy.rules]\nKEEN020 = \"error\"\n");
     repo.write("src/app.ts", "export const n = 1;\n");
     repo.commit("init");
 
     repo.write(
         "src/app.ts",
-        "export const n = 1;\nexport const loose = n as any; // hawk:ignore\n",
+        "export const n = 1;\nexport const loose = n as any; // keenrule:ignore\n",
     );
-    let report = hawk_json(&repo.dir, &["--only", "type-escape"]);
+    let report = keenrule_json(&repo.dir, &["--only", "type-escape"]);
     assert_eq!(
         report["passed"], false,
-        "same-PR hawk:ignore must not hide error-promoted HAWK020: {report:?}"
+        "same-PR keenrule:ignore must not hide error-promoted KEEN020: {report:?}"
     );
     assert!(
         report["findings"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|f| f["code"] == "HAWK020" && f["severity"] == "error"),
-        "expected HAWK020 error finding: {report:?}"
+            .any(|f| f["code"] == "KEEN020" && f["severity"] == "error"),
+        "expected KEEN020 error finding: {report:?}"
     );
 }
 
@@ -329,12 +329,12 @@ fn type_escape_skips_test_and_type_test_files_in_diff() {
         "export type T = number;\nconst loose = 1 as any;\n",
     );
 
-    let report = hawk_json(&repo.dir, &["--only", "type-escape"]);
+    let report = keenrule_json(&repo.dir, &["--only", "type-escape"]);
     let findings = report["findings"].as_array().unwrap();
-    let hawk020_files: Vec<&str> = findings
+    let keen020_files: Vec<&str> = findings
         .iter()
-        .filter(|f| f["code"] == "HAWK020")
+        .filter(|f| f["code"] == "KEEN020")
         .map(|f| f["file"].as_str().unwrap())
         .collect();
-    assert_eq!(hawk020_files, vec!["src/app.ts"], "{findings:?}");
+    assert_eq!(keen020_files, vec!["src/app.ts"], "{findings:?}");
 }

@@ -42,18 +42,18 @@ use lang::LanguageRegistry;
 use policy::PolicyOutcome;
 use std::path::{Path, PathBuf};
 
-/// Loads `.hawk.toml` (falling back to the git repository root when run from a monorepo subdir)
+/// Loads `.keenrule.toml` (falling back to the git repository root when run from a monorepo subdir)
 /// and builds the compiled `LanguageRegistry`.
 pub fn load_config_and_registry(
     root: &Path,
     config_opt: Option<PathBuf>,
 ) -> Result<(Config, LanguageRegistry), String> {
     let cfg_path = config_opt.unwrap_or_else(|| {
-        let local = root.join(".hawk.toml");
+        let local = root.join(".keenrule.toml");
         if local.exists() {
             local
         } else if let Some(gr) = git::repo_root(root) {
-            gr.join(".hawk.toml")
+            gr.join(".keenrule.toml")
         } else {
             local
         }
@@ -63,14 +63,14 @@ pub fn load_config_and_registry(
     Ok((cfg, registry))
 }
 
-/// Resolves the baseline path for a repository using CLI override, `.hawk.toml`, or `.hawk-baseline.json`.
+/// Resolves the baseline path for a repository using CLI override, `.keenrule.toml`, or `.keenrule-baseline.json`.
 pub fn resolve_baseline_path(root: &Path, cfg: &Config, baseline_opt: Option<PathBuf>) -> PathBuf {
     baseline_opt.unwrap_or_else(|| {
         cfg.policy
             .baseline_file
             .as_ref()
             .map(|s| root.join(s))
-            .unwrap_or_else(|| root.join(".hawk-baseline.json"))
+            .unwrap_or_else(|| root.join(".keenrule-baseline.json"))
     })
 }
 
@@ -135,7 +135,7 @@ pub fn run_with_policy(
     );
 
     if let Some(ref snap) = snapshot {
-        tamper::apply_hawk010_level(&mut outcome.report.findings, &snap.config.policy);
+        tamper::apply_keen010_level(&mut outcome.report.findings, &snap.config.policy);
         outcome.report = outcome.report.finalize();
     }
 

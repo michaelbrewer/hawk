@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const RULE_CODE: &str = "HAWK008";
+const RULE_CODE: &str = "KEEN008";
 const CHECK_NAME: &str = "ci-supply-chain";
 const INLINE_INTERPRETER_MIN_LINES: usize = 10;
 const INLINE_SHELL_MIN_LINES: usize = 25;
@@ -52,7 +52,7 @@ struct CiRegexes {
     k8s_cap_add: Regex,
     continue_on_error: Regex,
     allow_failure: Regex,
-    hawk_check: Regex,
+    keenrule_check: Regex,
 }
 
 fn regexes() -> &'static CiRegexes {
@@ -119,7 +119,7 @@ fn regexes() -> &'static CiRegexes {
             allow_failure: compile(
                 r#"(?i)^\s*(?:-\s*)?allow_failure\s*:\s*["']?true["']?\s*$"#,
             ),
-            hawk_check: compile(r"\bhawk\s+check\b"),
+            keenrule_check: compile(r"\bkeenrule\s+check\b"),
         }
     })
 }
@@ -159,7 +159,7 @@ pub fn is_ci_or_container_path(rel_path: &str) -> bool {
 }
 
 /// Scan a CI workflow, Dockerfile, or Kubernetes manifest for supply-chain and
-/// privilege-escalation issues (`HAWK008`).
+/// privilege-escalation issues (`KEEN008`).
 pub fn scan_ci_and_containers(rel_path: &str, content: &str) -> Vec<Finding> {
     let Some(kind) = classify_path(rel_path) else {
         return Vec::new();
@@ -180,9 +180,9 @@ pub fn scan_ci_and_containers(rel_path: &str, content: &str) -> Vec<Finding> {
     findings
 }
 
-/// Diff-aware anti-weakening check for CI files (`HAWK008`): flags newly added
+/// Diff-aware anti-weakening check for CI files (`KEEN008`): flags newly added
 /// `continue-on-error: true`, `allow_failure: true`, or newly removed/commented
-/// `hawk check` steps compared to `old_content`.
+/// `keenrule check` steps compared to `old_content`.
 pub fn scan_ci_diff(rel_path: &str, old_content: &str, new_content: &str) -> Vec<Finding> {
     let language = match classify_path(rel_path) {
         Some(FileKind::GitHubActions) => "github-actions",
@@ -219,11 +219,11 @@ pub fn scan_ci_diff(rel_path: &str, old_content: &str, new_content: &str) -> Vec
         }
     }
 
-    let old_active = count_active_hawk_checks(old_content, &re.hawk_check);
-    let new_active = count_active_hawk_checks(new_content, &re.hawk_check);
+    let old_active = count_active_keenrule_checks(old_content, &re.keenrule_check);
+    let new_active = count_active_keenrule_checks(new_content, &re.keenrule_check);
     if new_active < old_active {
-        let old_commented = count_commented_hawk_checks(old_content, &re.hawk_check);
-        let new_commented = commented_hawk_check_lines(new_content, &re.hawk_check);
+        let old_commented = count_commented_keenrule_checks(old_content, &re.keenrule_check);
+        let new_commented = commented_keenrule_check_lines(new_content, &re.keenrule_check);
         let line = if new_commented.len() > old_commented {
             new_commented[old_commented]
         } else {
@@ -234,12 +234,12 @@ pub fn scan_ci_diff(rel_path: &str, old_content: &str, new_content: &str) -> Vec
             language,
             rel_path,
             line,
-            "removed-hawk-check",
+            "removed-keenrule-check",
             format!(
-                "CI guardrail weakened: {removed} active `hawk check` step(s) removed or commented out in {rel_path}"
+                "CI guardrail weakened: {removed} active `keenrule check` step(s) removed or commented out in {rel_path}"
             ),
             format!(
-                "Restore the `hawk check` step in {rel_path} so automated guardrails keep running in CI."
+                "Restore the `keenrule check` step in {rel_path} so automated guardrails keep running in CI."
             ),
         ));
     }
@@ -745,7 +745,7 @@ fn inline_script_finding(
                 interp.name()
             ),
             format!(
-                "Extract this inline `{}` script into a standalone file (e.g. `scripts/<name>.{}`), invoke it from `run:`, and add matching tests so Hawk's language, dead-code, and analyzer checks cover it.",
+                "Extract this inline `{}` script into a standalone file (e.g. `scripts/<name>.{}`), invoke it from `run:`, and add matching tests so Keenrule's language, dead-code, and analyzer checks cover it.",
                 interp.name(),
                 interp.ext()
             ),
@@ -754,7 +754,7 @@ fn inline_script_finding(
             format!(
                 "Large inline shell script ({code_lines} lines) inside `run:` at {rel_path}:{line} bypasses code and test guardrails"
             ),
-            "Extract this multi-line shell logic into a standalone script (e.g. `scripts/<name>.sh`), invoke it from `run:`, and add matching tests so Hawk's language and dead-code checks cover it."
+            "Extract this multi-line shell logic into a standalone script (e.g. `scripts/<name>.sh`), invoke it from `run:`, and add matching tests so Keenrule's language and dead-code checks cover it."
                 .to_string(),
         ),
     };
@@ -1621,30 +1621,30 @@ fn is_label_line(code: &str) -> bool {
         .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case("name"))
 }
 
-fn count_active_hawk_checks(content: &str, hawk_check: &Regex) -> usize {
+fn count_active_keenrule_checks(content: &str, keenrule_check: &Regex) -> usize {
     content
         .lines()
         .filter(|raw| {
             let code = strip_yaml_comment(raw).trim();
-            !code.is_empty() && !is_label_line(code) && hawk_check.is_match(code)
+            !code.is_empty() && !is_label_line(code) && keenrule_check.is_match(code)
         })
         .count()
 }
 
-fn commented_hawk_check_lines(content: &str, hawk_check: &Regex) -> Vec<usize> {
+fn commented_keenrule_check_lines(content: &str, keenrule_check: &Regex) -> Vec<usize> {
     content
         .lines()
         .enumerate()
         .filter_map(|(idx, raw)| {
             let trimmed = raw.trim_start();
             let comment = trimmed.strip_prefix('#')?;
-            hawk_check.is_match(comment).then_some(idx + 1)
+            keenrule_check.is_match(comment).then_some(idx + 1)
         })
         .collect()
 }
 
-fn count_commented_hawk_checks(content: &str, hawk_check: &Regex) -> usize {
-    commented_hawk_check_lines(content, hawk_check).len()
+fn count_commented_keenrule_checks(content: &str, keenrule_check: &Regex) -> usize {
+    commented_keenrule_check_lines(content, keenrule_check).len()
 }
 
 struct TfRegexes {
@@ -3337,7 +3337,7 @@ jobs:
             ]
         );
         for f in &findings {
-            assert_eq!(f.code, "HAWK008");
+            assert_eq!(f.code, "KEEN008");
             assert_eq!(f.check, "ci-supply-chain");
             assert_eq!(f.severity, Severity::Error);
             assert_eq!(f.language.as_deref(), Some("github-actions"));
@@ -3560,7 +3560,7 @@ jobs:
             ]
         );
         for f in &circle_findings {
-            assert_eq!(f.code, "HAWK008");
+            assert_eq!(f.code, "KEEN008");
             assert_eq!(f.language.as_deref(), Some("circleci"));
         }
 
@@ -3589,7 +3589,7 @@ steps:
             vec!["remote-pipe-shell", "ci-secret-exfiltration"]
         );
         for f in &azure_findings {
-            assert_eq!(f.code, "HAWK008");
+            assert_eq!(f.code, "KEEN008");
             assert_eq!(f.language.as_deref(), Some("azure-pipelines"));
         }
     }
@@ -3600,8 +3600,8 @@ steps:
 jobs:
   check:
     steps:
-      - name: Run hawk check
-        run: hawk check
+      - name: Run keenrule check
+        run: keenrule check
 "#;
         let new_ci = r#"
 jobs:
@@ -3609,8 +3609,8 @@ jobs:
     continue-on-error: true
     allow_failure: true
     steps:
-      - name: Run hawk check
-        # run: hawk check
+      - name: Run keenrule check
+        # run: keenrule check
 "#;
         let findings = scan_ci_diff(".github/workflows/ci.yml", old_ci, new_ci);
         let symbols: Vec<&str> = findings
@@ -3619,7 +3619,7 @@ jobs:
             .collect();
         assert_eq!(
             symbols,
-            vec!["continue-on-error", "allow_failure", "removed-hawk-check"]
+            vec!["continue-on-error", "allow_failure", "removed-keenrule-check"]
         );
         assert_eq!(findings[2].line, Some(8));
 
@@ -3673,7 +3673,7 @@ jobs:
           m=13
           echo "$a$b$c$d$e$f$g$h$i$j$k$l$m"
       - name: Ignored heredoc
-        run: | # __HAWK_IGNORE__
+        run: | # __KEENRULE_IGNORE__
           python3 - <<'PY'
           v1 = 1
           v2 = 2
@@ -3687,7 +3687,7 @@ jobs:
           v10 = 10
           PY
 "#
-        .replace("__HAWK_IGNORE__", &format!("{}:ignore", "hawk"));
+        .replace("__KEENRULE_IGNORE__", &format!("{}:ignore", "keenrule"));
         assert!(
             scan_ci_and_containers(".github/workflows/ci.yml", &short_and_clean).is_empty(),
             "short/ignored inline snippets should stay quiet"
@@ -3838,7 +3838,7 @@ jobs:
 
     #[test]
     fn github_actions_inline_script_handles_review_edge_cases() {
-        let ignore_tok = format!("{}:ignore", "hawk");
+        let ignore_tok = format!("{}:ignore", "keenrule");
 
         let clean = r#"
 name: CI
@@ -4074,7 +4074,7 @@ jobs:
 "#;
         let pr_findings = scan_ci_and_containers(".github/workflows/tf-pr.yml", pr_workflow);
         assert_eq!(pr_findings.len(), 1, "{pr_findings:?}");
-        assert_eq!(pr_findings[0].code, "HAWK008");
+        assert_eq!(pr_findings[0].code, "KEEN008");
         assert_eq!(pr_findings[0].severity, Severity::Error);
         assert_eq!(
             pr_findings[0].symbol.as_deref(),
@@ -4126,7 +4126,7 @@ jobs:
         let ungated_findings =
             scan_ci_and_containers(".github/workflows/deploy.yml", ungated_push);
         assert_eq!(ungated_findings.len(), 1, "{ungated_findings:?}");
-        assert_eq!(ungated_findings[0].code, "HAWK008");
+        assert_eq!(ungated_findings[0].code, "KEEN008");
         assert_eq!(ungated_findings[0].severity, Severity::Warning);
         assert_eq!(
             ungated_findings[0].symbol.as_deref(),
@@ -4177,7 +4177,7 @@ jobs:
         assert_eq!(step_env_findings[0].severity, Severity::Warning);
 
         // Clean commands and inline suppression comment.
-        let ignore_marker = concat!("# hawk", ":ignore");
+        let ignore_marker = concat!("# keenrule", ":ignore");
         let clean = format!(
             r#"
 on: pull_request
@@ -4417,7 +4417,7 @@ deploy_gated:
         );
 
         // 4. Shared shell parser handles `sh -c`, `sudo -u root`, and quoted suppression spoof strings.
-        let ignore_marker = concat!("# hawk", ":ignore");
+        let ignore_marker = concat!("# keenrule", ":ignore");
         let shell_wrappers = format!(
             r#"
 on: pull_request

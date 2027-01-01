@@ -26,6 +26,6 @@ def record_score(payload: ScorePayload) -> dict[str, int | str]:
     return {"player": payload.player, "points": payload.points}
 
 
-# Intentional dead function to exercise HAWK006.
+# Intentional dead function to exercise KEEN006.
 def old_score_calc(raw: int, bonus: int) -> int:
     return raw * 2 + bonus

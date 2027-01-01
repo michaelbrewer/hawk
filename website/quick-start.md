@@ -11,63 +11,63 @@ description: Run the 60-second demo, scan a repository, and install agent hooks.
 ./scripts/demo.sh
 ```
 
-The script creates a throwaway repo in `/tmp`, simulates an AI agent cutting corners across `HAWK001`–`HAWK008`, shows Hawk catching every shortcut with Agent Fix Prompts, applies the fixes, and passes cleanly. Add `--dashboard hawk-demo-report.html` to write the offline HTML report.
+The script creates a throwaway repo in `/tmp`, simulates an AI agent cutting corners across `KEEN001`–`KEEN008`, shows Keenrule catching every shortcut with Agent Fix Prompts, applies the fixes, and passes cleanly. Add `--dashboard keenrule-demo-report.html` to write the offline HTML report.
 
-The same walkthrough is on the [landing page](index.md#demo).
+You can also step through all four lifecycle stages interactively on the [landing page](index.md#demo).
 
 ## Scan a repository
 
 ```bash
 # PR workflow: diff-scoped check against main
-hawk check --base origin/main
+keenrule check --base origin/main
 
 # Working tree against HEAD
-hawk check
+keenrule check
 
 # Staged changes only (pre-commit)
-hawk check --staged
+keenrule check --staged
 
 # Snapshot legacy debt so later PRs only block new findings
-hawk baseline
+keenrule baseline
 
 # Full repository scan plus offline dashboard
-hawk check --all --dashboard hawk-report.html
+keenrule check --all --dashboard keenrule-report.html
 
 # Canonical JSON or SARIF 2.1.0
-hawk check --format json
-hawk check --base origin/main --format sarif > hawk.sarif
+keenrule check --format json
+keenrule check --base origin/main --format sarif > keenrule.sarif
 
 # Focus on builder protections or AI-slop rules on a PR diff
-hawk check --base origin/main --only no-secrets,backend-exposure,agent-config,dependency-review
-hawk check --base origin/main --only type-escape,swallowed-errors,over-mocking,strictness-weakening,unvalidated-parse
+keenrule check --base origin/main --only no-secrets,backend-exposure,agent-config,dependency-review
+keenrule check --base origin/main --only type-escape,swallowed-errors,over-mocking,strictness-weakening,unvalidated-parse
 ```
 
-Open `hawk-report.html` in a browser to filter findings and copy Agent Fix Prompts.
+Open `keenrule-report.html` in a browser to filter findings and copy Agent Fix Prompts.
 
 ## First-time setup
 
 ```bash
-hawk init --detect --dry-run   # preview tailored .hawk.toml without writing
-hawk init --detect             # non-interactive auto-detection
-hawk init --detect --agents-md # also append/update opt-in guidance in AGENTS.md
-hawk init --interactive        # guided wizard (previews before writing)
-hawk hooks install --target all
-hawk check --base origin/main
+keenrule init --detect --dry-run   # preview tailored .keenrule.toml without writing
+keenrule init --detect             # non-interactive auto-detection
+keenrule init --detect --agents-md # also append/update opt-in guidance in AGENTS.md
+keenrule init --interactive        # guided wizard (previews before writing)
+keenrule hooks install --target all
+keenrule check --base origin/main
 ```
 
 ## Other everyday commands
 
 ```bash
-hawk readiness            # non-blocking Tier 0–3 repo readiness report
-hawk readiness --format json
-hawk readiness --min-tier 2
-hawk languages
-hawk mcp                  # read-only MCP stdio server
-hawk lsp                  # IDE diagnostics and quick-fixes
-hawk review-prompt --base origin/main  # cross-model review prompt with findings & blind spots
-hawk issues --max 5       # dry-run GitHub/Linear issue drafts
-hawk fix --pin-actions --dry-run
-hawk check --base origin/main --coverage lcov.info --min-coverage 80
+keenrule readiness            # non-blocking Tier 0–3 repo readiness report
+keenrule readiness --format json
+keenrule readiness --min-tier 2
+keenrule languages
+keenrule mcp                  # read-only MCP stdio server
+keenrule lsp                  # IDE diagnostics and quick-fixes
+keenrule review-prompt --base origin/main  # cross-model review prompt with findings & blind spots
+keenrule issues --max 5       # dry-run GitHub/Linear issue drafts
+keenrule fix --pin-actions --dry-run
+keenrule check --base origin/main --coverage lcov.info --min-coverage 80
 ```
 
 Continue with the [rules reference](rules.md), [integrations](integrations.md), and [configuration](configuration.md).

@@ -1,6 +1,6 @@
 target/
 .git/
-.hawk/
+.keenrule/
 cloud-poc/
 *.html
 .DS_Store

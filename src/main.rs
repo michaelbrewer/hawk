@@ -1,10 +1,10 @@
 use clap::{Parser, Subcommand, ValueEnum};
-use hawk::checks::{CheckOptions, run_checks};
-use hawk::config::{self, Config};
-use hawk::hooks::{self, HookTarget};
-use hawk::lang::LanguageRegistry;
-use hawk::report::{CheckReport, Severity};
-use hawk::{
+use keenrule::checks::{CheckOptions, run_checks};
+use keenrule::config::{self, Config};
+use keenrule::hooks::{self, HookTarget};
+use keenrule::lang::LanguageRegistry;
+use keenrule::report::{CheckReport, Severity};
+use keenrule::{
     dashboard, destructive, fix, git, issues, load_config_and_registry, lsp, mcp, plugins, policy,
     readiness, review, run_with_policy, sarif, tamper, wizard,
 };
@@ -15,7 +15,7 @@ use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(
-    name = "hawk",
+    name = "keenrule",
     version,
     about = "Fast multi-language guardrail CLI for AI coding agents"
 )]
@@ -60,11 +60,11 @@ enum Commands {
         #[arg(long)]
         dashboard: Option<PathBuf>,
 
-        /// Upload canonical CheckReport JSON to a hosted Hawk Cloud control plane (POST <url>/v1/reports; uses HAWK_API_KEY)
+        /// Upload canonical CheckReport JSON to a hosted Keenrule Cloud control plane (POST <url>/v1/reports; uses KEENRULE_API_KEY)
         #[arg(long)]
         upload: Option<String>,
 
-        /// Path to a baseline file to ratchet legacy findings (defaults to policy.baseline_file or .hawk-baseline.json if present)
+        /// Path to a baseline file to ratchet legacy findings (defaults to policy.baseline_file or .keenrule-baseline.json if present)
         #[arg(long)]
         baseline: Option<PathBuf>,
 
@@ -72,11 +72,11 @@ enum Commands {
         #[arg(long)]
         no_baseline: bool,
 
-        /// Disable reading/writing the local incremental cache (.hawk/cache.json)
+        /// Disable reading/writing the local incremental cache (.keenrule/cache.json)
         #[arg(long)]
         no_cache: bool,
 
-        /// Path to an LCOV, Cobertura XML, or JaCoCo XML coverage report for diff line-coverage enforcement (HAWK009)
+        /// Path to an LCOV, Cobertura XML, or JaCoCo XML coverage report for diff line-coverage enforcement (KEEN009)
         #[arg(long)]
         coverage: Option<PathBuf>,
 
@@ -84,7 +84,7 @@ enum Commands {
         #[arg(long, default_value_t = 80.0)]
         min_coverage: f64,
 
-        /// Path to config file (default: <path>/.hawk.toml)
+        /// Path to config file (default: <path>/.keenrule.toml)
         #[arg(long)]
         config: Option<PathBuf>,
     },
@@ -103,19 +103,19 @@ enum Commands {
         #[arg(long, value_parser = clap::value_parser!(u8).range(0..=3))]
         min_tier: Option<u8>,
 
-        /// Path to config file (default: <path>/.hawk.toml)
+        /// Path to config file (default: <path>/.keenrule.toml)
         #[arg(long)]
         config: Option<PathBuf>,
     },
 
-    /// Snapshot current findings into a legacy baseline file for ratcheting (.hawk-baseline.json)
+    /// Snapshot current findings into a legacy baseline file for ratcheting (.keenrule-baseline.json)
     Baseline {
         /// Repository or directory path to scan
         #[arg(default_value = ".")]
         path: PathBuf,
 
         /// Output path for the baseline JSON file
-        #[arg(long, default_value = ".hawk-baseline.json")]
+        #[arg(long, default_value = ".keenrule-baseline.json")]
         output: PathBuf,
 
         /// Path to config file
@@ -132,14 +132,14 @@ enum Commands {
     /// List supported languages, built-in frameworks, and custom plugins
     Languages {
         /// Path to config file to include custom languages/frameworks
-        #[arg(long, default_value = ".hawk.toml")]
+        #[arg(long, default_value = ".keenrule.toml")]
         config: PathBuf,
     },
 
-    /// Create a starter or auto-detected .hawk.toml configuration file
+    /// Create a starter or auto-detected .keenrule.toml configuration file
     Init {
         /// Target file path
-        #[arg(default_value = ".hawk.toml")]
+        #[arg(default_value = ".keenrule.toml")]
         path: PathBuf,
 
         /// Overwrite existing file
@@ -158,7 +158,7 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
 
-        /// Also write or update Hawk guardrail guidance in AGENTS.md (opt-in)
+        /// Also write or update Keenrule guardrail guidance in AGENTS.md (opt-in)
         #[arg(long)]
         agents_md: bool,
     },
@@ -240,11 +240,11 @@ enum Commands {
         #[arg(long)]
         no_baseline: bool,
 
-        /// Disable reading/writing the local incremental cache (.hawk/cache.json)
+        /// Disable reading/writing the local incremental cache (.keenrule/cache.json)
         #[arg(long)]
         no_cache: bool,
 
-        /// Path to an LCOV, Cobertura XML, or JaCoCo XML coverage report for diff line-coverage enforcement (HAWK009)
+        /// Path to an LCOV, Cobertura XML, or JaCoCo XML coverage report for diff line-coverage enforcement (KEEN009)
         #[arg(long)]
         coverage: Option<PathBuf>,
 
@@ -252,7 +252,7 @@ enum Commands {
         #[arg(long, default_value_t = 80.0)]
         min_coverage: f64,
 
-        /// Path to config file (default: <path>/.hawk.toml)
+        /// Path to config file (default: <path>/.keenrule.toml)
         #[arg(long)]
         config: Option<PathBuf>,
 
@@ -261,10 +261,10 @@ enum Commands {
         output: Option<PathBuf>,
     },
 
-    /// Run Hawk as an MCP (Model Context Protocol) stdio server for AI coding agents
+    /// Run Keenrule as an MCP (Model Context Protocol) stdio server for AI coding agents
     Mcp,
 
-    /// Run Hawk as an LSP (Language Server Protocol) stdio server for VS Code, Cursor, Neovim, and Zed
+    /// Run Keenrule as an LSP (Language Server Protocol) stdio server for VS Code, Cursor, Neovim, and Zed
     Lsp,
 
     /// Automatically fix supported guardrail findings (e.g. pin GitHub Actions to 40-char commit SHAs)
@@ -281,7 +281,7 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
 
-        /// Path to config file (default: <path>/.hawk.toml)
+        /// Path to config file (default: <path>/.keenrule.toml)
         #[arg(long)]
         config: Option<PathBuf>,
     },
@@ -428,7 +428,7 @@ fn main() -> ExitCode {
             let outcome = match run_with_policy(&opts, config, baseline, no_baseline) {
                 Ok(o) => o,
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     return ExitCode::from(2);
                 }
             };
@@ -437,28 +437,28 @@ fn main() -> ExitCode {
             if let Some(dash_path) = dashboard.as_deref()
                 && let Err(e) = dashboard::write_dashboard(&report, dash_path)
             {
-                eprintln!("hawk error: {e}");
+                eprintln!("keenrule error: {e}");
                 return ExitCode::from(2);
             }
 
             if let Some(cloud_url) = upload.as_deref()
                 && let Err(e) = upload_report(cloud_url, &report)
             {
-                eprintln!("hawk upload warning: {e}");
+                eprintln!("keenrule upload warning: {e}");
             }
 
             match format {
                 OutputFormat::Json => match serde_json::to_string_pretty(&report) {
                     Ok(json) => println!("{json}"),
                     Err(e) => {
-                        eprintln!("hawk error: failed to serialize JSON: {e}");
+                        eprintln!("keenrule error: failed to serialize JSON: {e}");
                         return ExitCode::from(2);
                     }
                 },
                 OutputFormat::Sarif => match sarif::to_sarif(&report) {
                     Ok(s) => println!("{s}"),
                     Err(e) => {
-                        eprintln!("hawk error: {e}");
+                        eprintln!("keenrule error: {e}");
                         return ExitCode::from(2);
                     }
                 },
@@ -485,11 +485,11 @@ fn main() -> ExitCode {
             config,
         } => {
             if !path.exists() {
-                eprintln!("hawk error: path does not exist: {}", path.display());
+                eprintln!("keenrule error: path does not exist: {}", path.display());
                 return ExitCode::from(2);
             }
             if !path.is_dir() {
-                eprintln!("hawk error: path is not a directory: {}", path.display());
+                eprintln!("keenrule error: path is not a directory: {}", path.display());
                 return ExitCode::from(2);
             }
             let root = fs::canonicalize(&path).unwrap_or(path.clone());
@@ -497,7 +497,7 @@ fn main() -> ExitCode {
             let (cfg, registry) = match load_config_and_registry(&root, config) {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     return ExitCode::from(2);
                 }
             };
@@ -506,7 +506,7 @@ fn main() -> ExitCode {
                 ReadinessFormat::Json => match serde_json::to_string_pretty(&report) {
                     Ok(json) => println!("{json}"),
                     Err(e) => {
-                        eprintln!("hawk error: failed to serialize JSON: {e}");
+                        eprintln!("keenrule error: failed to serialize JSON: {e}");
                         return ExitCode::from(2);
                     }
                 },
@@ -531,7 +531,7 @@ fn main() -> ExitCode {
             let (cfg, registry) = match load_config_and_registry(&root, config) {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     return ExitCode::from(2);
                 }
             };
@@ -549,7 +549,7 @@ fn main() -> ExitCode {
             let report = match run_checks(&opts, &cfg, &registry) {
                 Ok(r) => r,
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     return ExitCode::from(2);
                 }
             };
@@ -561,14 +561,14 @@ fn main() -> ExitCode {
             match policy::save_baseline(&out_path, &report) {
                 Ok(count) => {
                     println!(
-                        "Saved {count} baseline entr{} to {} (future `hawk check` runs will block only new violations).",
+                        "Saved {count} baseline entr{} to {} (future `keenrule check` runs will block only new violations).",
                         if count == 1 { "y" } else { "ies" },
                         out_path.display()
                     );
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     ExitCode::from(2)
                 }
             }
@@ -591,7 +591,7 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
-                        eprintln!("hawk error: {e}");
+                        eprintln!("keenrule error: {e}");
                         ExitCode::from(2)
                     }
                 }
@@ -602,14 +602,14 @@ fn main() -> ExitCode {
             let cfg = match Config::load(&config) {
                 Ok(c) => c,
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     return ExitCode::from(2);
                 }
             };
             let registry = match LanguageRegistry::build(&cfg) {
                 Ok(r) => r,
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     return ExitCode::from(2);
                 }
             };
@@ -672,7 +672,7 @@ fn main() -> ExitCode {
                         return ExitCode::SUCCESS;
                     }
                     Err(e) => {
-                        eprintln!("hawk error: {e}");
+                        eprintln!("keenrule error: {e}");
                         return ExitCode::from(2);
                     }
                 }
@@ -691,14 +691,14 @@ fn main() -> ExitCode {
                         return ExitCode::SUCCESS;
                     }
                     Err(e) => {
-                        eprintln!("hawk error: {e}");
+                        eprintln!("keenrule error: {e}");
                         return ExitCode::from(2);
                     }
                 }
             }
             if path.exists() && !force {
                 eprintln!(
-                    "hawk error: {} already exists (pass --force to overwrite)",
+                    "keenrule error: {} already exists (pass --force to overwrite)",
                     path.display()
                 );
                 return ExitCode::from(2);
@@ -708,13 +708,13 @@ fn main() -> ExitCode {
                 && let Err(e) = fs::create_dir_all(parent)
             {
                 eprintln!(
-                    "hawk error: failed to create directory {}: {e}",
+                    "keenrule error: failed to create directory {}: {e}",
                     parent.display()
                 );
                 return ExitCode::from(2);
             }
             if let Err(e) = fs::write(&path, config::starter_toml()) {
-                eprintln!("hawk error: failed to write {}: {e}", path.display());
+                eprintln!("keenrule error: failed to write {}: {e}", path.display());
                 return ExitCode::from(2);
             }
             println!("Created {}", path.display());
@@ -722,7 +722,7 @@ fn main() -> ExitCode {
                 match hooks::write_agents_md_guidance(&agents_path) {
                     Ok(action) => println!("AGENTS.md ({}): {action}", agents_path.display()),
                     Err(e) => {
-                        eprintln!("hawk error: {e}");
+                        eprintln!("keenrule error: {e}");
                         return ExitCode::from(2);
                     }
                 }
@@ -757,7 +757,7 @@ fn main() -> ExitCode {
             let outcome = match run_with_policy(&opts, config, None, false) {
                 Ok(o) => o,
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     return ExitCode::from(2);
                 }
             };
@@ -786,7 +786,7 @@ fn main() -> ExitCode {
                         ExitCode::SUCCESS
                     }
                     Err(e) => {
-                        eprintln!("hawk error: {e}");
+                        eprintln!("keenrule error: {e}");
                         ExitCode::from(2)
                     }
                 }
@@ -796,7 +796,7 @@ fn main() -> ExitCode {
                     IssueFormat::Json => match serde_json::to_string_pretty(&drafts) {
                         Ok(j) => println!("{j}"),
                         Err(e) => {
-                            eprintln!("hawk error: failed to serialize issue drafts: {e}");
+                            eprintln!("keenrule error: failed to serialize issue drafts: {e}");
                             return ExitCode::from(2);
                         }
                     },
@@ -836,7 +836,7 @@ fn main() -> ExitCode {
                 Ok((_outcome, prompt)) => {
                     if let Some(out_path) = output {
                         if let Err(e) = fs::write(&out_path, &prompt) {
-                            eprintln!("hawk error: failed to write {}: {e}", out_path.display());
+                            eprintln!("keenrule error: failed to write {}: {e}", out_path.display());
                             return ExitCode::from(2);
                         }
                     } else {
@@ -845,7 +845,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     ExitCode::from(2)
                 }
             }
@@ -854,7 +854,7 @@ fn main() -> ExitCode {
         Commands::Mcp => match mcp::run_stdio_server() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("hawk error: {e}");
+                eprintln!("keenrule error: {e}");
                 ExitCode::from(2)
             }
         },
@@ -862,7 +862,7 @@ fn main() -> ExitCode {
         Commands::Lsp => match lsp::run_lsp_server() {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("hawk error: {e}");
+                eprintln!("keenrule error: {e}");
                 ExitCode::from(2)
             }
         },
@@ -874,14 +874,14 @@ fn main() -> ExitCode {
             config,
         } => {
             if !pin_actions {
-                eprintln!("hawk error: specify a fixer flag (e.g. `hawk fix --pin-actions [--dry-run]`)");
+                eprintln!("keenrule error: specify a fixer flag (e.g. `keenrule fix --pin-actions [--dry-run]`)");
                 return ExitCode::from(2);
             }
             let root = fs::canonicalize(&path).unwrap_or(path);
             let (cfg, _) = match load_config_and_registry(&root, config) {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     return ExitCode::from(2);
                 }
             };
@@ -889,7 +889,7 @@ fn main() -> ExitCode {
                 Ok(report) => {
                     let mode = if dry_run { " (dry-run)" } else { "" };
                     println!(
-                        "hawk fix{mode}: scanned {} workflow file(s), {} {} action(s) across {} file(s).",
+                        "keenrule fix{mode}: scanned {} workflow file(s), {} {} action(s) across {} file(s).",
                         report.files_scanned,
                         if dry_run { "would pin" } else { "pinned" },
                         report.actions_pinned,
@@ -904,7 +904,7 @@ fn main() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("hawk error: {e}");
+                    eprintln!("keenrule error: {e}");
                     ExitCode::from(2)
                 }
             }
@@ -960,7 +960,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// Resolve `[pretool].allow` from `.hawk.toml` (walking up to repo root), intersecting
+/// Resolve `[pretool].allow` from `.keenrule.toml` (walking up to repo root), intersecting
 /// against `HEAD` inside git repos so uncommitted edits cannot bypass pre-tool guards.
 fn effective_pretool_allow(effective_cwd: &Path) -> Vec<String> {
     let cfg = tamper::load_current_config(effective_cwd, None, false).unwrap_or_default();
@@ -1017,7 +1017,7 @@ fn upload_report(base_url: &str, report: &CheckReport) -> Result<(), String> {
     let payload = serde_json::to_string(report)
         .map_err(|e| format!("failed to serialize CheckReport for upload: {e}"))?;
     let body_path = std::env::temp_dir().join(format!(
-        "hawk_upload_report_{}.json",
+        "keenrule_upload_report_{}.json",
         std::process::id()
     ));
     fs::write(&body_path, &payload)
@@ -1049,7 +1049,7 @@ fn upload_report(base_url: &str, report: &CheckReport) -> Result<(), String> {
         })?;
 
     if let Some(mut stdin) = child.stdin.take()
-        && let Ok(key) = std::env::var("HAWK_API_KEY")
+        && let Ok(key) = std::env::var("KEENRULE_API_KEY")
         && !key.trim().is_empty()
     {
         let escaped = key.trim().replace('\\', "\\\\").replace('"', "\\\"");
@@ -1091,7 +1091,7 @@ fn print_human(
     };
 
     println!(
-        "hawk [{status}] scanned {} files ({langs}) in {}ms{token_note} — {} error(s), {} warning(s)",
+        "keenrule [{status}] scanned {} files ({langs}) in {}ms{token_note} — {} error(s), {} warning(s)",
         report.files_scanned,
         report.elapsed_ms,
         report.summary.errors,
@@ -1145,7 +1145,7 @@ mod tests {
     impl TempDir {
         fn new(label: &str) -> Self {
             let dir = std::env::temp_dir().join(format!(
-                "hawk_main_{label}_{}",
+                "keenrule_main_{label}_{}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&dir);
@@ -1171,10 +1171,10 @@ mod tests {
 
     #[test]
     fn effective_pretool_allow_blocks_uncommitted_and_unborn_edits_and_walks_monorepo() {
-        // Non-git directory honors local `.hawk.toml` as-is.
+        // Non-git directory honors local `.keenrule.toml` as-is.
         let non_git = TempDir::new("pretool_nongit");
         fs::write(
-            non_git.0.join(".hawk.toml"),
+            non_git.0.join(".keenrule.toml"),
             "[pretool]\nallow = [\"git-force-with-lease\"]\n",
         )
         .unwrap();
@@ -1186,10 +1186,10 @@ mod tests {
         // Unborn git repo (no commits yet) must ignore uncommitted `[pretool].allow`.
         let repo = TempDir::new("pretool_git");
         run_git(&repo.0, &["init", "-q"]);
-        run_git(&repo.0, &["config", "user.email", "test@hawk.dev"]);
-        run_git(&repo.0, &["config", "user.name", "Hawk Test"]);
+        run_git(&repo.0, &["config", "user.email", "test@keenrule.dev"]);
+        run_git(&repo.0, &["config", "user.name", "Keenrule Test"]);
         fs::write(
-            repo.0.join(".hawk.toml"),
+            repo.0.join(".keenrule.toml"),
             "[pretool]\nallow = [\"git-force-with-lease\"]\n",
         )
         .unwrap();
@@ -1214,7 +1214,7 @@ mod tests {
         );
 
         fs::write(
-            repo.0.join(".hawk.toml"),
+            repo.0.join(".keenrule.toml"),
             "[pretool]\nallow = [\"git-force-with-lease\", \"git-reset-hard\"]\n",
         )
         .unwrap();

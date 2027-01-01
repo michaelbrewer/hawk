@@ -1,4 +1,4 @@
-//! `HAWK024`: diffs that weaken compiler or type-checker strictness.
+//! `KEEN024`: diffs that weaken compiler or type-checker strictness.
 //!
 //! Python tool config (`mypy.ini`, `pyrightconfig.json`, `[tool.mypy]`) is skipped;
 //! another change owns those files.
@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-pub const RULE_CODE: &str = "HAWK024";
+pub const RULE_CODE: &str = "KEEN024";
 pub const CHECK_NAME: &str = "strictness-weakening";
 
 const TS_FLAGS: &[&str] = &[
@@ -533,7 +533,7 @@ mod tests {
         let findings = diff_ts_flags("tsconfig.json", base, current);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].symbol.as_deref(), Some("strict"));
-        assert_eq!(findings[0].code, "HAWK024");
+        assert_eq!(findings[0].code, "KEEN024");
     }
 
     #[test]
@@ -542,7 +542,7 @@ mod tests {
         let current = "{ \"compilerOptions\": { \"strict\": true, \"strictNullChecks\": false } }";
         let findings = diff_ts_flags("tsconfig.json", base, current);
         assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].code, "HAWK024");
+        assert_eq!(findings[0].code, "KEEN024");
         assert_eq!(findings[0].symbol.as_deref(), Some("strictNullChecks"));
 
         // checkJs defaults to false: adding `"checkJs": false` must NOT fire.
@@ -563,7 +563,7 @@ mod tests {
         let current = "{\n  // 日本語コメント\n  \"compilerOptions\": {\n    \"outDir\": \"./dist/café\",\n    \"strict\": true,\n    \"strict\": false,\n  },\n}\n";
         let findings = diff_ts_flags("tsconfig.json", base, current);
         assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].code, "HAWK024");
+        assert_eq!(findings[0].code, "KEEN024");
         assert_eq!(findings[0].symbol.as_deref(), Some("strict"));
         assert_eq!(findings[0].line, Some(6));
     }
@@ -584,7 +584,7 @@ mod tests {
         let cs_cur = "<Project><PropertyGroup><!-- <TreatWarningsAsErrors>true</TreatWarningsAsErrors> --></PropertyGroup></Project>";
         let cs_findings = diff_csharp_flags("App.csproj", cs_base, cs_cur);
         assert_eq!(cs_findings.len(), 1, "{cs_findings:?}");
-        assert_eq!(cs_findings[0].code, "HAWK024");
+        assert_eq!(cs_findings[0].code, "KEEN024");
         assert_eq!(
             cs_findings[0].symbol.as_deref(),
             Some("TreatWarningsAsErrors")
@@ -594,7 +594,7 @@ mod tests {
         let gradle_cur = "tasks.withType(JavaCompile) {\n  // options.compilerArgs << \"-Werror\"\n}\n";
         let gradle_findings = diff_java_flags("build.gradle", gradle_base, gradle_cur);
         assert_eq!(gradle_findings.len(), 1, "{gradle_findings:?}");
-        assert_eq!(gradle_findings[0].code, "HAWK024");
+        assert_eq!(gradle_findings[0].code, "KEEN024");
         assert_eq!(gradle_findings[0].symbol.as_deref(), Some("Werror"));
     }
 
@@ -618,7 +618,7 @@ mod tests {
 "#;
         let attr_findings = diff_csharp_flags("App.csproj", base, disabled);
         assert_eq!(attr_findings.len(), 1, "{attr_findings:?}");
-        assert_eq!(attr_findings[0].code, "HAWK024");
+        assert_eq!(attr_findings[0].code, "KEEN024");
         assert_eq!(attr_findings[0].symbol.as_deref(), Some("Nullable"));
 
         let second_group = r#"
@@ -649,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn ignores_csharp_nullable_in_comments_raw_strings_and_hawk_ignore() {
+    fn ignores_csharp_nullable_in_comments_raw_strings_and_keenrule_ignore() {
         let benign = r####"
 /*
 #nullable disable
@@ -666,7 +666,7 @@ class A {
 "####;
         assert!(scan_csharp_nullable("Lib.cs", benign, None).is_empty());
         assert!(
-            scan_csharp_nullable("Lib.cs", "#nullable disable // hawk:ignore\n", None).is_empty()
+            scan_csharp_nullable("Lib.cs", "#nullable disable // keenrule:ignore\n", None).is_empty()
         );
     }
 

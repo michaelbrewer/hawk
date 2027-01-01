@@ -15,8 +15,8 @@ class CiSmokeExamplesTests(unittest.TestCase):
         payload = json.dumps(
             {
                 "findings": [
-                    {"code": "HAWK008", "file": "Dockerfile", "symbol": "alpine:latest"},
-                    {"code": "HAWK008", "file": "Dockerfile", "symbol": "chmod-777"},
+                    {"code": "KEEN008", "file": "Dockerfile", "symbol": "alpine:latest"},
+                    {"code": "KEEN008", "file": "Dockerfile", "symbol": "chmod-777"},
                 ]
             }
         )
@@ -25,8 +25,8 @@ class CiSmokeExamplesTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 1, stdout=payload, stderr="")
 
         count = ci_smoke_examples.verify_case(
-            ["hawk", "check", "examples/ci-k8s-security"],
-            {("HAWK008", "Dockerfile", "alpine:latest")},
+            ["keenrule", "check", "examples/ci-k8s-security"],
+            {("KEEN008", "Dockerfile", "alpine:latest")},
             runner=fake_run,
         )
         self.assertEqual(count, 2)
@@ -37,8 +37,8 @@ class CiSmokeExamplesTests(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             ci_smoke_examples.verify_case(
-                ["hawk", "check", "examples/ci-k8s-security"],
-                {("HAWK008", "Dockerfile", "alpine:latest")},
+                ["keenrule", "check", "examples/ci-k8s-security"],
+                {("KEEN008", "Dockerfile", "alpine:latest")},
                 runner=fake_run,
             )
 
@@ -50,8 +50,8 @@ class CiSmokeExamplesTests(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             ci_smoke_examples.verify_case(
-                ["hawk", "check", "examples/ci-k8s-security"],
-                {("HAWK008", "Dockerfile", "alpine:latest")},
+                ["keenrule", "check", "examples/ci-k8s-security"],
+                {("KEEN008", "Dockerfile", "alpine:latest")},
                 runner=fake_run,
             )
 

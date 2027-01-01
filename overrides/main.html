@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block extrahead %}
-  {% set preview = "https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" %}
+  {% set preview = "https://michaelbrewer.github.io/keenrule/assets/keenrule-social-preview.png" %}
   {% set page_title = config.site_name %}
   {% if page and page.meta and page.meta.title %}
     {% set page_title = page.meta.title %}
@@ -15,7 +15,7 @@
     {% set page_description = page.meta.description %}
   {% endif %}
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Hawk">
+  <meta property="og:site_name" content="Keenrule">
   <meta property="og:url" content="{{ page.canonical_url | d(config.site_url, true) }}">
   <meta property="og:title" content="{{ page_title | e }}">
   <meta property="og:description" content="{{ page_description | e }}">

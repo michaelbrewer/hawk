@@ -209,7 +209,7 @@ fn classify_git(args: &[String]) -> Option<DestructiveHit> {
             .then(|| {
                 hit(
                     "git-reset-hard",
-                    "Hawk blocked `git reset --hard` because it discards uncommitted work. Re-run it yourself if this is intentional.",
+                    "Keenrule blocked `git reset --hard` because it discards uncommitted work. Re-run it yourself if this is intentional.",
                 )
             }),
         "clean" => {
@@ -227,7 +227,7 @@ fn classify_git(args: &[String]) -> Option<DestructiveHit> {
             (force && !dry_run).then(|| {
                 hit(
                     "git-clean",
-                    "Hawk blocked `git clean` because it deletes untracked files. Re-run it yourself if this is intentional.",
+                    "Keenrule blocked `git clean` because it deletes untracked files. Re-run it yourself if this is intentional.",
                 )
             })
         }
@@ -316,12 +316,12 @@ fn classify_git_push(args: &[String]) -> Option<DestructiveHit> {
     if raw_force {
         Some(hit(
             "git-force-push",
-            "Hawk blocked a force push. Confirm the remote branch and ask a human before rewriting published history.",
+            "Keenrule blocked a force push. Confirm the remote branch and ask a human before rewriting published history.",
         ))
     } else if force_with_lease {
         Some(hit(
             "git-force-with-lease",
-            "Hawk blocked `git push --force-with-lease` / `--force-if-includes`. Confirm the remote branch before rewriting history, or allow `git-force-with-lease` in `.hawk.toml` `[pretool]`.",
+            "Keenrule blocked `git push --force-with-lease` / `--force-if-includes`. Confirm the remote branch before rewriting history, or allow `git-force-with-lease` in `.keenrule.toml` `[pretool]`.",
         ))
     } else {
         None
@@ -562,35 +562,35 @@ fn classify_supabase(args: &[String]) -> Option<DestructiveHit> {
 fn schema_reset_hit() -> DestructiveHit {
     hit(
         "schema-reset",
-        "Hawk blocked a destructive schema/database reset or forced push. Confirm the target database with a human first.",
+        "Keenrule blocked a destructive schema/database reset or forced push. Confirm the target database with a human first.",
     )
 }
 
 fn schema_push_hit() -> DestructiveHit {
     hit(
         "schema-push",
-        "Hawk blocked an unforced ORM schema push (`prisma db push` / `drizzle-kit push`) because it modifies the target schema outside migrations. Confirm the target database with a human first, or allow `schema-push` in `.hawk.toml` `[pretool]`.",
+        "Keenrule blocked an unforced ORM schema push (`prisma db push` / `drizzle-kit push`) because it modifies the target schema outside migrations. Confirm the target database with a human first, or allow `schema-push` in `.keenrule.toml` `[pretool]`.",
     )
 }
 
 fn supabase_db_reset_hit() -> DestructiveHit {
     hit(
         "supabase-db-reset",
-        "Hawk blocked `supabase db reset` because it wipes and recreates the database. Confirm the target database with a human first, or allow `supabase-db-reset` in `.hawk.toml` `[pretool]`.",
+        "Keenrule blocked `supabase db reset` because it wipes and recreates the database. Confirm the target database with a human first, or allow `supabase-db-reset` in `.keenrule.toml` `[pretool]`.",
     )
 }
 
 fn supabase_db_push_hit() -> DestructiveHit {
     hit(
         "supabase-db-push",
-        "Hawk blocked `supabase db push` because it applies pending migrations to a remote/linked database. Use `--local` or `--dry-run` to test safely, confirm the target database with a human first, or allow `supabase-db-push` in `.hawk.toml` `[pretool]`.",
+        "Keenrule blocked `supabase db push` because it applies pending migrations to a remote/linked database. Use `--local` or `--dry-run` to test safely, confirm the target database with a human first, or allow `supabase-db-push` in `.keenrule.toml` `[pretool]`.",
     )
 }
 
 fn drop_database_hit() -> DestructiveHit {
     hit(
         "drop-database",
-        "Hawk blocked a destructive database/schema drop command. Confirm the target database with a human first.",
+        "Keenrule blocked a destructive database/schema drop command. Confirm the target database with a human first.",
     )
 }
 
@@ -666,14 +666,14 @@ fn is_tf_bool_flag_true(arg: &str, name: &str) -> bool {
 fn terraform_destroy_hit() -> DestructiveHit {
     hit(
         "terraform-destroy",
-        "Hawk blocked `terraform`/`tofu` destroy because it tears down managed infrastructure. Confirm the workspace and plan with a human first, or allow `terraform-destroy` in `.hawk.toml` `[pretool]`.",
+        "Keenrule blocked `terraform`/`tofu` destroy because it tears down managed infrastructure. Confirm the workspace and plan with a human first, or allow `terraform-destroy` in `.keenrule.toml` `[pretool]`.",
     )
 }
 
 fn terraform_auto_approve_hit() -> DestructiveHit {
     hit(
         "terraform-auto-approve",
-        "Hawk blocked `terraform`/`tofu apply|destroy -auto-approve` because it mutates infrastructure without interactive plan confirmation. Run `plan` or interactive `apply`/`destroy`, or allow `terraform-auto-approve` in `.hawk.toml` `[pretool]`.",
+        "Keenrule blocked `terraform`/`tofu apply|destroy -auto-approve` because it mutates infrastructure without interactive plan confirmation. Run `plan` or interactive `apply`/`destroy`, or allow `terraform-auto-approve` in `.keenrule.toml` `[pretool]`.",
     )
 }
 
@@ -791,12 +791,12 @@ fn classify_kubectl(args: &[String], allow: &[String]) -> Option<DestructiveHit>
     if (first_is_ns || any_slash_ns) && !is_allowed_kind("kubectl-delete-namespace", allow) {
         Some(hit(
             "kubectl-delete-namespace",
-            "Hawk blocked `kubectl delete namespace` because it deletes an entire Kubernetes namespace and all workloads inside it. Confirm the cluster/context with a human first, or allow `kubectl-delete-namespace` in `.hawk.toml` `[pretool]`.",
+            "Keenrule blocked `kubectl delete namespace` because it deletes an entire Kubernetes namespace and all workloads inside it. Confirm the cluster/context with a human first, or allow `kubectl-delete-namespace` in `.keenrule.toml` `[pretool]`.",
         ))
     } else if has_all && !is_allowed_kind("kubectl-delete-all", allow) {
         Some(hit(
             "kubectl-delete-all",
-            "Hawk blocked `kubectl delete --all` because it deletes every matching resource in the target namespace. Confirm the cluster/context and namespace with a human first, or allow `kubectl-delete-all` in `.hawk.toml` `[pretool]`.",
+            "Keenrule blocked `kubectl delete --all` because it deletes every matching resource in the target namespace. Confirm the cluster/context and namespace with a human first, or allow `kubectl-delete-all` in `.keenrule.toml` `[pretool]`.",
         ))
     } else {
         None
@@ -806,7 +806,7 @@ fn classify_kubectl(args: &[String], allow: &[String]) -> Option<DestructiveHit>
 fn recursive_delete_hit() -> DestructiveHit {
     hit(
         "recursive-delete-outside-project",
-        "Hawk blocked a recursive delete that targets a path outside the project (or a home/root path). Delete project files with a narrower path instead.",
+        "Keenrule blocked a recursive delete that targets a path outside the project (or a home/root path). Delete project files with a narrower path instead.",
     )
 }
 
@@ -1798,7 +1798,7 @@ mod tests {
             );
         }
         assert_eq!(
-            classify_command("rm -r /tmp/outside", Some(Path::new("/tmp/hawk-project")))
+            classify_command("rm -r /tmp/outside", Some(Path::new("/tmp/keenrule-project")))
                 .expect("Unix absolute delete outside the project must be flagged on every OS")
                 .kind,
             "recursive-delete-outside-project"
@@ -1833,10 +1833,10 @@ mod tests {
 
     #[test]
     fn allows_recursive_delete_inside_project_but_flags_escape() {
-        let cwd = Path::new("/tmp/hawk-project");
+        let cwd = Path::new("/tmp/keenrule-project");
         for safe in [
             "rm -rf node_modules",
-            "rm -rf /tmp/hawk-project/dist",
+            "rm -rf /tmp/keenrule-project/dist",
             "/bin/rm -rf dist",
             "cat /etc/hosts && rm -rf dist",
             "rm -rf dist >/dev/null 2>&1",
@@ -1858,7 +1858,7 @@ mod tests {
             "rm -rf ../outside",
             "rm -rf ./../out",
             "rm -rf a/../../out",
-            "rm -rf /tmp/hawk-project/../*",
+            "rm -rf /tmp/keenrule-project/../*",
             "cd .. && rm -rf target",
             "rm -rf $HOME",
             "rm -rf ${HOME}/data",
@@ -1940,7 +1940,7 @@ mod tests {
     #[test]
     fn flags_recursive_delete_through_symlink_ancestor() {
         use std::os::unix::fs::symlink;
-        let base = std::env::temp_dir().join(format!("hawk-dest-sym-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("keenrule-dest-sym-{}", std::process::id()));
         let proj = base.join("proj");
         let outside = base.join("outside");
         let _ = fs::remove_dir_all(&base);
@@ -2085,7 +2085,7 @@ mod tests {
         assert!(
             classify_command_with_allow(
                 "rm -rf /tmp/outside",
-                Some(Path::new("/tmp/hawk-project")),
+                Some(Path::new("/tmp/keenrule-project")),
                 &del_allow,
             )
             .is_none()
@@ -2093,7 +2093,7 @@ mod tests {
         assert_eq!(
             classify_command_with_allow(
                 "rm -rf /tmp/outside && git clean -fd",
-                Some(Path::new("/tmp/hawk-project")),
+                Some(Path::new("/tmp/keenrule-project")),
                 &del_allow,
             )
             .unwrap()
@@ -2133,7 +2133,7 @@ mod tests {
         assert_eq!(
             classify_command(
                 "for x in 1; do rm -rf /tmp/outside; done",
-                Some(Path::new("/tmp/hawk-project")),
+                Some(Path::new("/tmp/keenrule-project")),
             )
             .expect("for/do rm -rf outside project must be flagged")
             .kind,

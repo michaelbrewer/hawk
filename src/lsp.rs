@@ -16,7 +16,7 @@ const ERR_METHOD_NOT_FOUND: i64 = -32601;
 const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 const DIAG_END_CHARACTER: u64 = 120;
 
-/// Run Hawk's LSP server over stdin/stdout using `Content-Length` framing until EOF or `exit`.
+/// Run Keenrule's LSP server over stdin/stdout using `Content-Length` framing until EOF or `exit`.
 pub fn run_lsp_server() -> Result<(), String> {
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -251,7 +251,7 @@ impl LspServer {
                             "codeActionProvider": true
                         },
                         "serverInfo": {
-                            "name": "hawk",
+                            "name": "keenrule",
                             "version": env!("CARGO_PKG_VERSION")
                         }
                     }),
@@ -399,7 +399,7 @@ impl LspServer {
     }
 
     fn scan_and_publish(&mut self, root: &Path, active_path: Option<&Path>) -> Vec<Value> {
-        let skip = if std::env::var("HAWK_TRUST_PLUGINS").ok().as_deref() == Some("1") {
+        let skip = if std::env::var("KEENRULE_TRUST_PLUGINS").ok().as_deref() == Some("1") {
             vec![]
         } else {
             // Never execute untrusted workspace [[plugins]] automatically on IDE open.
@@ -430,7 +430,7 @@ impl LspServer {
                         !(f.file == rel_path
                             && matches!(
                                 f.code.as_str(),
-                                "HAWK004" | "HAWK005" | "HAWK007" | "HAWK008" | "HAWK011"
+                                "KEEN004" | "KEEN005" | "KEEN007" | "KEEN008" | "KEEN011"
                             ))
                     });
                 }
@@ -484,7 +484,7 @@ impl LspServer {
                 &today,
             );
             if let Some(ref base_policy) = ctx.base_policy {
-                crate::tamper::apply_hawk010_level(&mut outcome.report.findings, base_policy);
+                crate::tamper::apply_keen010_level(&mut outcome.report.findings, base_policy);
                 outcome.report = outcome.report.finalize();
             }
             self.cached_ctx = Some(ctx);
@@ -495,7 +495,7 @@ impl LspServer {
             Ok(outcome) => self.publish_findings(root, &outcome.report.findings),
             Err(err) => vec![log_message_notification(
                 1,
-                format!("hawk check failed: {err}"),
+                format!("keenrule check failed: {err}"),
             )],
         }
     }
@@ -512,7 +512,7 @@ impl LspServer {
                 Err(err) => {
                     return vec![log_message_notification(
                         1,
-                        format!("hawk check failed: {err}"),
+                        format!("keenrule check failed: {err}"),
                     )];
                 }
             }
@@ -586,7 +586,7 @@ impl LspServer {
 
         diagnostics
             .iter()
-            .filter(|diag| diag.get("source").and_then(Value::as_str) == Some("hawk"))
+            .filter(|diag| diag.get("source").and_then(Value::as_str) == Some("keenrule"))
             .filter(|diag| {
                 diag.get("range")
                     .and_then(parse_range)
@@ -671,7 +671,7 @@ fn single_file_report(root: &Path, findings: Vec<Finding>) -> CheckReport {
         .unwrap_or_else(|| "repo".to_string());
     CheckReport {
         schema_version: "1.0".to_string(),
-        tool: "hawk".to_string(),
+        tool: "keenrule".to_string(),
         repo_name,
         base_ref: None,
         passed: true,
@@ -761,7 +761,7 @@ fn scan_single_file(
             }
             if !test.has_assertion {
                 findings.push(Finding {
-                    code: "HAWK004".to_string(),
+                    code: "KEEN004".to_string(),
                     check: "require-assertions".to_string(),
                     severity: Severity::Error,
                     language: Some(lang.id.clone()),
@@ -779,7 +779,7 @@ fn scan_single_file(
                 });
             } else if test.tautological_only {
                 findings.push(Finding {
-                    code: "HAWK005".to_string(),
+                    code: "KEEN005".to_string(),
                     check: "require-assertions".to_string(),
                     severity: Severity::Error,
                     language: Some(lang.id.clone()),
@@ -838,7 +838,7 @@ fn cached_dead_code_findings(
     if entry.is_generated || entry.decls.is_empty() {
         return Vec::new();
     }
-    // Skip stale cached HAWK006 when an open buffer diverges from the cached file contents.
+    // Skip stale cached KEEN006 when an open buffer diverges from the cached file contents.
     if let Some(text) = content_override
         && cache::fnv1a_64(text.as_bytes()) != entry.content_hash
     {
@@ -868,7 +868,7 @@ fn cached_dead_code_findings(
             total <= decls
         })
         .map(|sym| Finding {
-            code: "HAWK006".to_string(),
+            code: "KEEN006".to_string(),
             check: "dead-code".to_string(),
             severity: Severity::Error,
             language: Some(lang.id.clone()),
@@ -880,7 +880,7 @@ fn cached_dead_code_findings(
                 sym.name, rel_path, sym.line
             ),
             fix: format!(
-                "Symbol '{}' has 0 references anywhere in the repo. Wire it up in production code, delete it if unused, or if invoked dynamically by a framework, add its annotation/name to `.hawk.toml` or mark it with `hawk:ignore`.",
+                "Symbol '{}' has 0 references anywhere in the repo. Wire it up in production code, delete it if unused, or if invoked dynamically by a framework, add its annotation/name to `.keenrule.toml` or mark it with `keenrule:ignore`.",
                 sym.name
             ),
         })
@@ -926,7 +926,7 @@ fn finding_to_diagnostic(finding: &Finding) -> Value {
         },
         "severity": severity,
         "code": finding.code,
-        "source": "hawk",
+        "source": "keenrule",
         "message": format!("{}\nFix: {}", finding.message, finding.fix),
         "data": {
             "check": finding.check,
@@ -937,16 +937,16 @@ fn finding_to_diagnostic(finding: &Finding) -> Value {
     })
 }
 
-fn hawk_ignore_comment(uri: &str) -> Option<&'static str> {
+fn keenrule_ignore_comment(uri: &str) -> Option<&'static str> {
     let path = uri_to_path(uri)?;
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "py" | "pyi" | "rb" | "rake" | "sh" | "bash" | "zsh" | "bats" | "tf" | "hcl" | "yml"
-        | "yaml" | "toml" => Some("# hawk:ignore"),
-        "sql" => Some("-- hawk:ignore"),
+        | "yaml" | "toml" => Some("# keenrule:ignore"),
+        "sql" => Some("-- keenrule:ignore"),
         "rs" | "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "java" | "kt"
         | "kts" | "cs" | "go" | "php" | "c" | "cc" | "cpp" | "cxx" | "h" | "hpp" | "hh"
-        | "swift" => Some("// hawk:ignore"),
+        | "swift" => Some("// keenrule:ignore"),
         _ => None,
     }
 }
@@ -1007,11 +1007,11 @@ fn diagnostic_to_code_action(uri: &str, source: &str, diag: &Value) -> Option<Va
     let line_text = source.lines().nth(line_idx)?;
 
     let (title, start_col, end_col, new_text) = match code {
-        "HAWK006" => {
-            if line_text.contains("hawk:ignore") {
+        "KEEN006" => {
+            if line_text.contains("keenrule:ignore") {
                 return None;
             }
-            let comment = hawk_ignore_comment(uri)?;
+            let comment = keenrule_ignore_comment(uri)?;
             let end_col = line_text.encode_utf16().count() as u64;
             let insert = if line_text.is_empty() || line_text.ends_with([' ', '\t']) {
                 comment.to_string()
@@ -1019,13 +1019,13 @@ fn diagnostic_to_code_action(uri: &str, source: &str, diag: &Value) -> Option<Va
                 format!(" {comment}")
             };
             (
-                "Hawk [HAWK006]: Mark dynamic entrypoint with hawk:ignore".to_string(),
+                "Keenrule [KEEN006]: Mark dynamic entrypoint with keenrule:ignore".to_string(),
                 end_col,
                 end_col,
                 insert,
             )
         }
-        "HAWK008" => {
+        "KEEN008" => {
             let symbol = diag.pointer("/data/symbol").and_then(Value::as_str)?;
             if !matches!(
                 symbol,
@@ -1035,7 +1035,7 @@ fn diagnostic_to_code_action(uri: &str, source: &str, diag: &Value) -> Option<Va
             }
             let (start_col, end_col, replacement) = replace_yaml_bool_true(line_text, symbol)?;
             (
-                format!("Hawk [HAWK008]: Set {symbol}: false"),
+                format!("Keenrule [KEEN008]: Set {symbol}: false"),
                 start_col,
                 end_col,
                 replacement.to_string(),
@@ -1154,14 +1154,14 @@ mod tests {
         fn new(name: &str) -> Self {
             let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!(
-                "hawk_lsp_test_{name}_{}_{id}",
+                "keenrule_lsp_test_{name}_{}_{id}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             git(&dir, &["init", "-q"]);
-            git(&dir, &["config", "user.email", "test@hawk.dev"]);
-            git(&dir, &["config", "user.name", "Hawk Test"]);
+            git(&dir, &["config", "user.email", "test@keenrule.dev"]);
+            git(&dir, &["config", "user.name", "Keenrule Test"]);
             Self { dir }
         }
 
@@ -1238,7 +1238,7 @@ mod tests {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "test/echo",
-            "params": { "text": "café hawk 🦅 — ok" }
+            "params": { "text": "café keenrule 🎯 — ok" }
         });
         let mut wire = Vec::new();
         write_lsp_message(&mut wire, &msg).expect("write should succeed");
@@ -1296,7 +1296,7 @@ mod tests {
         assert_eq!(server.root, Some(PathBuf::from("/tmp/my repo")));
         assert_eq!(
             init[0]["result"]["serverInfo"]["name"],
-            json!("hawk")
+            json!("keenrule")
         );
         assert_eq!(
             init[0]["result"]["capabilities"]["codeActionProvider"],
@@ -1352,7 +1352,7 @@ mod tests {
             root,
             &[
                 sample_finding(
-                    "HAWK001",
+                    "KEEN001",
                     "src/a.rs",
                     Some(12),
                     Some("compute"),
@@ -1360,7 +1360,7 @@ mod tests {
                     "Add unit test for compute",
                 ),
                 sample_finding(
-                    "HAWK001",
+                    "KEEN001",
                     "src/b.rs",
                     None,
                     Some("compute"),
@@ -1376,8 +1376,8 @@ mod tests {
         assert_eq!(diag_a["range"]["start"]["line"], 11);
         assert_eq!(diag_a["range"]["end"]["character"], 120);
         assert_eq!(diag_a["severity"], 1);
-        assert_eq!(diag_a["source"], "hawk");
-        assert_eq!(diag_a["code"], "HAWK001");
+        assert_eq!(diag_a["source"], "keenrule");
+        assert_eq!(diag_a["code"], "KEEN001");
         assert_eq!(
             diag_a["message"],
             "Test finding message\nFix: Add unit test for compute"
@@ -1424,7 +1424,7 @@ mod tests {
             "params": { "rootUri": root_uri }
         }));
 
-        // Opening clean committed Python test emits HAWK004 and HAWK005.
+        // Opening clean committed Python test emits KEEN004 and KEEN005.
         let py_uri = path_to_uri(&py_test);
         let open_py = server.handle_message(&json!({
             "jsonrpc": "2.0",
@@ -1439,9 +1439,9 @@ mod tests {
             .iter()
             .map(|d| d["code"].as_str().unwrap())
             .collect();
-        assert_eq!(py_codes, vec!["HAWK004", "HAWK005"]);
+        assert_eq!(py_codes, vec!["KEEN004", "KEEN005"]);
 
-        // Opening Dockerfile keeps py diagnostics and adds HAWK008.
+        // Opening Dockerfile keeps py diagnostics and adds KEEN008.
         let docker_uri = path_to_uri(&dockerfile);
         let open_docker = server.handle_message(&json!({
             "jsonrpc": "2.0",
@@ -1457,11 +1457,11 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|d| d["code"] == "HAWK008")
+                .any(|d| d["code"] == "KEEN008")
         );
         assert!(open_docker.iter().any(|m| m["params"]["uri"] == py_uri));
 
-        // Opening K8s pod and secret file emit HAWK008 and HAWK007.
+        // Opening K8s pod and secret file emit KEEN008 and KEEN007.
         let k8s_uri = path_to_uri(&k8s);
         let open_k8s = server.handle_message(&json!({
             "jsonrpc": "2.0",
@@ -1477,7 +1477,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|d| d["code"] == "HAWK008" && d["data"]["symbol"] == "privileged")
+                .any(|d| d["code"] == "KEEN008" && d["data"]["symbol"] == "privileged")
         );
 
         let secret_uri = path_to_uri(&secrets_file);
@@ -1495,7 +1495,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|d| d["code"] == "HAWK007")
+                .any(|d| d["code"] == "KEEN007")
         );
 
         // Dirtying the Python test so both run_checks and single-file scan see it must dedup.
@@ -1570,20 +1570,20 @@ mod tests {
         server.publish_findings(
             &repo.dir,
             &[
-                sample_finding("HAWK006", "src/dead.rs", Some(1), Some("unused"), Severity::Error, "ignore"),
-                sample_finding("HAWK006", "src/dead.py", Some(1), Some("unused"), Severity::Error, "ignore"),
-                sample_finding("HAWK006", "db/dead.sql", Some(1), Some("unused"), Severity::Error, "ignore"),
-                sample_finding("HAWK001", "src/dead.rs", Some(1), Some("unused"), Severity::Error, "Add test"),
-                sample_finding("HAWK008", "k8s/deploy.yaml", Some(1), Some("privileged"), Severity::Error, "fix"),
-                sample_finding("HAWK008", "k8s/deploy.yaml", Some(2), Some("allowPrivilegeEscalation"), Severity::Error, "fix"),
-                sample_finding("HAWK008", "k8s/deploy.yaml", Some(3), Some("runAsUser: 0"), Severity::Error, "fix"),
-                sample_finding("HAWK008", ".github/workflows/ci.yml", Some(1), Some("continue-on-error"), Severity::Error, "fix"),
-                sample_finding("HAWK008", ".github/workflows/ci.yml", Some(2), Some("allow_failure"), Severity::Error, "fix"),
-                sample_finding("HAWK008", ".github/workflows/ci.yml", Some(3), Some("privileged"), Severity::Error, "fix"),
+                sample_finding("KEEN006", "src/dead.rs", Some(1), Some("unused"), Severity::Error, "ignore"),
+                sample_finding("KEEN006", "src/dead.py", Some(1), Some("unused"), Severity::Error, "ignore"),
+                sample_finding("KEEN006", "db/dead.sql", Some(1), Some("unused"), Severity::Error, "ignore"),
+                sample_finding("KEEN001", "src/dead.rs", Some(1), Some("unused"), Severity::Error, "Add test"),
+                sample_finding("KEEN008", "k8s/deploy.yaml", Some(1), Some("privileged"), Severity::Error, "fix"),
+                sample_finding("KEEN008", "k8s/deploy.yaml", Some(2), Some("allowPrivilegeEscalation"), Severity::Error, "fix"),
+                sample_finding("KEEN008", "k8s/deploy.yaml", Some(3), Some("runAsUser: 0"), Severity::Error, "fix"),
+                sample_finding("KEEN008", ".github/workflows/ci.yml", Some(1), Some("continue-on-error"), Severity::Error, "fix"),
+                sample_finding("KEEN008", ".github/workflows/ci.yml", Some(2), Some("allow_failure"), Severity::Error, "fix"),
+                sample_finding("KEEN008", ".github/workflows/ci.yml", Some(3), Some("privileged"), Severity::Error, "fix"),
             ],
         );
 
-        // HAWK006 Rust gets // hawk:ignore; HAWK001 on the exact same line emits NO no-op quickfix.
+        // KEEN006 Rust gets // keenrule:ignore; KEEN001 on the exact same line emits NO no-op quickfix.
         let rs_uri = path_to_uri(&rs_file);
         let rs_actions = server.handle_message(&code_action_request(1, &rs_uri, 0))[0]["result"]
             .as_array()
@@ -1593,14 +1593,14 @@ mod tests {
         assert_eq!(rs_actions[0]["kind"], "quickfix");
         assert_eq!(
             rs_actions[0]["title"],
-            "Hawk [HAWK006]: Mark dynamic entrypoint with hawk:ignore"
+            "Keenrule [KEEN006]: Mark dynamic entrypoint with keenrule:ignore"
         );
         let rs_edit = &rs_actions[0]["edit"]["changes"][&rs_uri][0];
         assert_eq!(rs_edit["range"]["start"], json!({ "line": 0, "character": 24 }));
         assert_eq!(rs_edit["range"]["end"], json!({ "line": 0, "character": 24 }));
-        assert_eq!(rs_edit["newText"], " // hawk:ignore");
+        assert_eq!(rs_edit["newText"], " // keenrule:ignore");
 
-        // HAWK006 Python gets # hawk:ignore; SQL gets -- hawk:ignore.
+        // KEEN006 Python gets # keenrule:ignore; SQL gets -- keenrule:ignore.
         let py_uri = path_to_uri(&py_file);
         let py_actions = server.handle_message(&code_action_request(2, &py_uri, 0))[0]["result"]
             .as_array()
@@ -1609,7 +1609,7 @@ mod tests {
         assert_eq!(py_actions.len(), 1);
         assert_eq!(
             py_actions[0]["edit"]["changes"][&py_uri][0]["newText"],
-            " # hawk:ignore"
+            " # keenrule:ignore"
         );
 
         let sql_uri = path_to_uri(&sql_file);
@@ -1620,10 +1620,10 @@ mod tests {
         assert_eq!(sql_actions.len(), 1);
         assert_eq!(
             sql_actions[0]["edit"]["changes"][&sql_uri][0]["newText"],
-            " -- hawk:ignore"
+            " -- keenrule:ignore"
         );
 
-        // HAWK008 privileged (CRLF) and allowPrivilegeEscalation (quoted) produce exact `false` edits.
+        // KEEN008 privileged (CRLF) and allowPrivilegeEscalation (quoted) produce exact `false` edits.
         let k8s_uri = path_to_uri(&k8s_file);
         let priv_actions = server.handle_message(&code_action_request(4, &k8s_uri, 0))[0]["result"]
             .as_array()
@@ -1651,14 +1651,14 @@ mod tests {
             })
         );
 
-        // Non-deterministic HAWK008 (runAsUser: 0) emits NO quickfix.
+        // Non-deterministic KEEN008 (runAsUser: 0) emits NO quickfix.
         let run_as_actions = server.handle_message(&code_action_request(6, &k8s_uri, 2))[0]["result"]
             .as_array()
             .unwrap()
             .clone();
         assert!(run_as_actions.is_empty());
 
-        // HAWK008 continue-on-error (list item) and allow_failure (uppercase + comment) replace only true.
+        // KEEN008 continue-on-error (list item) and allow_failure (uppercase + comment) replace only true.
         let ci_uri = path_to_uri(&ci_file);
         let coe_actions = server.handle_message(&code_action_request(7, &ci_uri, 0))[0]["result"]
             .as_array()
@@ -1732,7 +1732,7 @@ mod tests {
         assert!(open_py.is_empty());
         assert!(server.open_buffers.contains_key(&py_test));
 
-        // Typing an assertion-free test in memory immediately emits HAWK004 without touching disk.
+        // Typing an assertion-free test in memory immediately emits KEEN004 without touching disk.
         let bad_py = "def test_empty():\n    x = 1 + 1\n";
         let change_py = server.handle_message(&json!({
             "jsonrpc": "2.0",
@@ -1744,10 +1744,10 @@ mod tests {
         }));
         assert_eq!(change_py.len(), 1);
         assert_eq!(change_py[0]["params"]["uri"], py_uri);
-        assert_eq!(change_py[0]["params"]["diagnostics"][0]["code"], "HAWK004");
+        assert_eq!(change_py[0]["params"]["diagnostics"][0]["code"], "KEEN004");
         assert!(fs::read_to_string(&py_test).unwrap().contains("assert len(\"ok\") == 2"));
 
-        // Fixing it in a subsequent didChange clears HAWK004 immediately.
+        // Fixing it in a subsequent didChange clears KEEN004 immediately.
         let fix_py = server.handle_message(&json!({
             "jsonrpc": "2.0",
             "method": "textDocument/didChange",
@@ -1762,7 +1762,7 @@ mod tests {
         assert_eq!(fix_py.len(), 1);
         assert_eq!(fix_py[0]["params"]["diagnostics"], json!([]));
 
-        // Unsaved K8s edit emits HAWK008 and codeAction builds WorkspaceEdit from open_buffers.
+        // Unsaved K8s edit emits KEEN008 and codeAction builds WorkspaceEdit from open_buffers.
         let wf_uri = path_to_uri(&wf);
         let bad_wf = "apiVersion: apps/v1\nkind: Deployment\nspec:\n  template:\n    spec:\n      containers:\n        - name: app\n          image: app:1.0\n          securityContext:\n            privileged: true\n";
         let change_wf = server.handle_message(&json!({
@@ -1779,7 +1779,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|d| d["code"] == "HAWK008" && d["data"]["symbol"] == "privileged")
+                .any(|d| d["code"] == "KEEN008" && d["data"]["symbol"] == "privileged")
         );
         assert!(
             fs::read_to_string(&wf)
@@ -1816,8 +1816,8 @@ mod tests {
     }
 
     #[test]
-    fn clean_tree_did_open_emits_cached_hawk006_and_skips_when_buffer_diverges() {
-        let repo = TempGitRepo::new("cached_hawk006");
+    fn clean_tree_did_open_emits_cached_keen006_and_skips_when_buffer_diverges() {
+        let repo = TempGitRepo::new("cached_keen006");
         let dead_src = "fn orphan_helper() -> i32 {\n    42\n}\n\npub fn live_fn() -> i32 {\n    1\n}\n";
         let dead_rs = repo.write("src/helper.rs", dead_src);
         repo.write("src/main.rs", "fn main() { let _ = live_fn(); }\n");
@@ -1832,7 +1832,7 @@ mod tests {
             "params": { "rootUri": root_uri }
         }));
 
-        // Opening the clean committed file populates/reads .hawk/cache.json and surfaces HAWK006.
+        // Opening the clean committed file populates/reads .keenrule/cache.json and surfaces KEEN006.
         let dead_uri = path_to_uri(&dead_rs);
         let open_dead = server.handle_message(&json!({
             "jsonrpc": "2.0",
@@ -1849,12 +1849,12 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|d| d["code"] == "HAWK006")
+            .filter(|d| d["code"] == "KEEN006")
             .map(|d| d["data"]["symbol"].as_str().unwrap())
             .collect();
         assert_eq!(symbols, vec!["orphan_helper"]);
 
-        // Divergent unsaved text on didOpen skips stale cached HAWK006.
+        // Divergent unsaved text on didOpen skips stale cached KEEN006.
         let modified_src = "pub fn live_fn() -> i32 {\n    1\n}\n";
         let reopen_diverged = server.handle_message(&json!({
             "jsonrpc": "2.0",
@@ -1882,7 +1882,7 @@ mod tests {
         );
         repo.commit("base");
 
-        // Write a new untracked test with a HAWK004 violation on disk, then open with a fixed buffer.
+        // Write a new untracked test with a KEEN004 violation on disk, then open with a fixed buffer.
         let py_test = repo.write("tests/test_buf.py", "def test_broken():\n    x = 1\n");
 
         let mut server = LspServer::new();
@@ -1910,7 +1910,7 @@ mod tests {
             .filter(|m| m["params"]["uri"] == py_uri)
             .flat_map(|m| m["params"]["diagnostics"].as_array().into_iter().flatten())
             .collect();
-        assert!(py_diags.is_empty(), "stale disk HAWK004 leaked: {py_diags:?}");
+        assert!(py_diags.is_empty(), "stale disk KEEN004 leaked: {py_diags:?}");
 
         // Opening `.claude/settings.json` must exempt agent secret paths from default_ignore_dirs.
         let claude_uri = path_to_uri(&claude_cfg);
@@ -1928,14 +1928,14 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|d| d["code"] == "HAWK007"),
+                .any(|d| d["code"] == "KEEN007"),
             "{claude_notif:?}"
         );
     }
 
     #[test]
-    fn did_change_publishes_hawk011_diagnostics_for_client_tsx_and_firestore_rules() {
-        let repo = TempGitRepo::new("hawk011_did_change");
+    fn did_change_publishes_keen011_diagnostics_for_client_tsx_and_firestore_rules() {
+        let repo = TempGitRepo::new("keen011_did_change");
         let tsx = repo.write(
             "src/components/Panel.tsx",
             "export function Panel() { return <div>ok</div>; }\n",
@@ -1955,7 +1955,7 @@ mod tests {
             "params": { "rootUri": root_uri }
         }));
 
-        // Unsaved client .tsx buffer referencing service-role key publishes HAWK011 Error.
+        // Unsaved client .tsx buffer referencing service-role key publishes KEEN011 Error.
         let tsx_uri = path_to_uri(&tsx);
         let bad_tsx = "export function Panel() {\n  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n  return <div>{key}</div>;\n}\n";
         let change_tsx = server.handle_message(&json!({
@@ -1974,7 +1974,7 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|d| {
-                    d["code"] == "HAWK011"
+                    d["code"] == "KEEN011"
                         && d["severity"] == 1
                         && d["data"]["symbol"] == "service-role-in-client"
                 }),
@@ -1993,7 +1993,7 @@ mod tests {
             "non-SQL didChange must not walk workspace for Supabase context"
         );
 
-        // Unsaved firestore.rules buffer with open write publishes HAWK011 Error.
+        // Unsaved firestore.rules buffer with open write publishes KEEN011 Error.
         let rules_uri = path_to_uri(&rules);
         let bad_rules = "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow read, write: if true;\n    }\n  }\n}\n";
         let change_rules = server.handle_message(&json!({
@@ -2012,7 +2012,7 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|d| {
-                    d["code"] == "HAWK011"
+                    d["code"] == "KEEN011"
                         && d["severity"] == 1
                         && d["data"]["symbol"] == "firebase-open-write"
                 }),

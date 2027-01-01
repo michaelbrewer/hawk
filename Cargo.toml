@@ -1,11 +1,11 @@
 [package]
-name = "hawk"
-version = "0.5.0"
+name = "keenrule"
+version = "0.6.0"
 edition = "2024"
 description = "Multi-language guardrail CLI for AI coding agents: enforces tests, prevents test removal, validates assertions, and detects dead code."
 license = "MIT"
-repository = "https://github.com/michaelbrewer/hawk"
-homepage = "https://michaelbrewer.github.io/hawk/"
+repository = "https://github.com/michaelbrewer/keenrule"
+homepage = "https://michaelbrewer.github.io/keenrule/"
 keywords = ["cli", "linter", "guardrails", "ai-agents", "security"]
 categories = ["development-tools::testing", "command-line-utilities"]
 
@@ -14,7 +14,7 @@ default = []
 ast = []
 
 [package.metadata.binstall]
-pkg-url = "https://github.com/michaelbrewer/hawk/releases/download/v{ version }/hawk-{ target }{ archive-suffix }"
+pkg-url = "https://github.com/michaelbrewer/keenrule/releases/download/v{ version }/keenrule-{ target }{ archive-suffix }"
 bin-dir = "{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 

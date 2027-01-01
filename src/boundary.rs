@@ -1,4 +1,4 @@
-//! `HAWK025`: unvalidated boundary parsing such as `JSON.parse(x) as T`.
+//! `KEEN025`: unvalidated boundary parsing such as `JSON.parse(x) as T`.
 //!
 //! Narrow on purpose: only TypeScript assertions on `JSON.parse` / `.json()`
 //! results, and only when nearby schema validation is absent.
@@ -10,7 +10,7 @@ use crate::slop::{self, SlopFile};
 use regex::Regex;
 use std::sync::OnceLock;
 
-pub const RULE_CODE: &str = "HAWK025";
+pub const RULE_CODE: &str = "KEEN025";
 pub const CHECK_NAME: &str = "unvalidated-parse";
 
 pub fn scan_files(files: &[SlopFile<'_>]) -> Vec<Finding> {
@@ -231,7 +231,7 @@ mod tests {
             "const user = JSON.parse(raw) as User;\n",
         )]);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].code, "HAWK025");
+        assert_eq!(findings[0].code, "KEEN025");
     }
 
     #[test]

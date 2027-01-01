@@ -7,7 +7,7 @@ const { LanguageClient } = require("vscode-languageclient/node");
 let client;
 
 function getBinaryPath() {
-  return vscode.workspace.getConfiguration("hawk").get("binaryPath", "hawk");
+  return vscode.workspace.getConfiguration("keenrule").get("binaryPath", "keenrule");
 }
 
 function formatFixPrompts(uriPath, diagnostics) {
@@ -26,14 +26,14 @@ function formatFixPrompts(uriPath, diagnostics) {
       .replace(/\r?\n/g, "\n   ");
     return `${index + 1}. ${code}${severity}Line ${line}: ${message}`;
   });
-  return `Fix the following Hawk guardrail findings in ${uriPath}:\n\n${lines.join("\n")}`;
+  return `Fix the following Keenrule guardrail findings in ${uriPath}:\n\n${lines.join("\n")}`;
 }
 
 function checkWorkspace() {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
     vscode.window.showWarningMessage(
-      "Hawk: Open a workspace folder to run a guardrail check."
+      "Keenrule: Open a workspace folder to run a guardrail check."
     );
     return Promise.resolve();
   }
@@ -49,13 +49,13 @@ function checkWorkspace() {
       (err, stdout, stderr) => {
         if (err && err.code === "ENOENT") {
           vscode.window.showErrorMessage(
-            `Hawk binary not found: ${command}. Check the hawk.binaryPath setting.`
+            `Keenrule binary not found: ${command}. Check the keenrule.binaryPath setting.`
           );
           resolve();
           return;
         }
 
-        // hawk check exits non-zero when findings exist while still emitting JSON on stdout.
+        // keenrule check exits non-zero when findings exist while still emitting JSON on stdout.
         let report;
         try {
           report = JSON.parse(stdout);
@@ -63,9 +63,9 @@ function checkWorkspace() {
           const detail = (
             stderr ||
             err?.message ||
-            "Invalid JSON output from hawk check."
+            "Invalid JSON output from keenrule check."
           ).trim();
-          vscode.window.showErrorMessage(`Hawk check failed: ${detail}`);
+          vscode.window.showErrorMessage(`Keenrule check failed: ${detail}`);
           resolve();
           return;
         }
@@ -73,7 +73,7 @@ function checkWorkspace() {
         const errors = report?.summary?.errors ?? 0;
         const warnings = report?.summary?.warnings ?? 0;
         const elapsed = report?.elapsed_ms ?? 0;
-        const message = `Hawk: ${errors} error(s), ${warnings} warning(s) in ${elapsed}ms.`;
+        const message = `Keenrule: ${errors} error(s), ${warnings} warning(s) in ${elapsed}ms.`;
 
         if (errors > 0 || warnings > 0 || report?.passed === false) {
           vscode.window.showWarningMessage(message);
@@ -89,18 +89,18 @@ function checkWorkspace() {
 async function copyFixPrompt() {
   const editor = vscode.window.activeTextEditor;
   if (!editor) {
-    vscode.window.showInformationMessage("Hawk: No active file editor.");
+    vscode.window.showInformationMessage("Keenrule: No active file editor.");
     return;
   }
 
   const uri = editor.document.uri;
   const diagnostics = vscode.languages
     .getDiagnostics(uri)
-    .filter((d) => d.source === "hawk");
+    .filter((d) => d.source === "keenrule");
 
   if (diagnostics.length === 0) {
     vscode.window.showInformationMessage(
-      "Hawk: No guardrail diagnostics found for the active file."
+      "Keenrule: No guardrail diagnostics found for the active file."
     );
     return;
   }
@@ -108,7 +108,7 @@ async function copyFixPrompt() {
   const prompt = formatFixPrompts(uri.fsPath || uri.toString(), diagnostics);
   await vscode.env.clipboard.writeText(prompt);
   vscode.window.showInformationMessage(
-    `Hawk: Copied ${diagnostics.length} agent fix prompt(s) to clipboard.`
+    `Keenrule: Copied ${diagnostics.length} agent fix prompt(s) to clipboard.`
   );
 }
 
@@ -125,18 +125,18 @@ function activate(context) {
   };
 
   client = new LanguageClient(
-    "hawk",
-    "Hawk Language Server",
+    "keenrule",
+    "Keenrule Language Server",
     serverOptions,
     clientOptions
   );
 
   const checkCmd = vscode.commands.registerCommand(
-    "hawk.checkWorkspace",
+    "keenrule.checkWorkspace",
     checkWorkspace
   );
   const copyCmd = vscode.commands.registerCommand(
-    "hawk.copyFixPrompt",
+    "keenrule.copyFixPrompt",
     copyFixPrompt
   );
   context?.subscriptions?.push(checkCmd, copyCmd);

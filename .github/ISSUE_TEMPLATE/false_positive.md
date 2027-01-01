@@ -1,15 +1,15 @@
 ---
 name: False positive
-about: Report an incorrect HAWK001–HAWK008 finding on valid code
+about: Report an incorrect KEEN001–KEEN008 finding on valid code
 title: "fp(rule): "
 labels: false-positive
 assignees: ""
 ---
 
 ## Context
-- `hawk --version`:
+- `keenrule --version`:
 - Language / framework:
-- Rule code (`HAWK001`–`HAWK008`):
+- Rule code (`KEEN001`–`KEEN008`):
 
 ## Minimal Snippet
 <!-- Please scrub any real secrets or proprietary code. -->
@@ -21,7 +21,7 @@ assignees: ""
 <!-- Mention relevant framework entrypoint, test helper, macro, or config if applicable. -->
 
 ## Finding Output (Optional)
-<!-- Paste the matching entry from `hawk check --format json`. -->
+<!-- Paste the matching entry from `keenrule check --format json`. -->
 ```json
 
 ```

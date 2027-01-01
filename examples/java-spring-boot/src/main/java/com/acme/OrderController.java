@@ -20,7 +20,7 @@ public class OrderController {
         return orderService.findOrder(id);
     }
 
-    // Intentional dead helper to exercise HAWK006.
+    // Intentional dead helper to exercise KEEN006.
     private long legacyCalculateFee(long subtotalCents) {
         return Math.round(subtotalCents * 0.03);
     }

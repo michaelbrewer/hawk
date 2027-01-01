@@ -55,20 +55,20 @@ impl BaselineEntry {
             file: f.file.clone(),
             symbol: f.symbol.clone(),
             // Bind secret, CI/container, tamper, exposure, agent-config, and AI-slop findings per
-            // line so adding a second issue in the same file is never masked; keep HAWK001–HAWK006
-            // and HAWK013 (`typosquat:<name>` is already unique per package) resilient to line shifts.
+            // line so adding a second issue in the same file is never masked; keep KEEN001–KEEN006
+            // and KEEN013 (`typosquat:<name>` is already unique per package) resilient to line shifts.
             line: if matches!(
                 f.code.as_str(),
-                "HAWK007"
-                    | "HAWK008"
-                    | "HAWK010"
-                    | "HAWK011"
-                    | "HAWK012"
-                    | "HAWK020"
-                    | "HAWK021"
-                    | "HAWK022"
-                    | "HAWK024"
-                    | "HAWK025"
+                "KEEN007"
+                    | "KEEN008"
+                    | "KEEN010"
+                    | "KEEN011"
+                    | "KEEN012"
+                    | "KEEN020"
+                    | "KEEN021"
+                    | "KEEN022"
+                    | "KEEN024"
+                    | "KEEN025"
             ) {
                 f.line
             } else {
@@ -130,17 +130,17 @@ pub fn load_baseline(path: &Path) -> Result<Option<BaselineFile>, String> {
 }
 
 /// Rules whose unconfigured default policy level is `warn` (accepted by rule code or check name).
-/// Shared with `tamper::default_rule_level` so policy evaluation and HAWK010 tamper checks stay aligned.
+/// Shared with `tamper::default_rule_level` so policy evaluation and KEEN010 tamper checks stay aligned.
 pub(crate) fn is_default_warn_rule(key: &str) -> bool {
     matches!(
         key.trim().to_ascii_lowercase().replace('_', "-").as_str(),
-        "hawk017"
-            | "hawk020"
-            | "hawk021"
-            | "hawk022"
-            | "hawk023"
-            | "hawk024"
-            | "hawk025"
+        "keen017"
+            | "keen020"
+            | "keen021"
+            | "keen022"
+            | "keen023"
+            | "keen024"
+            | "keen025"
             | "python-analyzers"
             | "type-escape"
             | "swallowed-errors"
@@ -176,13 +176,13 @@ pub fn apply_policy(
             None
         };
 
-        // Unconfigured HAWK008 and HAWK011–HAWK013 (mixed error/warn) and unconditionally
-        // default-warn rules (HAWK017, HAWK020–HAWK025) keep native warning severity.
+        // Unconfigured KEEN008 and KEEN011–KEEN013 (mixed error/warn) and unconditionally
+        // default-warn rules (KEEN017, KEEN020–KEEN025) keep native warning severity.
         // Other checks default to error.
         let mut level = lookup_rule(&policy.rules, &finding).unwrap_or_else(|| {
             if (matches!(
                 finding.code.as_str(),
-                "HAWK008" | "HAWK011" | "HAWK012" | "HAWK013"
+                "KEEN008" | "KEEN011" | "KEEN012" | "KEEN013"
             ) || is_default_warn_rule(&finding.code))
                 && finding.severity == Severity::Warning
             {
@@ -227,15 +227,15 @@ pub fn apply_policy(
         }
 
         match level {
-            // HAWK010 is governed by the base-revision level applied after policy.
-            RuleLevel::Off if finding.code != "HAWK010" => continue,
+            // KEEN010 is governed by the base-revision level applied after policy.
+            RuleLevel::Off if finding.code != "KEEN010" => continue,
             RuleLevel::Off => {}
             RuleLevel::Warn => finding.severity = Severity::Warning,
-            RuleLevel::Error if finding.code != "HAWK010" => finding.severity = Severity::Error,
+            RuleLevel::Error if finding.code != "KEEN010" => finding.severity = Severity::Error,
             RuleLevel::Error => {}
         }
 
-        if finding.code != "HAWK010"
+        if finding.code != "KEEN010"
             && let Some(ref e) = entry
             && baseline_set.contains(e)
         {
@@ -481,7 +481,7 @@ mod tests {
     fn sample_report(findings: Vec<Finding>) -> CheckReport {
         CheckReport {
             schema_version: "1.0".to_string(),
-            tool: "hawk".to_string(),
+            tool: "keenrule".to_string(),
             repo_name: "demo".to_string(),
             base_ref: Some("HEAD".to_string()),
             passed: true,
@@ -503,7 +503,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         std::env::temp_dir().join(format!(
-            "hawk-policy-test-{}-{}-{}.json",
+            "keenrule-policy-test-{}-{}-{}.json",
             name,
             std::process::id(),
             nanos
@@ -534,16 +534,16 @@ mod tests {
     #[test]
     fn rule_levels_and_path_overrides_apply_off_warn_error() {
         let report = sample_report(vec![
-            sample_finding("HAWK001", "require-tests", "src/core.rs", None),
-            sample_finding("HAWK006", "dead-code", "legacy/old.rs", Some("unused_fn")),
-            sample_finding("HAWK004", "require-assertions", "legacy/old_test.rs", Some("t1")),
-            sample_finding("HAWK006", "dead-code", "src/live.rs", Some("dead_live")),
+            sample_finding("KEEN001", "require-tests", "src/core.rs", None),
+            sample_finding("KEEN006", "dead-code", "legacy/old.rs", Some("unused_fn")),
+            sample_finding("KEEN004", "require-assertions", "legacy/old_test.rs", Some("t1")),
+            sample_finding("KEEN006", "dead-code", "src/live.rs", Some("dead_live")),
         ]);
 
         let policy = PolicyConfig {
             rules: BTreeMap::from([
                 ("dead-code".to_string(), RuleLevel::Warn),
-                ("HAWK004".to_string(), RuleLevel::Error),
+                ("KEEN004".to_string(), RuleLevel::Error),
             ]),
             overrides: vec![
                 PolicyOverride {
@@ -558,7 +558,7 @@ mod tests {
                 },
                 PolicyOverride {
                     paths: vec!["src/live.rs".to_string()],
-                    rules: BTreeMap::from([("HAWK006".to_string(), RuleLevel::Error)]),
+                    rules: BTreeMap::from([("KEEN006".to_string(), RuleLevel::Error)]),
                     ..Default::default()
                 },
             ],
@@ -589,8 +589,8 @@ mod tests {
     #[test]
     fn expired_waivers_revert_to_error_and_annotate_message() {
         let report = sample_report(vec![
-            sample_finding("HAWK006", "dead-code", "legacy/old.rs", Some("stale_fn")),
-            sample_finding("HAWK001", "require-tests", "legacy/api.rs", None),
+            sample_finding("KEEN006", "dead-code", "legacy/old.rs", Some("stale_fn")),
+            sample_finding("KEEN001", "require-tests", "legacy/api.rs", None),
         ]);
 
         let policy = PolicyConfig {
@@ -635,7 +635,7 @@ mod tests {
     fn malformed_expiry_dates_are_treated_as_expired() {
         for bad_expires in ["never", "2026-5-1", "2026/05/01"] {
             let report = sample_report(vec![sample_finding(
-                "HAWK006",
+                "KEEN006",
                 "dead-code",
                 "legacy/old.rs",
                 Some("stale_fn"),
@@ -672,9 +672,9 @@ mod tests {
 
         // Save baseline with a duplicate finding to verify sorting + deduplication.
         let initial = sample_report(vec![
-            sample_finding("HAWK006", "dead-code", "src/b.rs", Some("old_b")),
-            sample_finding("HAWK006", "dead-code", "src/a.rs", Some("old_a")),
-            sample_finding("HAWK006", "dead-code", "src/a.rs", Some("old_a")),
+            sample_finding("KEEN006", "dead-code", "src/b.rs", Some("old_b")),
+            sample_finding("KEEN006", "dead-code", "src/a.rs", Some("old_a")),
+            sample_finding("KEEN006", "dead-code", "src/a.rs", Some("old_a")),
         ]);
         let saved_count = save_baseline(&path, &initial).unwrap();
         assert_eq!(saved_count, 2);
@@ -687,8 +687,8 @@ mod tests {
 
         // Full-repo scan (base_ref: None): src/a.rs was fixed, src/b.rs still exists, src/c.rs is new.
         let mut next = sample_report(vec![
-            sample_finding("HAWK006", "dead-code", "src/b.rs", Some("old_b")),
-            sample_finding("HAWK006", "dead-code", "src/c.rs", Some("new_c")),
+            sample_finding("KEEN006", "dead-code", "src/b.rs", Some("old_b")),
+            sample_finding("KEEN006", "dead-code", "src/c.rs", Some("new_c")),
         ]);
         next.base_ref = None;
         let outcome = apply_policy(next, &PolicyConfig::default(), Some(&loaded), "2026-06-01");
@@ -701,7 +701,7 @@ mod tests {
 
         // Diff-scoped scan (base_ref: Some): absent baselined entries are not reported as fixed.
         let diff_only = sample_report(vec![sample_finding(
-            "HAWK006",
+            "KEEN006",
             "dead-code",
             "src/b.rs",
             Some("old_b"),
@@ -719,7 +719,7 @@ mod tests {
 
         // If only baselined findings remain on a full scan, report passes after finalize().
         let mut only_legacy = sample_report(vec![sample_finding(
-            "HAWK006",
+            "KEEN006",
             "dead-code",
             "src/b.rs",
             Some("old_b"),
@@ -741,21 +741,21 @@ mod tests {
     }
 
     #[test]
-    fn baseline_keys_hawk007_and_hawk008_by_line() {
+    fn baseline_keys_keen007_and_keen008_by_line() {
         let path = temp_baseline_path("line-scoped");
-        let mut secret_line_5 = sample_finding("HAWK007", "no-secrets", "config.ts", Some("api-key"));
+        let mut secret_line_5 = sample_finding("KEEN007", "no-secrets", "config.ts", Some("api-key"));
         secret_line_5.line = Some(5);
-        let mut ci_line_8 = sample_finding("HAWK008", "ci-supply-chain", "k8s/app.yaml", Some("privileged"));
+        let mut ci_line_8 = sample_finding("KEEN008", "ci-supply-chain", "k8s/app.yaml", Some("privileged"));
         ci_line_8.line = Some(8);
-        let dead_code = sample_finding("HAWK006", "dead-code", "src/old.rs", Some("unused"));
+        let dead_code = sample_finding("KEEN006", "dead-code", "src/old.rs", Some("unused"));
 
         let initial = sample_report(vec![secret_line_5.clone(), ci_line_8.clone(), dead_code.clone()]);
         assert_eq!(save_baseline(&path, &initial).unwrap(), 3);
 
         let raw_json = fs::read_to_string(&path).unwrap();
-        assert!(raw_json.contains("\"line\": 5"), "missing HAWK007 line: {raw_json}");
-        assert!(raw_json.contains("\"line\": 8"), "missing HAWK008 line: {raw_json}");
-        assert_eq!(raw_json.matches("\"line\"").count(), 2, "HAWK006 should omit line: {raw_json}");
+        assert!(raw_json.contains("\"line\": 5"), "missing KEEN007 line: {raw_json}");
+        assert!(raw_json.contains("\"line\": 8"), "missing KEEN008 line: {raw_json}");
+        assert_eq!(raw_json.matches("\"line\"").count(), 2, "KEEN006 should omit line: {raw_json}");
 
         let loaded = load_baseline(&path).unwrap().expect("baseline should load");
 
@@ -776,19 +776,19 @@ mod tests {
         let outcome = apply_policy(next, &PolicyConfig::default(), Some(&loaded), "2026-06-01");
         assert_eq!(outcome.suppressed_by_baseline, 3);
         assert_eq!(outcome.report.findings.len(), 2);
-        assert_eq!(outcome.report.findings[0].code, "HAWK007");
+        assert_eq!(outcome.report.findings[0].code, "KEEN007");
         assert_eq!(outcome.report.findings[0].line, Some(12));
-        assert_eq!(outcome.report.findings[1].code, "HAWK008");
+        assert_eq!(outcome.report.findings[1].code, "KEEN008");
         assert_eq!(outcome.report.findings[1].line, Some(20));
         assert!(!outcome.report.passed);
 
         // Old baseline files lacking `line` still deserialize cleanly and match line-less entries only.
         let legacy: BaselineFile = serde_json::from_str(
-            r#"{"schema_version":"1.0","entries":[{"code":"HAWK007","file":"config.ts","symbol":"api-key"}]}"#,
+            r#"{"schema_version":"1.0","entries":[{"code":"KEEN007","file":"config.ts","symbol":"api-key"}]}"#,
         )
         .unwrap();
         assert_eq!(legacy.entries[0].line, None);
-        let mut new_secret = sample_finding("HAWK007", "no-secrets", "config.ts", Some("api-key"));
+        let mut new_secret = sample_finding("KEEN007", "no-secrets", "config.ts", Some("api-key"));
         new_secret.line = Some(12);
         let legacy_outcome = apply_policy(
             sample_report(vec![new_secret]),
@@ -816,9 +816,9 @@ mod tests {
     }
 
     #[test]
-    fn baseline_omits_line_for_hawk013_typosquats() {
+    fn baseline_omits_line_for_keen013_typosquats() {
         let mut finding = sample_finding(
-            "HAWK013",
+            "KEEN013",
             "dependency-review",
             "package.json",
             Some("typosquat:expresz"),
@@ -838,16 +838,16 @@ mod tests {
         };
 
         let report = sample_report(vec![
-            warn_finding("HAWK008", "ci-supply-chain"),
-            warn_finding("HAWK020", "type-escape"),
-            warn_finding("HAWK021", "swallowed-errors"),
-            warn_finding("HAWK022", "over-mocking"),
-            warn_finding("HAWK023", "diff-size"),
-            warn_finding("HAWK024", "strictness-weakening"),
-            warn_finding("HAWK025", "unvalidated-parse"),
-            warn_finding("HAWK014", "test-integrity"),
-            warn_finding("HAWK018", "silenced-checks"),
-            warn_finding("HAWK_PLUGIN", "plugin:ruff"),
+            warn_finding("KEEN008", "ci-supply-chain"),
+            warn_finding("KEEN020", "type-escape"),
+            warn_finding("KEEN021", "swallowed-errors"),
+            warn_finding("KEEN022", "over-mocking"),
+            warn_finding("KEEN023", "diff-size"),
+            warn_finding("KEEN024", "strictness-weakening"),
+            warn_finding("KEEN025", "unvalidated-parse"),
+            warn_finding("KEEN014", "test-integrity"),
+            warn_finding("KEEN018", "silenced-checks"),
+            warn_finding("KEEN_PLUGIN", "plugin:ruff"),
         ]);
 
         let outcome = apply_policy(report, &PolicyConfig::default(), None, "2026-06-01");
@@ -862,18 +862,18 @@ mod tests {
             .map(|f| (f.code.as_str(), f.severity))
             .collect();
         for code in [
-            "HAWK008", "HAWK020", "HAWK021", "HAWK022", "HAWK023", "HAWK024", "HAWK025",
+            "KEEN008", "KEEN020", "KEEN021", "KEEN022", "KEEN023", "KEEN024", "KEEN025",
         ] {
             assert_eq!(by_code.get(code), Some(&Severity::Warning), "code={code}");
         }
-        for code in ["HAWK014", "HAWK018", "HAWK_PLUGIN"] {
+        for code in ["KEEN014", "KEEN018", "KEEN_PLUGIN"] {
             assert_eq!(by_code.get(code), Some(&Severity::Error), "code={code}");
         }
     }
 
     #[test]
-    fn unconfigured_hawk017_warning_stays_warn_unless_escalated() {
-        let mut warning = sample_finding("HAWK017", "python-analyzers", "src/app.py", Some("ruff"));
+    fn unconfigured_keen017_warning_stays_warn_unless_escalated() {
+        let mut warning = sample_finding("KEEN017", "python-analyzers", "src/app.py", Some("ruff"));
         warning.severity = Severity::Warning;
 
         let default_outcome = apply_policy(
@@ -887,7 +887,7 @@ mod tests {
         assert_eq!(default_outcome.report.summary.errors, 0);
         assert_eq!(default_outcome.report.findings[0].severity, Severity::Warning);
 
-        for key in ["HAWK017", "python-analyzers"] {
+        for key in ["KEEN017", "python-analyzers"] {
             let policy = PolicyConfig {
                 rules: BTreeMap::from([(key.to_string(), RuleLevel::Error)]),
                 ..Default::default()
@@ -910,16 +910,16 @@ mod tests {
     }
 
     #[test]
-    fn hawk011_default_preserves_mixed_warning_and_error_and_promotion_escalates() {
+    fn keen011_default_preserves_mixed_warning_and_error_and_promotion_escalates() {
         let mut destructive = sample_finding(
-            "HAWK011",
+            "KEEN011",
             "backend-exposure",
             "migrations/001_drop.sql",
             Some("destructive-migration"),
         );
         destructive.severity = Severity::Warning;
         let rls_disabled = sample_finding(
-            "HAWK011",
+            "KEEN011",
             "backend-exposure",
             "supabase/migrations/002.sql",
             Some("rls-disabled"),
@@ -934,7 +934,7 @@ mod tests {
         assert_eq!(default_outcome.report.findings[1].severity, Severity::Error);
 
         let promoted_policy = PolicyConfig {
-            rules: BTreeMap::from([("HAWK011".to_string(), RuleLevel::Error)]),
+            rules: BTreeMap::from([("KEEN011".to_string(), RuleLevel::Error)]),
             ..Default::default()
         };
         let promoted = apply_policy(

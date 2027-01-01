@@ -10,14 +10,14 @@ FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin hawk \
+    && useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin keenrule \
     && mkdir -p /workspace \
-    && chown hawk:hawk /workspace
+    && chown keenrule:keenrule /workspace
 
-COPY --from=builder /src/target/release/hawk /usr/local/bin/hawk
+COPY --from=builder /src/target/release/keenrule /usr/local/bin/keenrule
 
-USER hawk
+USER keenrule
 WORKDIR /workspace
 
-ENTRYPOINT ["hawk"]
+ENTRYPOINT ["keenrule"]
 CMD ["check"]

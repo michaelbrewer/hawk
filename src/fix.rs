@@ -719,7 +719,7 @@ steps:
 
     #[test]
     fn pin_actions_in_repo_respects_ignores_without_network() {
-        let dir = std::env::temp_dir().join(format!("hawk-fix-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("keenrule-fix-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join(".github/workflows")).unwrap();
         fs::create_dir_all(dir.join("examples")).unwrap();

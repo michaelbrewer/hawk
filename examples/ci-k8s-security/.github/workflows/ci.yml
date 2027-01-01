@@ -26,5 +26,5 @@ jobs:
       - name: Unsafe expression injection (intentional catch)
         run: echo "PR: ${{ github.event.pull_request.title }}"
 
-      - name: Run Hawk guardrails
-        run: hawk check
+      - name: Run Keenrule guardrails
+        run: keenrule check
