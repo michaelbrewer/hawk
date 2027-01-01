@@ -966,7 +966,7 @@ Run `hawk check` before concluding any turn and resolve all errors:
 
 Project hooks load from `.grok/hooks/*.json` after the folder is trusted (`/hooks-trust` or `--trust`). Hawk installs `.grok/hooks/hawk.json`:
 
-- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `hawk hook-pretool --agent grok`, which denies destructive commands (`git reset --hard`, `git clean`, force push, recursive deletes outside the project, schema resets) and denies `git commit` and `git push` when the working-tree `hawk check` fails. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate; `Stop` is passive and its stdout is ignored. Pattern matching is a guardrail, not a sandbox.
+- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `hawk hook-pretool --agent grok`, which denies destructive commands (`git reset --hard`, `git clean`, force push, recursive deletes outside the project, schema resets/pushes) and denies `git commit` and `git push` when the working-tree `hawk check` fails. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate; `Stop` is passive and its stdout is ignored. Pattern matching is a guardrail, not a sandbox.
 - `Stop` still runs `hawk hook-stop --agent grok` for hosts that honor a block decision. Grok Build desktop / Agents Window also get a Cursor-style `stop` hook in `.cursor/hooks.json` that continues with `followup_message`.
 
 These instructions live in `.grok/rules/hawk.md` (loaded by the Terminal UI). A compatibility copy is also written to `.grok/hawk-agent.md`.
@@ -1194,6 +1194,7 @@ mod tests {
         let grok_doc = fs::read_to_string(dir.path().join(".grok/rules/hawk.md")).unwrap();
         assert!(grok_doc.contains(".grok/hooks/hawk.json"));
         assert!(grok_doc.contains("git commit"));
+        assert!(grok_doc.contains("schema resets/pushes"));
         assert!(grok_doc.contains("--format json"));
         assert!(grok_doc.contains("--format sarif"));
         assert!(dir.path().join(".grok/hawk-agent.md").exists());

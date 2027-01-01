@@ -184,9 +184,9 @@ fn classify_simple_command(
             classify_powershell_remove(exe, args, project_root, effective_cwd)
         }
         "rd" | "rmdir" => classify_cmd_rmdir(args, project_root, effective_cwd),
-        "prisma" => is_prisma_schema_reset(args).then(schema_reset_hit),
-        "drizzle-kit" => is_drizzle_schema_reset(args).then(schema_reset_hit),
-        "supabase" => is_supabase_schema_reset(args).then(supabase_db_reset_hit),
+        "prisma" => classify_prisma(args),
+        "drizzle-kit" => classify_drizzle(args),
+        "supabase" => classify_supabase(args),
         "dropdb" => Some(drop_database_hit()),
         "psql" | "mysql" | "mariadb" | "sqlite3" | "duckdb" => args
             .iter()
@@ -447,34 +447,99 @@ fn positional_args<'a>(args: &'a [String], value_flags: &[&str]) -> Vec<&'a str>
     out
 }
 
-fn is_prisma_schema_reset(args: &[String]) -> bool {
-    let pos = positional_args(args, &["--schema", "--config", "--url"]);
-    let has_force = args
-        .iter()
-        .any(|a| a == "--force-reset" || a == "--accept-data-loss");
-    matches!(pos.as_slice(), ["migrate", "reset", ..])
-        || (matches!(pos.as_slice(), ["db", "push", ..]) && has_force)
+fn has_flag(args: &[String], value_flags: &[&str], targets: &[&str]) -> bool {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            break;
+        }
+        if value_flags.contains(&arg) {
+            i += 2;
+            continue;
+        }
+        if targets.contains(&arg) {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
-fn is_drizzle_schema_reset(args: &[String]) -> bool {
-    let pos = positional_args(args, &["--config", "--dialect", "--schema", "--url", "--out"]);
-    args.iter().any(|a| a == "--force")
-        && pos.iter().any(|&p| p == "push" || p.starts_with("push:"))
+fn classify_prisma(args: &[String]) -> Option<DestructiveHit> {
+    const VALUE_FLAGS: &[&str] = &["--schema", "--config", "--url"];
+    if has_flag(args, VALUE_FLAGS, &["--help", "-h"]) {
+        return None;
+    }
+    let pos = positional_args(args, VALUE_FLAGS);
+    if matches!(pos.as_slice(), ["migrate", "reset", ..])
+        || (matches!(pos.as_slice(), ["db", "push", ..])
+            && has_flag(args, VALUE_FLAGS, &["--force-reset", "--accept-data-loss"]))
+    {
+        Some(schema_reset_hit())
+    } else if matches!(pos.as_slice(), ["db", "push", ..])
+        && !has_flag(args, VALUE_FLAGS, &["--dry-run"])
+    {
+        Some(schema_push_hit())
+    } else {
+        None
+    }
 }
 
-fn is_supabase_schema_reset(args: &[String]) -> bool {
-    let pos = positional_args(
-        args,
-        &[
-            "--project-ref",
-            "--workdir",
-            "--db-url",
-            "--dns-resolver",
-            "--profile",
-            "-p",
-        ],
+fn classify_drizzle(args: &[String]) -> Option<DestructiveHit> {
+    const VALUE_FLAGS: &[&str] = &["--config", "--dialect", "--schema", "--url", "--out"];
+    if has_flag(args, VALUE_FLAGS, &["--help", "-h"]) {
+        return None;
+    }
+    let pos = positional_args(args, VALUE_FLAGS);
+    let is_push = matches!(
+        pos.first().copied(),
+        Some(p) if p == "push" || p.starts_with("push:")
     );
-    matches!(pos.as_slice(), ["db", "reset", ..])
+    if !is_push {
+        return None;
+    }
+    if has_flag(args, VALUE_FLAGS, &["--force"]) {
+        Some(schema_reset_hit())
+    } else if !has_flag(args, VALUE_FLAGS, &["--dry-run"]) {
+        Some(schema_push_hit())
+    } else {
+        None
+    }
+}
+
+fn classify_supabase(args: &[String]) -> Option<DestructiveHit> {
+    const VALUE_FLAGS: &[&str] = &[
+        "--project-ref",
+        "--workdir",
+        "--db-url",
+        "--dns-resolver",
+        "--profile",
+        "-p",
+        "--password",
+    ];
+    if has_flag(args, VALUE_FLAGS, &["--help", "-h"]) {
+        return None;
+    }
+    let pos = positional_args(args, VALUE_FLAGS);
+    if matches!(pos.as_slice(), ["db", "reset", ..]) {
+        Some(supabase_db_reset_hit())
+    } else if matches!(pos.as_slice(), ["db", "push", ..]) {
+        let is_dry_run = has_flag(args, VALUE_FLAGS, &["--dry-run"]);
+        let targets_remote = has_flag(args, VALUE_FLAGS, &["--linked"])
+            || args
+                .iter()
+                .take_while(|a| a.as_str() != "--")
+                .any(|a| a == "--db-url" || a.starts_with("--db-url="));
+        let is_local_only = has_flag(args, VALUE_FLAGS, &["--local"]) && !targets_remote;
+        if is_dry_run || is_local_only {
+            None
+        } else {
+            Some(supabase_db_push_hit())
+        }
+    } else {
+        None
+    }
 }
 
 fn schema_reset_hit() -> DestructiveHit {
@@ -484,10 +549,24 @@ fn schema_reset_hit() -> DestructiveHit {
     )
 }
 
+fn schema_push_hit() -> DestructiveHit {
+    hit(
+        "schema-push",
+        "Hawk blocked an unforced ORM schema push (`prisma db push` / `drizzle-kit push`) because it modifies the target schema outside migrations. Confirm the target database with a human first, or allow `schema-push` in `.hawk.toml` `[pretool]`.",
+    )
+}
+
 fn supabase_db_reset_hit() -> DestructiveHit {
     hit(
         "supabase-db-reset",
         "Hawk blocked `supabase db reset` because it wipes and recreates the database. Confirm the target database with a human first, or allow `supabase-db-reset` in `.hawk.toml` `[pretool]`.",
+    )
+}
+
+fn supabase_db_push_hit() -> DestructiveHit {
+    hit(
+        "supabase-db-push",
+        "Hawk blocked `supabase db push` because it applies pending migrations to a remote/linked database. Use `--local` or `--dry-run` to test safely, confirm the target database with a human first, or allow `supabase-db-push` in `.hawk.toml` `[pretool]`.",
     )
 }
 
@@ -1463,9 +1542,21 @@ mod tests {
             ("git push origin +HEAD:main", "git-force-push"),
             ("supabase db reset", "supabase-db-reset"),
             ("supabase --project-ref abc123 db reset", "supabase-db-reset"),
+            ("supabase db reset --password --help", "supabase-db-reset"),
+            ("supabase db push", "supabase-db-push"),
+            ("supabase db push --linked", "supabase-db-push"),
+            ("supabase db push --linked --local", "supabase-db-push"),
+            ("supabase db push --db-url=postgres://prod --local", "supabase-db-push"),
+            ("supabase db push --password secret", "supabase-db-push"),
+            ("supabase db push --password --local", "supabase-db-push"),
+            ("prisma db push", "schema-push"),
+            ("npx prisma db push", "schema-push"),
+            ("npx drizzle-kit push", "schema-push"),
+            ("drizzle-kit push:pg", "schema-push"),
             ("prisma db push --schema=x --force-reset", "schema-reset"),
             ("npx prisma db push --accept-data-loss", "schema-reset"),
             ("prisma migrate reset --force", "schema-reset"),
+            ("prisma migrate reset --schema -h", "schema-reset"),
             ("drizzle-kit --force push", "schema-reset"),
             ("dropdb prod", "drop-database"),
             (r#"psql -c "DROP DATABASE prod""#, "drop-database"),
@@ -1495,7 +1586,17 @@ mod tests {
             r#"git commit -m "fix git clean""#,
             r#"rg "DROP DATABASE" src/"#,
             "echo 'git reset --hard && rm -rf /'",
-            "prisma db push",
+            "prisma db push --help",
+            "prisma db push -h",
+            "prisma db push --dry-run",
+            "drizzle-kit push --help",
+            "drizzle-kit push -h",
+            "drizzle-kit push --dry-run",
+            "drizzle-kit generate --name push",
+            "supabase db push --dry-run",
+            "supabase db push --local",
+            "supabase db push --help",
+            "supabase db push -h",
         ] {
             assert!(
                 classify_command(benign, None).is_none(),
@@ -1729,6 +1830,29 @@ mod tests {
                 .unwrap()
                 .kind,
             "schema-reset"
+        );
+
+        let push_allow = vec!["schema-push".to_string(), "supabase-db-push".to_string()];
+        assert!(classify_command_with_allow("prisma db push", None, &push_allow).is_none());
+        assert!(classify_command_with_allow("drizzle-kit push", None, &push_allow).is_none());
+        assert!(classify_command_with_allow("supabase db push", None, &push_allow).is_none());
+        assert_eq!(
+            classify_command_with_allow("prisma db push --force-reset", None, &push_allow)
+                .unwrap()
+                .kind,
+            "schema-reset"
+        );
+        assert_eq!(
+            classify_command_with_allow("drizzle-kit push --force", None, &push_allow)
+                .unwrap()
+                .kind,
+            "schema-reset"
+        );
+        assert_eq!(
+            classify_command_with_allow("supabase db reset", None, &push_allow)
+                .unwrap()
+                .kind,
+            "supabase-db-reset"
         );
 
         let del_allow = vec!["recursive-delete".to_string()];
