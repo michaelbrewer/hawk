@@ -526,8 +526,8 @@ fn scan_new_suppressions(
         if is_test_path(file) {
             continue;
         }
-        let added = git::added_lines(git_root, base_ref, staged, file);
-        for line in &added {
+        let added = git::added_lines_with_numbers(git_root, base_ref, staged, file);
+        for (line_no, line) in &added {
             for marker in MARKERS {
                 if line.contains(marker) {
                     findings.push(Finding {
@@ -536,7 +536,7 @@ fn scan_new_suppressions(
                         severity: Severity::Warning,
                         language: Some("python".into()),
                         file: file.clone(),
-                        line: None,
+                        line: Some(*line_no),
                         symbol: Some((*marker).to_string()),
                         message: format!("Added suppression `{marker}` in '{file}'."),
                         fix: format!(
@@ -588,14 +588,21 @@ fn diff_tool_config(file: &str, base: &str, head: &str) -> Vec<Finding> {
         ("ignore_errors", "type checker ignore_errors enabled"),
         ("typeCheckingMode", "pyright typeCheckingMode changed"),
     ];
-    if ruff_ignore_count(head) > ruff_ignore_count(base) {
+    let head_ruff = ruff_ignore_lines(head);
+    let base_ruff = ruff_ignore_lines(base);
+    if head_ruff.len() > base_ruff.len() {
+        let line = head_ruff
+            .iter()
+            .find(|(_, l)| !base_ruff.iter().any(|(_, b)| b == l))
+            .or_else(|| head_ruff.last())
+            .map(|(n, _)| *n);
         findings.push(Finding {
             code: CODE_SILENCED.to_string(),
             check: CHECK_SILENCED.to_string(),
             severity: Severity::Warning,
             language: Some("python".into()),
             file: file.to_string(),
-            line: None,
+            line,
             symbol: Some("ruff-ignore".into()),
             message: format!("'{file}' weakened tool config: ruff/flake8 ignore list grew."),
             fix: format!("Restore the previous ruff ignore settings in '{file}'."),
@@ -609,7 +616,7 @@ fn diff_tool_config(file: &str, base: &str, head: &str) -> Vec<Finding> {
                 severity: Severity::Warning,
                 language: Some("python".into()),
                 file: file.to_string(),
-                line: None,
+                line: find_added_line_containing(base, head, needle),
                 symbol: Some((*needle).to_string()),
                 message: format!("'{file}' weakened tool config: {label}."),
                 fix: format!("Restore the previous `{needle}` settings in '{file}'."),
@@ -626,7 +633,7 @@ fn diff_tool_config(file: &str, base: &str, head: &str) -> Vec<Finding> {
             severity: Severity::Warning,
             language: Some("python".into()),
             file: file.to_string(),
-            line: None,
+            line: find_line_containing(head, "[tool.mypy]"),
             symbol: Some("mypy-strict".into()),
             message: format!("'{file}' turned off mypy strict mode."),
             fix: format!("Re-enable `strict = true` under `[tool.mypy]` in '{file}'."),
@@ -639,22 +646,44 @@ fn count_occ(src: &str, needle: &str) -> usize {
     src.matches(needle).count()
 }
 
-fn ruff_ignore_count(src: &str) -> usize {
+fn find_line_containing(src: &str, needle: &str) -> Option<usize> {
+    src.lines()
+        .enumerate()
+        .find_map(|(idx, line)| line.contains(needle).then_some(idx + 1))
+}
+
+fn find_added_line_containing(base: &str, head: &str, needle: &str) -> Option<usize> {
+    let mut last = None;
+    for (idx, line) in head.lines().enumerate() {
+        if line.contains(needle) {
+            let line_no = idx + 1;
+            if !base.lines().any(|b| b == line) {
+                return Some(line_no);
+            }
+            last = Some(line_no);
+        }
+    }
+    last
+}
+
+fn ruff_ignore_lines(src: &str) -> Vec<(usize, &str)> {
     let mut in_ruff = false;
-    let mut count = 0usize;
-    for line in src.lines() {
+    let mut lines = Vec::new();
+    for (idx, line) in src.lines().enumerate() {
         let t = line.trim();
         if t.starts_with('[') {
             in_ruff = t.contains("ruff") || t.contains("flake8");
             continue;
         }
         if in_ruff
-            && (t.starts_with("ignore") || t.starts_with("extend-ignore") || t.contains("ignore ="))
+            && (t.starts_with("ignore")
+                || t.starts_with("extend-ignore")
+                || t.contains("ignore ="))
         {
-            count += 1;
+            lines.push((idx + 1, line));
         }
     }
-    count
+    lines
 }
 
 fn is_test_path(path: &str) -> bool {
@@ -681,5 +710,82 @@ mod tests {
         let base = head.clone();
         assert!(new_findings("ruff", &head, &base).is_empty());
         assert_eq!(new_findings("ruff", &head, &[]).len(), 1);
+    }
+
+    #[test]
+    fn scan_new_suppressions_reports_exact_line_numbers() {
+        let tmp = std::env::temp_dir().join(format!("hawk_analyzers_sup_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&tmp)
+                .args(args)
+                .output()
+                .expect("git failed");
+            assert!(out.status.success(), "git {args:?} failed");
+        };
+
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+
+        fs::write(
+            tmp.join("app.py"),
+            "def f():\n    a = 1\n    b = 2\n    return a + b\n",
+        )
+        .unwrap();
+        git(&["add", "app.py"]);
+        git(&["commit", "-q", "-m", "init"]);
+
+        fs::write(
+            tmp.join("app.py"),
+            "def f():\n    a = 1\n    b = 2\n    c = 3\n    x = a + b  # noqa: BLE001\n    y = c\n    z: int = \"bad\"  # type: ignore[assignment]\n    return x + y\n",
+        )
+        .unwrap();
+
+        let findings = scan_new_suppressions(&tmp, "HEAD", false, &["app.py".to_string()]);
+        assert_eq!(findings.len(), 2, "unexpected findings: {findings:?}");
+        assert_eq!(findings[0].code, CODE_SILENCED);
+        assert_eq!(findings[0].symbol.as_deref(), Some("# noqa"));
+        assert_eq!(findings[0].line, Some(5));
+        assert_eq!(findings[1].code, CODE_SILENCED);
+        assert_eq!(findings[1].symbol.as_deref(), Some("# type: ignore"));
+        assert_eq!(findings[1].line, Some(7));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn diff_tool_config_populates_line_numbers() {
+        let base = "\
+[tool.ruff.lint]
+select = [\"E\"]
+
+[tool.mypy]
+strict = true
+";
+        let head = "\
+[tool.ruff.lint]
+select = [\"E\"]
+extend-ignore = [\"F401\"]
+
+[tool.mypy]
+strict = false
+disable_error_code = [\"arg-type\"]
+";
+        let findings = diff_tool_config("pyproject.toml", base, head);
+        let line_of = |sym: &str| {
+            findings
+                .iter()
+                .find(|f| f.symbol.as_deref() == Some(sym))
+                .and_then(|f| f.line)
+        };
+        assert_eq!(line_of("ruff-ignore"), Some(3));
+        assert_eq!(line_of("extend-ignore"), Some(3));
+        assert_eq!(line_of("mypy-strict"), Some(5));
+        assert_eq!(line_of("disable_error_code"), Some(7));
     }
 }

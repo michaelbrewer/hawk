@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **HAWK001:** skip Homebrew Cask and Formula packaging manifests (`Casks/*.rb`, `Formula/*.rb`, `**/homebrew/*.rb` matching Homebrew DSL) while keeping Ruby app and library files (`lib/*.rb`, `app/*.rb`, `src/*.rb`) enforced.
+- **HAWK006:** treat PowerShell `Verb-Noun` hyphenated function names as single identifiers when counting references so same-file and cross-file calls are recognized while unused PowerShell helpers still fail.
+- **HAWK001 / HAWK002:** parse inline Swift Testing `@Test func` declarations on the same line instead of falling through into body calls like `URL(...)`, preventing false test-removal and missing-test findings.
+- **HAWK007:** treat Terraform `*.tftest.hcl` / `*.tftest.json` test files as test fixtures so mock tokens inside Terraform tests are skipped.
+- **HAWK007:** skip placeholder PEM private-key blocks (such as `YourKeyHere` or `<your-key-here>`, single-line escaped or multi-line) while still catching real private keys.
+- **HAWK018:** populate 1-based `line` numbers for newly added Python suppressions (`# noqa`, `# type: ignore`, etc.) and weakened Python tool configuration entries.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

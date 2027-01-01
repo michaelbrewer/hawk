@@ -1,5 +1,6 @@
 use crate::report::{Finding, Severity};
 use regex::Regex;
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
@@ -575,6 +576,8 @@ pub fn is_test_fixture_path(rel_path: &str) -> bool {
     if p.contains(".test.")
         || p.contains(".spec.")
         || p.contains(".stories.")
+        || base.ends_with(".tftest.hcl")
+        || base.ends_with(".tftest.json")
         || stem.ends_with("_test")
         || base.starts_with("test_")
     {
@@ -661,6 +664,172 @@ fn is_env_var_name_value(matched: &str) -> bool {
     is_all_caps_env_name(value.trim().trim_matches(['"', '\'']))
 }
 
+const PEM_LOOKAHEAD_LINES: usize = 8;
+
+const PEM_PLACEHOLDERS: &[&str] = &[
+    "yourkeyhere",
+    "your_key",
+    "your-key",
+    "your key",
+    "your_private_key",
+    "your-private-key",
+    "your private key",
+    "yourprivatekey",
+    "placeholder",
+    "example",
+    "replace",
+    "insert",
+    "dummy",
+    "fake",
+    "redacted",
+    "changeme",
+    "...",
+];
+
+fn pem_end_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"-----END (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----")
+            .expect("PEM end regex must compile")
+    })
+}
+
+fn extract_pem_body<S: AsRef<str>>(
+    line: &str,
+    begin_end: usize,
+    next_lines: &[S],
+) -> Option<String> {
+    let end_re = pem_end_regex();
+    let after_begin = &line[begin_end..];
+    if let Some(end_m) = end_re.find(after_begin) {
+        let between = &after_begin[..end_m.start()];
+        if between.contains("-----BEGIN ") {
+            return None;
+        }
+        return Some(between.to_string());
+    }
+    if after_begin.contains("-----BEGIN ") {
+        return None;
+    }
+
+    let mut body = String::from(after_begin);
+    for next in next_lines.iter().take(PEM_LOOKAHEAD_LINES) {
+        let next = next.as_ref();
+        body.push('\n');
+        if let Some(end_m) = end_re.find(next) {
+            let before_end = &next[..end_m.start()];
+            if before_end.contains("-----BEGIN ") {
+                return None;
+            }
+            body.push_str(before_end);
+            return Some(body);
+        }
+        if next.contains("-----BEGIN ") {
+            return None;
+        }
+        body.push_str(next);
+    }
+    None
+}
+
+fn unescape_pem_body(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            let mut slashes = 1;
+            while i + slashes < bytes.len() && bytes[i + slashes] == b'\\' {
+                slashes += 1;
+            }
+            match bytes.get(i + slashes) {
+                Some(b'n') => {
+                    out.push('\n');
+                    i += slashes + 1;
+                    continue;
+                }
+                Some(b'r') => {
+                    i += slashes + 1;
+                    continue;
+                }
+                Some(b't') => {
+                    out.push(' ');
+                    i += slashes + 1;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        let ch = raw[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn strip_pem_line_wrapper(line: &str) -> &str {
+    let mut s = line.trim();
+    for prefix in ["//", "#", "--", "*"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.trim_start();
+            break;
+        }
+    }
+    s = s.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '+' | ',' | ';' | '\\'));
+    s = s.trim_matches(|c: char| matches!(c, '"' | '\'' | '`'));
+    s.trim()
+}
+
+fn is_pem_header_line(trimmed: &str) -> bool {
+    let Some((key, _)) = trimmed.split_once(':') else {
+        return false;
+    };
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_placeholder_pem_block<S: AsRef<str>>(
+    line: &str,
+    begin_end: usize,
+    next_lines: &[S],
+) -> bool {
+    let Some(raw_body) = extract_pem_body(line, begin_end, next_lines) else {
+        return false;
+    };
+    let unescaped = unescape_pem_body(&raw_body);
+    let lower = unescaped.to_ascii_lowercase();
+    let has_angle = unescaped
+        .find('<')
+        .is_some_and(|open| unescaped[open + 1..].contains('>'));
+    if has_angle || PEM_PLACEHOLDERS.iter().any(|p| lower.contains(p)) {
+        return true;
+    }
+
+    let mut base64_chars = 0usize;
+    let mut non_ws_chars = 0usize;
+    let mut all_dummy_chars = true;
+
+    for raw_line in unescaped.lines() {
+        let cleaned = strip_pem_line_wrapper(raw_line);
+        if cleaned.is_empty() || is_pem_header_line(cleaned) {
+            continue;
+        }
+        for ch in cleaned.chars().filter(|c| !c.is_whitespace()) {
+            non_ws_chars += 1;
+            if ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '=') {
+                base64_chars += 1;
+            }
+            if !matches!(ch, 'x' | 'X' | '.' | '*' | '-' | '_') {
+                all_dummy_chars = false;
+            }
+        }
+    }
+
+    base64_chars < 24 || (non_ws_chars > 0 && all_dummy_chars)
+}
+
 fn is_placeholder_pem_body(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
     lower.contains("placeholder=")
@@ -670,20 +839,25 @@ fn is_placeholder_pem_body(line: &str) -> bool {
         || lower.contains("-----begin private key-----\\n...")
 }
 
-fn scan_secret_line(
-    rel_path: &str,
+struct ScanContext<'a> {
+    rel_path: &'a str,
+    lang_id: Option<&'a str>,
+    rules: &'static [SecretRule],
+    dotenv_unquoted: bool,
+}
+
+fn scan_secret_line<S: AsRef<str>>(
+    ctx: &ScanContext<'_>,
     line_num: usize,
     line: &str,
-    lang_id: Option<&str>,
-    rules: &[SecretRule],
-    dotenv_unquoted: bool,
+    next_lines: &[S],
     findings: &mut Vec<Finding>,
 ) {
     if line.is_empty() || has_inline_ignore(line) {
         return;
     }
 
-    for rule in rules {
+    for rule in ctx.rules {
         for m in rule.regex.find_iter(line) {
             if rule.trailing_token_boundary && !has_token_boundary_after(line, m.end()) {
                 continue;
@@ -710,25 +884,27 @@ fn scan_secret_line(
                 || (rule.name == "database-url"
                     && (is_placeholder_database_url(raw)
                         || is_local_or_placeholder_db_host(raw)
-                        || is_example_or_template_path(rel_path)))
+                        || is_example_or_template_path(ctx.rel_path)))
             {
                 continue;
             }
             // Skip dynamic PEM templates (e.g. `` `-----BEGIN PRIVATE KEY-----\n${btoa(...)}` ``)
+            // and placeholder PEM blocks whose BEGIN..END body holds no real key payload.
             if rule.name == "private-key"
                 && (line.contains("${")
                     || line.contains("format!(")
                     || line.contains("btoa(")
                     || is_placeholder_private_key_line(line)
-                    || is_placeholder_pem_body(line))
+                    || is_placeholder_pem_body(line)
+                    || is_placeholder_pem_block(line, m.end(), next_lines))
             {
                 continue;
             }
 
             findings.push(secret_finding(
-                rel_path,
+                ctx.rel_path,
                 line_num,
-                lang_id,
+                ctx.lang_id,
                 rule.name,
                 rule.label,
                 value_to_redact,
@@ -736,7 +912,7 @@ fn scan_secret_line(
             return;
         }
     }
-    if dotenv_unquoted
+    if ctx.dotenv_unquoted
         && let Some(caps) = dotenv_secret_regex().captures(line)
         && let Some(val_m) = caps.name("val")
     {
@@ -747,9 +923,9 @@ fn scan_secret_line(
             && !is_all_caps_env_name(val)
         {
             findings.push(secret_finding(
-                rel_path,
+                ctx.rel_path,
                 line_num,
-                lang_id,
+                ctx.lang_id,
                 "hardcoded-secret",
                 "secret",
                 val,
@@ -764,9 +940,9 @@ fn scan_secret_line(
         let token = m.as_str();
         if jwt_is_privileged_secret(token) {
             findings.push(secret_finding(
-                rel_path,
+                ctx.rel_path,
                 line_num,
-                lang_id,
+                ctx.lang_id,
                 "privileged-jwt",
                 "privileged JWT (service_role)",
                 token,
@@ -783,20 +959,17 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
     if is_test_fixture_path(rel_path) {
         return Vec::new();
     }
-    let rules = secret_rules();
-    let dotenv_unquoted = is_dotenv_path(rel_path) && !is_example_or_template_path(rel_path);
+    let ctx = ScanContext {
+        rel_path,
+        lang_id,
+        rules: secret_rules(),
+        dotenv_unquoted: is_dotenv_path(rel_path) && !is_example_or_template_path(rel_path),
+    };
+    let lines: Vec<&str> = content.lines().collect();
     let mut findings = Vec::new();
 
-    for (idx, line) in content.lines().enumerate() {
-        scan_secret_line(
-            rel_path,
-            idx + 1,
-            line,
-            lang_id,
-            rules,
-            dotenv_unquoted,
-            &mut findings,
-        );
+    for (idx, line) in lines.iter().enumerate() {
+        scan_secret_line(&ctx, idx + 1, line, &lines[idx + 1..], &mut findings);
     }
 
     findings
@@ -813,33 +986,41 @@ pub fn scan_secrets_bounded(
     if is_test_fixture_path(rel_path) {
         return Ok(Vec::new());
     }
-    let rules = secret_rules();
-    let dotenv_unquoted = is_dotenv_path(rel_path) && !is_example_or_template_path(rel_path);
+    let ctx = ScanContext {
+        rel_path,
+        lang_id,
+        rules: secret_rules(),
+        dotenv_unquoted: is_dotenv_path(rel_path) && !is_example_or_template_path(rel_path),
+    };
     let mut reader = BufReader::new(File::open(abs_path)?);
-    let mut buf = String::new();
+    let mut window: VecDeque<String> = VecDeque::with_capacity(PEM_LOOKAHEAD_LINES + 1);
     let mut findings = Vec::new();
     let mut bytes_read = 0usize;
     let mut line_num = 0usize;
 
     while bytes_read < max_bytes {
-        buf.clear();
+        let mut buf = String::new();
         let n = reader.read_line(&mut buf)?;
         if n == 0 {
             break;
         }
         bytes_read = bytes_read.saturating_add(n);
+        if buf.ends_with('\n') {
+            buf.pop();
+            if buf.ends_with('\r') {
+                buf.pop();
+            }
+        }
+        window.push_back(buf);
+        if window.len() > PEM_LOOKAHEAD_LINES {
+            line_num += 1;
+            let line = window.pop_front().expect("window has at least one line");
+            scan_secret_line(&ctx, line_num, &line, window.make_contiguous(), &mut findings);
+        }
+    }
+    while let Some(line) = window.pop_front() {
         line_num += 1;
-        let line = buf.strip_suffix('\n').unwrap_or(&buf);
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        scan_secret_line(
-            rel_path,
-            line_num,
-            line,
-            lang_id,
-            rules,
-            dotenv_unquoted,
-            &mut findings,
-        );
+        scan_secret_line(&ctx, line_num, &line, window.make_contiguous(), &mut findings);
     }
 
     Ok(findings)
@@ -1501,5 +1682,113 @@ mod tests {
         assert!(skipped.is_empty());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn skips_terraform_test_files_while_scanning_production_terraform() {
+        assert!(is_test_fixture_path("main.tftest.hcl"));
+        assert!(is_test_fixture_path("foo/bar.tftest.json"));
+        assert!(!is_test_fixture_path("main.tf"));
+        assert!(!is_test_fixture_path("prod.tfvars"));
+        assert!(!is_test_fixture_path(".env"));
+
+        let tftest = format!(
+            "run \"auth\" {{\n  variables {{\n    {} = \"{}\"\n    {} = \"{}\"\n  }}\n}}",
+            "access_token", "valid-token-value", "db_password", "my-secret-password"
+        );
+        assert!(
+            scan_secrets("main.tftest.hcl", &tftest, None).is_empty(),
+            "expected .tftest.hcl mock tokens to be skipped"
+        );
+        assert!(
+            scan_secrets("foo/bar.tftest.json", &tftest, None).is_empty(),
+            "expected .tftest.json mock tokens to be skipped"
+        );
+
+        let prod_findings = scan_secrets("main.tf", &tftest, None);
+        assert_eq!(
+            prod_findings.len(),
+            2,
+            "production main.tf must still be scanned: {prod_findings:?}"
+        );
+    }
+
+    #[test]
+    fn skips_placeholder_pem_blocks_and_catches_real_private_keys() {
+        let begin = format!("-----BEGIN {}-----", "PRIVATE KEY");
+        let end = format!("-----END {}-----", "PRIVATE KEY");
+        let begin_rsa = format!("-----BEGIN RSA {}-----", "PRIVATE KEY");
+        let end_rsa = format!("-----END RSA {}-----", "PRIVATE KEY");
+        let begin_openssh = format!("-----BEGIN OPENSSH {}-----", "PRIVATE KEY");
+        let end_openssh = format!("-----END OPENSSH {}-----", "PRIVATE KEY");
+
+        // Single-line escaped placeholder PEM (e.g. Terraform variable default).
+        let tf_placeholder = format!("default = \"{begin}\\nYourKeyHere\\n{end}\"");
+        assert!(
+            scan_secrets("oci-vm/main.tf", &tf_placeholder, None).is_empty(),
+            "single-line placeholder PEM should be skipped"
+        );
+
+        // Multi-line placeholder PEM blocks.
+        let multiline_angle = format!("{begin_rsa}\n<your-key-here>\n{end_rsa}");
+        assert!(
+            scan_secrets("config/key.pem", &multiline_angle, None).is_empty(),
+            "multi-line angle-bracket placeholder PEM should be skipped"
+        );
+        let multiline_xxx = format!("{begin}\nxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n{end}");
+        assert!(
+            scan_secrets("config/key.pem", &multiline_xxx, None).is_empty(),
+            "multi-line xxx placeholder PEM should be skipped"
+        );
+        let multiline_short = format!("{begin}\nshortval\n{end}");
+        assert!(
+            scan_secrets("config/key.pem", &multiline_short, None).is_empty(),
+            "PEM body with <24 base64 chars should be skipped"
+        );
+        let multiline_word = format!(
+            "{begin_rsa}\nREPLACE_WITH_ACTUAL_KEY_MATERIAL_BASE64\n{end_rsa}"
+        );
+        assert!(
+            scan_secrets("config/key.pem", &multiline_word, None).is_empty(),
+            "PEM body containing placeholder keyword should be skipped"
+        );
+
+        // Real single-line escaped PEM private key must still be caught.
+        let real_b64 = "MIICXAIBAAKBgQC7vbqajDw4o6gJy8ousmB8abcDEF123456";
+        let real_single_line = format!("const KEY = \"{begin_rsa}\\n{real_b64}\\n{end_rsa}\";");
+        let single_findings = scan_secrets("src/auth.ts", &real_single_line, Some("typescript"));
+        assert_eq!(single_findings.len(), 1, "{single_findings:?}");
+        assert_eq!(single_findings[0].symbol.as_deref(), Some("private-key"));
+
+        // Real multi-line RSA private key must still be caught.
+        let real_multiline = format!(
+            "{begin_rsa}\n{real_b64}\nMIIEowIBAAKCAQEAz9x8c7v6b5n4m3k2j1h0p9q8r7s6t5u4\n{end_rsa}"
+        );
+        let multi_findings = scan_secrets("deploy/key.pem", &real_multiline, None);
+        assert_eq!(multi_findings.len(), 1, "{multi_findings:?}");
+        assert_eq!(multi_findings[0].symbol.as_deref(), Some("private-key"));
+
+        // Standalone OpenSSH header followed by base64 key material (no END and with END).
+        let openssh_body =
+            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW";
+        let openssh_no_end = format!("{begin_openssh}\n{openssh_body}");
+        let no_end_findings = scan_secrets("deploy/id_ed25519", &openssh_no_end, None);
+        assert_eq!(no_end_findings.len(), 1, "{no_end_findings:?}");
+        assert_eq!(no_end_findings[0].symbol.as_deref(), Some("private-key"));
+
+        let openssh_with_end = format!("{begin_openssh}\n{openssh_body}\n{end_openssh}");
+        let with_end_findings = scan_secrets("deploy/id_ed25519", &openssh_with_end, None);
+        assert_eq!(with_end_findings.len(), 1, "{with_end_findings:?}");
+        assert_eq!(with_end_findings[0].symbol.as_deref(), Some("private-key"));
+
+        // Bounded file scanner applies the same multi-line placeholder check.
+        let tmp = std::env::temp_dir().join(format!(
+            "hawk_pem_placeholder_{}.pem",
+            std::process::id()
+        ));
+        std::fs::write(&tmp, &multiline_angle).unwrap();
+        let bounded = scan_secrets_bounded("config/key.pem", &tmp, None, 4096).unwrap();
+        assert!(bounded.is_empty(), "bounded scan should skip placeholder PEM: {bounded:?}");
+        let _ = std::fs::remove_file(&tmp);
     }
 }

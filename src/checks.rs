@@ -742,7 +742,9 @@ fn check_require_tests(
         ) else {
             continue;
         };
-        if is_generated_source(&ch.rel_path, &curr_src) || is_k6_load_script(&ch.rel_path, &curr_src)
+        if is_generated_source(&ch.rel_path, &curr_src)
+            || is_k6_load_script(&ch.rel_path, &curr_src)
+            || is_homebrew_manifest(&ch.rel_path, &curr_src)
         {
             continue;
         }
@@ -850,6 +852,27 @@ fn is_k6_load_script(rel_path: &str, content: &str) -> bool {
         || content.contains("from \"k6")
         || content.contains("require('k6")
         || content.contains("require(\"k6")
+}
+
+fn is_homebrew_manifest(rel_path: &str, content: &str) -> bool {
+    let lower = rel_path.replace('\\', "/").to_ascii_lowercase();
+    if !lower.ends_with(".rb") {
+        return false;
+    }
+    let in_homebrew_dir = lower.starts_with("casks/")
+        || lower.contains("/casks/")
+        || lower.starts_with("formula/")
+        || lower.contains("/formula/")
+        || lower.starts_with("homebrew/")
+        || lower.contains("/homebrew/");
+    if !in_homebrew_dir {
+        return false;
+    }
+    content.lines().any(|line| {
+        let t = line.trim();
+        ((t.starts_with("cask \"") || t.starts_with("cask '")) && t.contains(" do"))
+            || (t.starts_with("class ") && t.contains("< Formula"))
+    })
 }
 
 fn cross_language_or_workspace_covered(
@@ -2780,5 +2803,25 @@ mod tests {
         assert_eq!(updated_files, vec!["src/inline.rs"]);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn detects_homebrew_manifests_without_skipping_ruby_app_code() {
+        let cask_double = "cask \"elsewhen\" do\n  version \"1.1.0\"\nend\n";
+        let cask_single = "cask 'md-previewer' do\n  version '0.4.0'\nend\n";
+        let formula = "class Hawk < Formula\n  desc \"Guardrail CLI\"\nend\n";
+        let ruby_app = "class Billing\n  def charge(amount)\n    amount\n  end\nend\n";
+
+        assert!(is_homebrew_manifest("Casks/elsewhen.rb", cask_double));
+        assert!(is_homebrew_manifest("Casks/md-previewer.rb", cask_single));
+        assert!(is_homebrew_manifest("Formula/hawk.rb", formula));
+        assert!(is_homebrew_manifest("packaging/homebrew/hawk.rb", formula));
+        assert!(is_homebrew_manifest("tap\\Casks\\elsewhen.rb", cask_double));
+
+        assert!(!is_homebrew_manifest("lib/app.rb", ruby_app));
+        assert!(!is_homebrew_manifest("app/models/cask.rb", cask_double));
+        assert!(!is_homebrew_manifest("src/formula/calc.rb", ruby_app));
+        assert!(!is_homebrew_manifest("Casks/helper.rb", ruby_app));
+        assert!(!is_homebrew_manifest("Formula/README.md", formula));
     }
 }
