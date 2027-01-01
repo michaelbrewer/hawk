@@ -29,7 +29,7 @@ Dashboard written to hawk-demo-report.html (39 KB, self-contained offline HTML)
 
     ci: `<span class="t-dim"># .github/workflows/ci.yml — drop-in composite action + diff coverage</span>
 - name: Run Hawk PR Guardrails
-  uses: michaelbrewer/hawk@d3945e1b229b71c03d4528d50f8347609f3497b8 # v0.4.0
+  uses: michaelbrewer/hawk@4f814b4ff05449afaae20ad5ba3d88c1d630c70e # v0.5.0
   with:
     upload-sarif: true
     args: "--coverage lcov.info --min-coverage 80"
