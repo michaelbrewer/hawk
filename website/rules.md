@@ -117,7 +117,7 @@ Flags newly added `# noqa`, `# type: ignore`, `# ty: ignore`, and similar suppre
 
 ## HAWK020 — type escape
 
-Flags newly added type-escape hatches on diff lines (or whole files with `--all`): `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable` (including type-escape rules such as `@typescript-eslint/no-explicit-any`), and language equivalents (`cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Respects explicit post-directive explanations (`-- reason`, `@ts-ignore: reason`, preceding-comment `//nolint:<linter>`), skips generated files, and leaves Python `# type: ignore` and `# noqa` to `HAWK018` (`silenced-checks`). Defaults to **warning**; escalate to `error` in `[policy.rules]`.
+Flags newly added type-escape hatches on diff lines (or whole files with `--all`): `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable` (including type-escape rules such as `@typescript-eslint/no-explicit-any`), and language equivalents (`cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Respects explicit post-directive explanations (`-- reason`, `@ts-ignore: reason`, preceding-comment `//nolint:<linter>`), skips test files (including `.test-d.*` / `.spec-d.*` type tests) and generated files, and leaves Python `# type: ignore` and `# noqa` to `HAWK018` (`silenced-checks`). Defaults to **warning**; escalate to `error` in `[policy.rules]`.
 
 ## HAWK021 — swallowed errors
 

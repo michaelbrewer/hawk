@@ -23,6 +23,9 @@ pub fn scan_files(files: &[SlopFile<'_>]) -> Vec<Finding> {
 }
 
 fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
+    if file.lang.is_test_file(&file.rel_path) || is_type_test_path(&file.rel_path) {
+        return;
+    }
     let raw_lines: Vec<&str> = file.content.lines().collect();
     if is_generated_file(&raw_lines) {
         return;
@@ -63,6 +66,33 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
             });
         }
     }
+}
+
+// Kept local rather than in lang.rs::test_file_matchers so HAWK004 does not false-positive
+// on type-only assertions like `expectTypeOf` / `assertType`.
+fn is_type_test_path(rel_path: &str) -> bool {
+    const TYPE_TEST_SUFFIXES: &[&str] = &[
+        ".test-d.ts",
+        ".test-d.tsx",
+        ".test-d.mts",
+        ".test-d.cts",
+        ".test-d.js",
+        ".test-d.jsx",
+        ".test-d.mjs",
+        ".test-d.cjs",
+        ".spec-d.ts",
+        ".spec-d.tsx",
+        ".spec-d.mts",
+        ".spec-d.cts",
+        ".spec-d.js",
+        ".spec-d.jsx",
+        ".spec-d.mjs",
+        ".spec-d.cjs",
+    ];
+    let lower = rel_path.to_ascii_lowercase();
+    TYPE_TEST_SUFFIXES
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
 }
 
 fn is_generated_file(raw_lines: &[&str]) -> bool {
@@ -527,6 +557,54 @@ mod tests {
             None,
         )]);
         assert!(at_gen.is_empty(), "{at_gen:?}");
+    }
+
+    #[test]
+    fn skips_test_and_type_test_files() {
+        let registry = registry();
+        let findings = scan_files(&[
+            file(
+                &registry,
+                "src/app.test.ts",
+                "const a = raw as any;\n// @ts-ignore\nconst b = 1;\n",
+                None,
+            ),
+            file(&registry, "tests/test_app.py", "x = cast(Any, raw)\n", None),
+            file(
+                &registry,
+                "src/types.test-d.ts",
+                "const a = raw as any;\n// @ts-ignore\n",
+                None,
+            ),
+            file(
+                &registry,
+                "src/types.SPEC-D.MTS",
+                "const a = raw as any;\n",
+                None,
+            ),
+            file(
+                &registry,
+                "src/types.test-d.js",
+                "// @ts-ignore\nconst a = 1;\n",
+                None,
+            ),
+            file(
+                &registry,
+                "pkg/foo_test.go",
+                "package pkg\nfunc TestFoo() { _ = g() } //nolint\n",
+                None,
+            ),
+            file(&registry, "src/app.ts", "const prod = raw as any;\n", None),
+            file(
+                &registry,
+                "src/app-test-d.ts",
+                "const nearMiss = raw as any;\n",
+                None,
+            ),
+        ]);
+        let files: Vec<&str> = findings.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(files, vec!["src/app.ts", "src/app-test-d.ts"], "{findings:?}");
+        assert!(findings.iter().all(|f| f.code == "HAWK020"));
     }
 
     #[test]

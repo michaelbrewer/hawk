@@ -304,3 +304,37 @@ fn same_pr_hawk_ignore_cannot_hide_error_promoted_hawk020() {
         "expected HAWK020 error finding: {report:?}"
     );
 }
+
+#[test]
+fn type_escape_skips_test_and_type_test_files_in_diff() {
+    let repo = TempRepo::new("type_escape_tests");
+    repo.write("src/app.ts", "export const n = 1;\n");
+    repo.write(
+        "src/app.test.ts",
+        "test('n', () => { expect(1).toBe(1); });\n",
+    );
+    repo.write("src/types.test-d.ts", "export type T = number;\n");
+    repo.commit("init");
+
+    repo.write(
+        "src/app.ts",
+        "export const n = 1;\nexport const loose = n as any;\n",
+    );
+    repo.write(
+        "src/app.test.ts",
+        "test('n', () => { expect(1 as any).toBe(1); });\n",
+    );
+    repo.write(
+        "src/types.test-d.ts",
+        "export type T = number;\nconst loose = 1 as any;\n",
+    );
+
+    let report = hawk_json(&repo.dir, &["--only", "type-escape"]);
+    let findings = report["findings"].as_array().unwrap();
+    let hawk020_files: Vec<&str> = findings
+        .iter()
+        .filter(|f| f["code"] == "HAWK020")
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(hawk020_files, vec!["src/app.ts"], "{findings:?}");
+}
