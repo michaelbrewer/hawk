@@ -9,9 +9,14 @@ on:
       - "overrides/**"
       - "zensical.toml"
       - "src/sarif.rs"
-      - "scripts/**"
+      - "scripts/check-site-rules.py"
+      - "scripts/test_check_site_rules.py"
       - ".github/workflows/docs-ci.yml"
       - ".github/workflows/docs.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

@@ -10,7 +10,8 @@ on:
       - "overrides/**"
       - "zensical.toml"
       - "src/sarif.rs"
-      - "scripts/**"
+      - "scripts/check-site-rules.py"
+      - "scripts/test_check_site_rules.py"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
