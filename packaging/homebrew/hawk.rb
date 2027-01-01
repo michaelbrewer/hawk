@@ -1,30 +1,36 @@
 # typed: false
 # frozen_string_literal: true
 
-# Homebrew formula for Hawk (checksums verified against v0.2.0 SHA256SUMS.txt).
+# Homebrew formula template for Hawk.
+# Replace each PLACEHOLDER_SHA256_* value with the matching digest from
+# SHA256SUMS.txt on the v0.3.0 GitHub Release before publishing to a tap.
 class Hawk < Formula
   desc "Multi-language guardrail CLI for AI coding agents"
   homepage "https://michaelbrewer.github.io/hawk/"
-  version "0.2.0"
+  version "0.3.0"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/michaelbrewer/hawk/releases/download/v#{version}/hawk-aarch64-apple-darwin.tar.gz"
-      sha256 "35e5a1675b08c1a05379ca4172599d0ef9895db560b8e41893ce686c6c135f2e"
+      # Replace with SHA-256 of hawk-aarch64-apple-darwin.tar.gz from SHA256SUMS.txt
+      sha256 "PLACEHOLDER_SHA256_DARWIN_ARM64"
     elsif Hardware::CPU.intel?
       url "https://github.com/michaelbrewer/hawk/releases/download/v#{version}/hawk-x86_64-apple-darwin.tar.gz"
-      sha256 "c0a2bfd92bdaa0ca7fca7778e4c79f82372870b61e8e0214bf4d0eada247ccf4"
+      # Replace with SHA-256 of hawk-x86_64-apple-darwin.tar.gz from SHA256SUMS.txt
+      sha256 "PLACEHOLDER_SHA256_DARWIN_X86_64"
     end
   end
 
   on_linux do
     if Hardware::CPU.intel? && Hardware::CPU.is_64_bit?
       url "https://github.com/michaelbrewer/hawk/releases/download/v#{version}/hawk-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "4504250cb7230879da39dd12ae0ef2ecd20443e869189d58d8677d046ebdd562"
+      # Replace with SHA-256 of hawk-x86_64-unknown-linux-gnu.tar.gz from SHA256SUMS.txt
+      sha256 "PLACEHOLDER_SHA256_LINUX_X86_64"
     elsif Hardware::CPU.arm? && Hardware::CPU.is_64_bit?
       url "https://github.com/michaelbrewer/hawk/releases/download/v#{version}/hawk-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "8c679d056e2674dcbc026a76fad45b0c899a2446b19f57979c91cf59fee30695"
+      # Replace with SHA-256 of hawk-aarch64-unknown-linux-gnu.tar.gz from SHA256SUMS.txt
+      sha256 "PLACEHOLDER_SHA256_LINUX_ARM64"
     end
   end
 

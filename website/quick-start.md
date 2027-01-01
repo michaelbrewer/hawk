@@ -36,6 +36,10 @@ hawk check --all --dashboard hawk-report.html
 # Canonical JSON or SARIF 2.1.0
 hawk check --format json
 hawk check --base origin/main --format sarif > hawk.sarif
+
+# Focus on builder protections or AI-slop rules on a PR diff
+hawk check --base origin/main --only no-secrets,backend-exposure,agent-config,dependency-review
+hawk check --base origin/main --only type-escape,swallowed-errors,over-mocking,strictness-weakening,unvalidated-parse
 ```
 
 Open `hawk-report.html` in a browser to filter findings and copy Agent Fix Prompts.

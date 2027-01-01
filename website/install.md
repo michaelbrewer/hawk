@@ -5,7 +5,7 @@ description: Install the Hawk CLI from GitHub Releases, Homebrew, or source, the
 
 # Install
 
-Hawk ships as a single native Rust binary for macOS, Linux, and Windows. Current release: **v0.2.0**.
+Hawk ships as a single native Rust binary for macOS, Linux, and Windows. Current release: **v0.3.0**.
 
 ## From GitHub Releases
 
@@ -15,9 +15,9 @@ Linux x86_64 example:
 
 ```bash
 curl -fsSL -o hawk-x86_64-unknown-linux-gnu.tar.gz \
-  https://github.com/michaelbrewer/hawk/releases/download/v0.2.0/hawk-x86_64-unknown-linux-gnu.tar.gz
+  https://github.com/michaelbrewer/hawk/releases/download/v0.3.0/hawk-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSL -o SHA256SUMS.txt \
-  https://github.com/michaelbrewer/hawk/releases/download/v0.2.0/SHA256SUMS.txt
+  https://github.com/michaelbrewer/hawk/releases/download/v0.3.0/SHA256SUMS.txt
 grep ' hawk-x86_64-unknown-linux-gnu.tar.gz$' SHA256SUMS.txt | sha256sum -c -
 tar -xzf hawk-x86_64-unknown-linux-gnu.tar.gz
 install -m 755 hawk "$HOME/.local/bin/hawk"
@@ -39,7 +39,7 @@ hawk --version
 
 ## Homebrew
 
-The formula in [`packaging/homebrew/hawk.rb`](https://github.com/michaelbrewer/hawk/blob/main/packaging/homebrew/hawk.rb) pins the v0.2.0 release archives and `SHA256SUMS.txt` hashes.
+The formula in [`packaging/homebrew/hawk.rb`](https://github.com/michaelbrewer/hawk/blob/main/packaging/homebrew/hawk.rb) pins the v0.3.0 release archives and `SHA256SUMS.txt` hashes.
 
 ## Confirm the install
 

@@ -44,3 +44,12 @@ DEMO_SCRIPT="$BATS_TEST_DIRNAME/demo.sh"
   [ "$status" -ne 0 ]
   [[ "$output" == *"unknown option"* ]]
 }
+
+@test "demo script honors HAWK_BIN override" {
+  local stub="$BATS_TEST_TMPDIR/fake-hawk"
+  printf '#!/usr/bin/env bash\nif [ "$1" = "--version" ]; then echo "hawk 0.3.0-stub"; exit 0; fi\nexit 0\n' > "$stub"
+  chmod +x "$stub"
+  run env HAWK_BIN="$stub" bash "$DEMO_SCRIPT" --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Usage: scripts/demo.sh"* ]]
+}

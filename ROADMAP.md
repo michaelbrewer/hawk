@@ -21,10 +21,13 @@ See [CHANGELOG.md](CHANGELOG.md) for shipped release details, [CONTRIBUTING.md](
 - **Optional AST feature seam (`--features ast`):** Cargo feature gate declared with zero default C/C++ dependencies ([ADR 0003](docs/adr/0003-lexical-scanner-before-tree-sitter.md), [ADR 0006](docs/adr/0006-optional-ast-feature-gate.md)).
 - **Rule signal-to-noise tuning:** HAWK001–HAWK006 false-positive reductions on mainstream frameworks, with regression tests.
 
-## In Progress (`v0.3` — trustworthy checks on real PRs)
+## Shipped (`v0.3`)
 
-- **HAWK001–HAWK006 signal on popular stacks:** renamed tests, cross-file assertion helpers, Cypress/Go examples, cross-language and workspace coverage, generated manifests, k6 scripts, Next.js/React/library dead-code noise, `node:assert` hints, and `*.test.sql` pgTAP files.
-- **Agent hook verification:** Grok Terminal UI rules path and PreToolUse enforcement, plus live checks of other hosts where the environment allows.
+- **HAWK001–HAWK006 signal on popular stacks:** renamed/retitled tests, cross-file assertion helpers, Cypress/AVA/Go examples, cross-language and workspace coverage, generated manifests, k6 scripts, Next.js/React/library dead-code noise, `node:assert` hints, `*.test.sql` pgTAP files, and Grok Terminal UI PreToolUse enforcement.
+- **Builder protections (`HAWK007`, `HAWK011`–`HAWK013`, `hawk hook-pretool`):** broader SaaS/AI/Supabase secret detection (including committed `.claude/`/`.cursor/`/`.vscode/` configs & `.jsonl` transcripts), backend exposure checks (public secret env vars, client `service_role`, missing/disabled RLS, open Firebase rules), diff-aware agent config review (`HAWK012`), offline dependency typosquats (`HAWK013`), and destructive-command pre-tool hooks across 6 hosts (`ask` on Claude Code, Cursor, Copilot; `deny` on Grok, Codex, Gemini) with HEAD-verified `[pretool].allow` opt-outs.
+- **Python test integrity & analyzer diffs (`HAWK014`–`HAWK018`):** Python test inventory diffs, pytest/coverage/conftest settings tampering, test special-casing detection, diff-scoped `ruff`/`ty`/`pyright`/`mypy`/`bandit`/`vulture` findings, and newly added `# noqa`/`# type: ignore` suppressions ([ADR 0008](docs/adr/0008-python-integrity-inventory-and-external-analyzers.md)).
+- **AI-slop guardrails (`HAWK020`–`HAWK025`) & 17 plugin presets:** diff-scoped warning checks for type escapes, swallowed errors, over-mocking, opt-in `diff-size` (`max_diff_lines = 800`), compiler strictness weakening, and unvalidated TypeScript boundary parses, plus `knip` and isolated-temp-dir `jscpd` SARIF presets.
+- **Zensical documentation site:** dedicated multi-page site (`website/*.md`) with strict CI rule-parity verification, custom SVG logo, and `v0.3.0` social preview.
 
 ## Planned (after `v0.3` & Commercial Hawk Cloud)
 

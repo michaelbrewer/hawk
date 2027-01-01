@@ -5,7 +5,7 @@
 [project]
 site_name = "Hawk"
 site_url = "https://michaelbrewer.github.io/hawk/"
-site_description = "Deterministic local guardrails HAWK001–HAWK018 + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP."
+site_description = "Deterministic local guardrails HAWK001–HAWK018 and HAWK020–HAWK025 + Agent Fix Prompts across 16 languages, builder secret/backend protections, destructive-command hooks, AI-slop checks, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP."
 site_author = "Hawk"
 copyright = "Hawk · MIT License"
 docs_dir = "website"

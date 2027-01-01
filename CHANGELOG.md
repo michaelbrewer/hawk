@@ -6,7 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
 ### Added
+- **Documentation site:** migrated the live documentation site to Zensical (`website/*.md`, `zensical.toml`, strict CI rule-parity checks, custom SVG emblem, and updated `v0.3.0` social preview).
 - **AI-slop guardrails (`HAWK020`–`HAWK025`)**, defaulting to warnings and scoped to newly added diff lines unless `--all` is set (same-PR `hawk:ignore` comments cannot hide `HAWK020`–`HAWK025` when promoted to `error`):
   - `HAWK020` (`type-escape`): `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, and language equivalents. Skips Python `# type: ignore` / `# noqa` (handled by `HAWK018`).
   - `HAWK021` (`swallowed-errors`): empty catch blocks, `except: pass`, and unambiguous ignored Go errors, unless a nearby comment explains the swallow.

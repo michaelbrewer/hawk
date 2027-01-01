@@ -1,5 +1,5 @@
 name: "Hawk Guardrails"
-description: "Fast, zero-config Rust guardrails for AI coding agents (HAWK001-HAWK018) with optional SARIF upload."
+description: "Fast, zero-config Rust guardrails for AI coding agents (HAWK001-HAWK018, HAWK020-HAWK025) with optional SARIF upload."
 branding:
   icon: "shield"
   color: "orange"
@@ -18,7 +18,7 @@ inputs:
     required: false
     default: ""
   version:
-    description: "Hawk release tag to download (for example `v0.2.0`), or `latest`."
+    description: "Hawk release tag to download (for example `v0.3.0`), or `latest`."
     required: false
     default: "latest"
   upload-sarif:

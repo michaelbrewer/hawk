@@ -46,7 +46,9 @@ done
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-if command -v hawk >/dev/null 2>&1; then
+if [ -n "${HAWK_BIN:-}" ] && [ -x "$HAWK_BIN" ]; then
+  :
+elif command -v hawk >/dev/null 2>&1; then
   HAWK_BIN="$(command -v hawk)"
 elif [ -x "$REPO_ROOT/target/release/hawk" ]; then
   HAWK_BIN="$REPO_ROOT/target/release/hawk"
