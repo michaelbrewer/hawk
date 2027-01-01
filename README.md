@@ -199,7 +199,7 @@ Drop Keenrule into any GitHub Actions workflow using the included [`action.yml`]
 
 ```yaml
 - name: Run Keenrule PR Guardrails
-  uses: michaelbrewer/keenrule@<40-char-v0.6.0-commit-sha> # v0.6.0
+  uses: michaelbrewer/keenrule@7b3d392e59d1c9c0b883918781a093e561836869 # v0.6.0
   with:
     upload-sarif: true
 ```
