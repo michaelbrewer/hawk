@@ -2346,3 +2346,75 @@ variable "escaped_key" {{
     );
 }
 
+#[test]
+fn review_prompt_cli_emits_diff_findings_and_unjudged_areas() {
+    let repo = TempRepo::new("review_prompt_cli");
+    repo.write("src/index.ts", "export function main() { return 1; }\n");
+    repo.write(
+        "src/index.test.ts",
+        "test('main works', () => { expect(1).toBe(1); });\n",
+    );
+    repo.commit("init");
+
+    // Deliberate HAWK001 finding: new prod file without accompanying test.
+    repo.write(
+        "src/calc.ts",
+        "export function sum(a: number, b: number): number { return a + b; }\n",
+    );
+
+    let out = Command::new(hawk_bin())
+        .current_dir(&repo.dir)
+        .args(["review-prompt", "--base", "HEAD", "--no-cache"])
+        .output()
+        .expect("failed to execute hawk review-prompt");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "review-prompt must exit 0 even when findings exist: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("# Cross-Model Review Request"), "{stdout}");
+    assert!(stdout.contains("## Diff Summary"), "{stdout}");
+    assert!(stdout.contains("`A` `src/calc.ts`"), "{stdout}");
+    assert!(
+        stdout.contains("## Hawk Findings & Agent Fix Prompts"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("HAWK001"), "{stdout}");
+    assert!(
+        stdout.contains("**Fix prompt:** Add or update tests covering your changes in 'src/calc.ts'."),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("## Areas Static Checks Could Not Judge"),
+        "{stdout}"
+    );
+
+    let out_file = repo.dir.join("review-prompt.md");
+    let file_out = Command::new(hawk_bin())
+        .current_dir(&repo.dir)
+        .args([
+            "review-prompt",
+            "--base",
+            "HEAD",
+            "--no-cache",
+            "--output",
+            out_file.to_str().unwrap(),
+        ])
+        .output()
+        .expect("failed to execute hawk review-prompt --output");
+    assert_eq!(
+        file_out.status.code(),
+        Some(0),
+        "review-prompt --output must exit 0: stderr={}",
+        String::from_utf8_lossy(&file_out.stderr)
+    );
+    assert!(
+        file_out.stdout.is_empty(),
+        "stdout should be empty when --output is set"
+    );
+    let written = fs::read_to_string(&out_file).expect("review-prompt.md should be written");
+    assert_eq!(written, stdout.as_ref());
+}
+

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -123,6 +123,41 @@ pub fn changed_files(root: &Path, base: &str, staged: bool) -> Result<Vec<FileCh
     }
 
     Ok(changes)
+}
+
+/// Returns line additions/deletions keyed by git-root-relative path (forward slashes),
+/// preserving lockfiles, binaries (`(None, None)`), and rename targets.
+pub fn diff_numstat_all(
+    root: &Path,
+    base: &str,
+    staged: bool,
+) -> HashMap<String, (Option<usize>, Option<usize>)> {
+    let has_base = has_ref(root, base);
+    if !has_base && !staged {
+        return HashMap::new();
+    }
+
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(root)
+        .args(["-c", "core.quotepath=false", "diff", "--numstat", "-M", "-z"]);
+    if staged {
+        cmd.arg("--cached");
+    }
+    if has_base {
+        cmd.arg(base);
+    } else {
+        cmd.arg("--root");
+    }
+
+    let Ok(out) = cmd.output() else {
+        return HashMap::new();
+    };
+    if !out.status.success() {
+        return HashMap::new();
+    }
+
+    parse_numstat_z(&out.stdout)
 }
 
 pub fn file_at_ref(root: &Path, git_ref: &str, rel_path: &str) -> Option<String> {
@@ -274,6 +309,51 @@ fn read_lines_with_numbers(path: &Path) -> Vec<(usize, String)> {
     fs::read_to_string(path)
         .map(|s| numbered_lines(&s))
         .unwrap_or_default()
+}
+
+fn parse_numstat_z(raw: &[u8]) -> HashMap<String, (Option<usize>, Option<usize>)> {
+    let mut stats = HashMap::new();
+    let mut iter = raw.split(|&b| b == 0);
+
+    while let Some(rec) = iter.next() {
+        if rec.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(rec);
+        let mut parts = text.splitn(3, '\t');
+        let (Some(added_s), Some(deleted_s), Some(path_s)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+
+        // Rename entries under `-M -z` emit `<add>\t<del>\t\0<old_path>\0<new_path>\0`.
+        let path = if path_s.is_empty() {
+            let _old = iter.next();
+            let Some(new_raw) = iter.next() else {
+                break;
+            };
+            String::from_utf8_lossy(new_raw).replace('\\', "/")
+        } else {
+            path_s.replace('\\', "/")
+        };
+        if path.is_empty() {
+            continue;
+        }
+
+        let counts = if added_s == "-" || deleted_s == "-" {
+            (None, None)
+        } else {
+            let (Ok(added), Ok(deleted)) = (added_s.parse::<usize>(), deleted_s.parse::<usize>())
+            else {
+                continue;
+            };
+            (Some(added), Some(deleted))
+        };
+        stats.insert(path, counts);
+    }
+
+    stats
 }
 
 fn parse_name_status(stdout: &str) -> Vec<FileChange> {
@@ -473,5 +553,103 @@ index 1111111..2222222 100644
         );
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn parses_numstat_z_normal_renames_binary_and_spaces() {
+        let raw = b"12\t3\tsrc/lib.rs\x00\
+            5\t2\t\x00src/old name.rs\x00src/new name.rs\x00\
+            0\t0\t\x00a.rs\x00b.rs\x00\
+            -\t-\tassets/logo.png\x00\
+            -\t-\t\x00assets/old.png\x00assets/new.png\x00\
+            1\t0\tdir with spaces/my file.txt\x00\
+            4\t1\tCargo.lock\x00\
+            2\t1\tdir/a\tb.txt\x00";
+
+        let parsed = parse_numstat_z(raw);
+        assert_eq!(parsed.get("src/lib.rs"), Some(&(Some(12), Some(3))));
+        assert_eq!(parsed.get("src/new name.rs"), Some(&(Some(5), Some(2))));
+        assert!(!parsed.contains_key("src/old name.rs"));
+        assert_eq!(parsed.get("b.rs"), Some(&(Some(0), Some(0))));
+        assert!(!parsed.contains_key("a.rs"));
+        assert_eq!(parsed.get("assets/logo.png"), Some(&(None, None)));
+        assert_eq!(parsed.get("assets/new.png"), Some(&(None, None)));
+        assert!(!parsed.contains_key("assets/old.png"));
+        assert_eq!(
+            parsed.get("dir with spaces/my file.txt"),
+            Some(&(Some(1), Some(0)))
+        );
+        assert_eq!(parsed.get("Cargo.lock"), Some(&(Some(4), Some(1))));
+        assert_eq!(parsed.get("dir/a\tb.txt"), Some(&(Some(2), Some(1))));
+        assert_eq!(parsed.len(), 8);
+    }
+
+    #[test]
+    fn parses_numstat_z_ignores_empty_and_truncated_entries() {
+        let raw = b"\x00bad\x00abc\tdef\tsrc/x.rs\x003\t1\t\x00only_old.rs";
+        let parsed = parse_numstat_z(raw);
+        assert!(parsed.is_empty());
+    }
+
+    #[test]
+    fn diff_numstat_all_handles_real_repo_and_non_git_dir() {
+        let base = std::env::temp_dir().join(format!("hawk-git-numstat-{}", std::process::id()));
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let _guard = Cleanup(base.clone());
+
+        assert!(diff_numstat_all(&base, "HEAD", false).is_empty());
+
+        let run = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&base)
+                .args(args)
+                .output()
+                .expect("git must be installed");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "test@hawk.dev"]);
+        run(&["config", "user.name", "Hawk Test"]);
+        fs::write(base.join("old name.rs"), "fn a() {}\nfn b() {}\n").unwrap();
+        fs::write(base.join("Cargo.lock"), "v1\n").unwrap();
+        run(&["add", "-A"]);
+
+        // Unborn HEAD + --staged must read index line counts even if disk diverges.
+        fs::write(base.join("Cargo.lock"), "v1\nv2\nv3\n").unwrap();
+        let unborn_staged = diff_numstat_all(&base, "HEAD", true);
+        assert_eq!(unborn_staged.get("old name.rs"), Some(&(Some(2), Some(0))));
+        assert_eq!(unborn_staged.get("Cargo.lock"), Some(&(Some(1), Some(0))));
+        fs::write(base.join("Cargo.lock"), "v1\n").unwrap();
+
+        run(&["commit", "-q", "-m", "init"]);
+
+        run(&["mv", "old name.rs", "new name.rs"]);
+        fs::write(base.join("Cargo.lock"), "v1\nv2\n").unwrap();
+        fs::write(base.join("blob.bin"), [0u8, 1, 2, 3]).unwrap();
+        run(&["add", "blob.bin"]);
+
+        let staged = diff_numstat_all(&base, "HEAD", true);
+        assert_eq!(staged.get("new name.rs"), Some(&(Some(0), Some(0))));
+        assert_eq!(staged.get("blob.bin"), Some(&(None, None)));
+        assert!(!staged.contains_key("Cargo.lock"));
+
+        let working = diff_numstat_all(&base, "HEAD", false);
+        assert_eq!(working.get("new name.rs"), Some(&(Some(0), Some(0))));
+        assert_eq!(working.get("Cargo.lock"), Some(&(Some(1), Some(0))));
+        assert_eq!(working.get("blob.bin"), Some(&(None, None)));
     }
 }
