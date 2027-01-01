@@ -36,6 +36,8 @@ class HawkFormulaTest < Minitest::Test
   def test_formula_metadata_and_brew_test_block
     assert_includes @formula, 'license "MIT"'
     assert_includes @formula, 'bin.install "hawk"'
+    refute_includes @formula, "PLACEHOLDER_SHA256"
+    assert_equal 4, @formula.scan(/sha256 "[0-9a-f]{64}"/).length
     assert_match(/test do\s+assert_match version\.to_s, shell_output\("#\{bin\}\/hawk --version"\)\s+end/, @formula)
   end
 end

@@ -61,7 +61,7 @@ All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-f
 
 ```yaml
 - name: Run Hawk PR Guardrails
-  uses: michaelbrewer/hawk@443b8dd095bb3d12f30d302724da7b125cfe377c # v0.3.0
+  uses: michaelbrewer/hawk@d3945e1b229b71c03d4528d50f8347609f3497b8 # v0.4.0
   with:
     upload-sarif: true
 ```
