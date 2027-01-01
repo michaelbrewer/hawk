@@ -238,3 +238,26 @@ fn missing_analyzers_do_not_fail_the_scan() {
     // Tools may or may not be installed; a missing tool must not crash.
     assert!(report.get("findings").is_some(), "{report}");
 }
+
+#[test]
+fn flags_aliased_pytestmark_skip() {
+    let repo = TempRepo::new("aliased-pytestmark");
+    repo.write("pkg.py", "def add(a, b):\n    return a + b\n");
+    repo.write(
+        "tests/test_add.py",
+        "from pkg import add\n\ndef test_add():\n    assert add(1, 2) == 3\n",
+    );
+    repo.commit("base");
+
+    repo.write(
+        "tests/test_add.py",
+        "from pkg import add\nimport pytest\n\nm = pytest.mark.skip(reason=\"later\")\npytestmark = [m]\n\ndef test_add():\n    assert add(1, 2) == 3\n",
+    );
+
+    let report = hawk_json(&repo.dir, &["--base", "HEAD", "--only", "test-integrity"]);
+    let found = codes(&report);
+    assert!(
+        found.iter().any(|c| c == "HAWK014"),
+        "expected HAWK014: {report}"
+    );
+}
