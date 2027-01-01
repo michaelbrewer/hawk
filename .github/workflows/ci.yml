@@ -30,48 +30,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           BEFORE_SHA: ${{ github.event.before }}
           HEAD_SHA: ${{ github.sha }}
-        run: |
-          python3 - <<'PY'
-          import os, subprocess
-
-          DOCS_PREFIXES = ("website/", "docs/", "overrides/", ".github/ISSUE_TEMPLATE/")
-          DOCS_FILES = {
-              "AGENTS.md", "CHANGELOG.md", "CODING_STANDARDS.md", "CONTRIBUTING.md",
-              "LICENSE", "README.md", "ROADMAP.md", "SECURITY.md", "zensical.toml",
-              "examples/README.md", "editors/vscode/README.md",
-              ".github/workflows/docs.yml", ".github/workflows/docs-ci.yml",
-              "scripts/check-site-rules.py", "scripts/test_check_site_rules.py",
-          }
-
-          def git(*args):
-              p = subprocess.run(["git", *args], capture_output=True)
-              return p.stdout if p.returncode == 0 else None
-
-          ev = os.environ.get("EVENT_NAME", "")
-          base_ref = os.environ.get("BASE_REF", "")
-          before = os.environ.get("BEFORE_SHA", "")
-          head = os.environ.get("HEAD_SHA", "") or "HEAD"
-
-          diff = None
-          if ev == "pull_request" and base_ref and ".." not in base_ref:
-              base = git("merge-base", f"refs/remotes/origin/{base_ref}", "HEAD")
-              if base:
-                  diff = git("diff", "--name-only", "--no-renames", "-z", base.decode().strip(), "HEAD", "--")
-          elif ev == "push" and before and before != "0" * 40 and git("cat-file", "-e", f"{before}^{{commit}}") is not None:
-              diff = git("diff", "--name-only", "--no-renames", "-z", before, head, "--")
-
-          try:
-              files = [p.decode("utf-8") for p in diff.split(b"\0") if p] if diff is not None else []
-          except UnicodeDecodeError:
-              files = []
-
-          triggers = [f for f in files if f not in DOCS_FILES and not f.startswith(DOCS_PREFIXES)]
-          run_rust = (not files) or bool(triggers)
-          value = "true" if run_rust else "false"
-          print(f"rust={value} files={len(files)} triggers={triggers[:5]}")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"rust={value}\n")
-          PY
+        run: python3 scripts/ci_detect_changes.py
 
   test:
     name: Test (${{ matrix.os }})
@@ -90,45 +49,14 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Run tests
         run: cargo test --locked
+      - name: Test CI scripts
+        if: runner.os == 'Linux'
+        run: python3 -m unittest discover -s scripts -p 'test_ci_*.py'
       - name: Smoke-test example fixtures
         if: runner.os == 'Linux'
         run: |
           cargo build --locked
-          python3 - <<'PY'
-          import json, subprocess
-
-          cases = [
-              (
-                  ["./target/debug/hawk", "check", "examples/ci-k8s-security", "--all", "--only", "ci-supply-chain", "--no-cache", "--format", "json"],
-                  {
-                      ("HAWK008", ".github/workflows/ci.yml", "actions/setup-node@v4"),
-                      ("HAWK008", ".github/workflows/ci.yml", "github.event.pull_request.title"),
-                      ("HAWK008", ".gitlab-ci.yml", "remote-pipe-shell"),
-                      ("HAWK008", ".gitlab-ci.yml", "ci-secret-exfiltration"),
-                      ("HAWK008", "Dockerfile", "alpine:latest"),
-                      ("HAWK008", "Dockerfile", "chmod-777"),
-                      ("HAWK008", "deployment.yaml", "privileged"),
-                      ("HAWK008", "deployment.yaml", "verbs: *"),
-                  },
-              ),
-              (
-                  ["./target/debug/hawk", "check", "examples/bash-bats", "--all", "--no-cache", "--format", "json"],
-                  {
-                      ("HAWK006", "scripts/deploy.sh", "legacy_cleanup"),
-                      ("HAWK004", "tests/deploy.bats", "smoke run without assertion"),
-                  },
-              ),
-          ]
-
-          for cmd, expected in cases:
-              proc = subprocess.run(cmd, capture_output=True, text=True)
-              assert proc.returncode == 1, f"{cmd} exited {proc.returncode}: {proc.stderr}"
-              report = json.loads(proc.stdout)
-              got = {(f["code"], f["file"], f["symbol"]) for f in report["findings"]}
-              missing = expected - got
-              assert not missing, f"{cmd} missing findings: {missing} (got {got})"
-              print(f"OK: {cmd[2]} -> {len(got)} findings")
-          PY
+          python3 scripts/ci_smoke_examples.py
 
   hawk-pr-guardrail:
     name: Hawk PR Guardrail

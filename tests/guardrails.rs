@@ -554,6 +554,106 @@ fn ci_supply_chain_catches_unpinned_actions_diff_weakening_and_emits_sarif() {
 }
 
 #[test]
+fn ci_supply_chain_flags_inline_script_and_blocks_same_diff_ignore() {
+    let repo = TempRepo::new("ci_inline_script");
+    repo.write(
+        ".github/workflows/ci.yml",
+        concat!(
+            "name: CI\n",
+            "on: [pull_request]\n",
+            "permissions:\n",
+            "  contents: read\n",
+            "jobs:\n",
+            "  check:\n",
+            "    runs-on: ubuntu-latest\n",
+            "    steps:\n",
+            "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n",
+            "      - run: echo ok\n",
+        ),
+    );
+    repo.commit("init clean ci");
+
+    // Inline 10-line Python heredoc in run: must fail HAWK008, and same-diff suppression triggers HAWK010.
+    repo.write(
+        ".github/workflows/ci.yml",
+        concat!(
+            "name: CI\n",
+            "on: [pull_request]\n",
+            "permissions:\n",
+            "  contents: read\n",
+            "jobs:\n",
+            "  check:\n",
+            "    runs-on: ubuntu-latest\n",
+            "    steps:\n",
+            "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n",
+            "      - name: Inline python\n",
+            "        run: | # ",
+            "hawk:",
+            "ignore\n",
+            "          python3 - <<'PY'\n",
+            "          v1 = 1\n",
+            "          v2 = 2\n",
+            "          v3 = 3\n",
+            "          v4 = 4\n",
+            "          v5 = 5\n",
+            "          v6 = 6\n",
+            "          v7 = 7\n",
+            "          v8 = 8\n",
+            "          v9 = 9\n",
+            "          print(v1, v2, v3, v4, v5, v6, v7, v8, v9)\n",
+            "          PY\n",
+        ),
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--no-cache"]);
+    assert_eq!(code, 1, "expected inline script + ignore tamper to fail: {report}");
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK008" && f["symbol"] == "inline-script"),
+        "expected HAWK008 inline-script: {findings:?}"
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|f| f["code"] == "HAWK010" && f["symbol"] == "suppress-sensitive"),
+        "expected HAWK010 suppress-sensitive: {findings:?}"
+    );
+
+    // Extracting the Python code to scripts/ with a unit test passes cleanly.
+    repo.write(
+        "scripts/classify.py",
+        "def classify(items):\n    return [x for x in items if x]\n\nif __name__ == '__main__':\n    print(classify(['a']))\n",
+    );
+    repo.write(
+        "scripts/test_classify.py",
+        "from classify import classify\n\ndef test_classify():\n    assert classify(['a', '']) == ['a']\n",
+    );
+    repo.write(
+        ".github/workflows/ci.yml",
+        concat!(
+            "name: CI\n",
+            "on: [pull_request]\n",
+            "permissions:\n",
+            "  contents: read\n",
+            "jobs:\n",
+            "  check:\n",
+            "    runs-on: ubuntu-latest\n",
+            "    steps:\n",
+            "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n",
+            "      - name: Run standalone script\n",
+            "        run: python3 scripts/classify.py\n",
+        ),
+    );
+    let (clean_code, clean_report) = run_hawk(&repo.dir, &["--no-cache"]);
+    assert_eq!(
+        clean_code, 0,
+        "extracted script with test should pass cleanly: {clean_report}"
+    );
+}
+
+#[test]
 fn tamper_detection_flags_policy_weakening_and_cannot_be_hidden() {
     let repo = TempRepo::new("tamper");
     repo.write(

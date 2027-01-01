@@ -6,6 +6,8 @@ use std::sync::OnceLock;
 
 const RULE_CODE: &str = "HAWK008";
 const CHECK_NAME: &str = "ci-supply-chain";
+const INLINE_INTERPRETER_MIN_LINES: usize = 10;
+const INLINE_SHELL_MIN_LINES: usize = 25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FileKind {
@@ -23,6 +25,10 @@ struct CiRegexes {
     pull_request_target: Regex,
     untrusted_pr_head: Regex,
     run_header: Regex,
+    shell_line: Regex,
+    heredoc_direct: Regex,
+    heredoc_piped: Regex,
+    inline_eval: Regex,
     expr_injection: Regex,
     net_tool: Regex,
     net_curl_wget: Regex,
@@ -61,6 +67,16 @@ fn regexes() -> &'static CiRegexes {
                 r"\bgithub\.(?:event\.pull_request\.head\.(?:sha|ref|repo)|head_ref)\b",
             ),
             run_header: compile(r"^\s*(?:-\s*)?run\s*:\s*(.*)$"),
+            shell_line: compile(r"^\s*(?:-\s*)?shell\s*:\s*(.+)$"),
+            heredoc_direct: compile(
+                r#"(?:^|[;&|(\s])(?:/[\w./-]+/)?(python3?|node|ruby|perl|php)\b[^;&|#]*<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_-]*)['"]?"#,
+            ),
+            heredoc_piped: compile(
+                r#"<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_-]*)['"]?[^#\n]*\|\s*(?:/[\w./-]+/)?(python3?|node|ruby|perl|php)\b"#,
+            ),
+            inline_eval: compile(
+                r#"(?:^|[;&|(\s])(?:/[\w./-]+/)?(?:(python3?|ruby|perl)\b[^;&|#]*\s-[ce]|(node)\b[^;&|#]*\s(?:-[ep]|--eval|--print)|(php)\b[^;&|#]*\s-r)\s+(['"])"#,
+            ),
             expr_injection: compile(
                 r"\$\{\{\s*(?:[^}]*\b)?(github\.event\.(?:issue\.(?:title|body)|pull_request\.(?:title|body)|comment\.body)|github\.head_ref)\b[^}]*\}\}",
             ),
@@ -340,11 +356,319 @@ fn has_remote_pipe_shell(cmd: &str, re: &Regex) -> bool {
     re.find_iter(cmd).any(|m| !m.as_str().contains("&&"))
 }
 
+struct ActiveHeredoc {
+    interpreter: &'static str,
+    delim: String,
+    start_line: usize,
+    code_lines: usize,
+    ignored: bool,
+}
+
+struct ActiveInlineEval {
+    interpreter: &'static str,
+    quote: u8,
+    start_line: usize,
+    code_lines: usize,
+    ignored: bool,
+}
+
+struct InlineScriptHit {
+    interpreter: &'static str,
+    line: usize,
+    code_lines: usize,
+}
+
+struct RunBlockState {
+    header_line: usize,
+    block_indent: usize,
+    ignored: bool,
+    shell: Option<&'static str>,
+    code_lines: usize,
+    slash_comment_lines: usize,
+    heredoc: Option<ActiveHeredoc>,
+    inline_eval: Option<ActiveInlineEval>,
+    embedded_hit: Option<InlineScriptHit>,
+}
+
+impl RunBlockState {
+    fn new(
+        header_line: usize,
+        block_indent: usize,
+        ignored: bool,
+        shell: Option<&'static str>,
+    ) -> Self {
+        Self {
+            header_line,
+            block_indent,
+            ignored,
+            shell,
+            code_lines: 0,
+            slash_comment_lines: 0,
+            heredoc: None,
+            inline_eval: None,
+            embedded_hit: None,
+        }
+    }
+
+    fn push_line(&mut self, line_num: usize, trimmed: &str, ignored: bool, re: &CiRegexes) {
+        if !trimmed.starts_with('#') {
+            self.code_lines += 1;
+            if trimmed.starts_with("//") {
+                self.slash_comment_lines += 1;
+            }
+        }
+
+        if let Some(mut hd) = self.heredoc.take() {
+            if trimmed == hd.delim {
+                if !hd.ignored
+                    && hd.code_lines >= INLINE_INTERPRETER_MIN_LINES
+                    && self.embedded_hit.is_none()
+                {
+                    self.embedded_hit = Some(InlineScriptHit {
+                        interpreter: hd.interpreter,
+                        line: hd.start_line,
+                        code_lines: hd.code_lines,
+                    });
+                }
+            } else {
+                if !is_inline_comment(hd.interpreter, trimmed) {
+                    hd.code_lines += 1;
+                }
+                self.heredoc = Some(hd);
+            }
+            return;
+        }
+
+        if let Some(mut ev) = self.inline_eval.take() {
+            if let Some(close_pos) = find_closing_quote(trimmed, ev.quote) {
+                let before = trimmed[..close_pos].trim();
+                if !before.is_empty() && !is_inline_comment(ev.interpreter, before) {
+                    ev.code_lines += 1;
+                }
+                if !ev.ignored
+                    && ev.code_lines >= INLINE_INTERPRETER_MIN_LINES
+                    && self.embedded_hit.is_none()
+                {
+                    self.embedded_hit = Some(InlineScriptHit {
+                        interpreter: ev.interpreter,
+                        line: ev.start_line,
+                        code_lines: ev.code_lines,
+                    });
+                }
+            } else {
+                if !is_inline_comment(ev.interpreter, trimmed) {
+                    ev.code_lines += 1;
+                }
+                self.inline_eval = Some(ev);
+            }
+            return;
+        }
+
+        if trimmed.starts_with('#') {
+            return;
+        }
+
+        if let Some((interpreter, delim)) = match_heredoc_interpreter(trimmed, re) {
+            self.heredoc = Some(ActiveHeredoc {
+                interpreter,
+                delim,
+                start_line: line_num,
+                code_lines: 0,
+                ignored: self.ignored || ignored,
+            });
+        } else if let Some((interpreter, quote, rest_has_code)) =
+            match_multiline_inline_eval(trimmed, re)
+        {
+            self.inline_eval = Some(ActiveInlineEval {
+                interpreter,
+                quote,
+                start_line: line_num,
+                code_lines: usize::from(rest_has_code),
+                ignored: self.ignored || ignored,
+            });
+        }
+    }
+
+    fn finish(mut self, rel_path: &str, findings: &mut Vec<Finding>) {
+        if self.embedded_hit.is_none() {
+            if let Some(hd) = self.heredoc.take()
+                && !hd.ignored
+                && hd.code_lines >= INLINE_INTERPRETER_MIN_LINES
+            {
+                self.embedded_hit = Some(InlineScriptHit {
+                    interpreter: hd.interpreter,
+                    line: hd.start_line,
+                    code_lines: hd.code_lines,
+                });
+            } else if let Some(ev) = self.inline_eval.take()
+                && !ev.ignored
+                && ev.code_lines >= INLINE_INTERPRETER_MIN_LINES
+            {
+                self.embedded_hit = Some(InlineScriptHit {
+                    interpreter: ev.interpreter,
+                    line: ev.start_line,
+                    code_lines: ev.code_lines,
+                });
+            }
+        }
+
+        if !self.ignored
+            && let Some(interp) = self.shell
+        {
+            let lines = match interp {
+                "node" | "php" => self.code_lines.saturating_sub(self.slash_comment_lines),
+                _ => self.code_lines,
+            };
+            if lines >= INLINE_INTERPRETER_MIN_LINES {
+                findings.push(inline_script_finding(
+                    rel_path,
+                    self.header_line,
+                    Some(interp),
+                    lines,
+                ));
+                return;
+            }
+        }
+
+        if let Some(hit) = self.embedded_hit {
+            findings.push(inline_script_finding(
+                rel_path,
+                hit.line,
+                Some(hit.interpreter),
+                hit.code_lines,
+            ));
+        } else if !self.ignored && self.code_lines >= INLINE_SHELL_MIN_LINES {
+            findings.push(inline_script_finding(
+                rel_path,
+                self.header_line,
+                None,
+                self.code_lines,
+            ));
+        }
+    }
+}
+
+fn normalize_inline_interpreter(token: &str) -> Option<&'static str> {
+    let base = token
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(token)
+        .to_ascii_lowercase();
+    match base.as_str() {
+        "python" => Some("python"),
+        "python3" => Some("python3"),
+        "node" => Some("node"),
+        "ruby" => Some("ruby"),
+        "perl" => Some("perl"),
+        "php" => Some("php"),
+        _ => None,
+    }
+}
+
+fn inline_shell_interpreter(val: &str) -> Option<&'static str> {
+    let first = val.split_whitespace().next()?;
+    normalize_inline_interpreter(strip_quotes(first))
+}
+
+fn is_inline_comment(interpreter: &str, trimmed: &str) -> bool {
+    match interpreter {
+        "node" => trimmed.starts_with("//"),
+        "php" => trimmed.starts_with("//") || trimmed.starts_with('#'),
+        _ => trimmed.starts_with('#'),
+    }
+}
+
+fn find_closing_quote(s: &str, quote: u8) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if quote == b'"' && bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == quote {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn match_heredoc_interpreter(trimmed: &str, re: &CiRegexes) -> Option<(&'static str, String)> {
+    if let Some(caps) = re.heredoc_direct.captures(trimmed) {
+        let interp = normalize_inline_interpreter(&caps[1])?;
+        return Some((interp, caps[2].to_string()));
+    }
+    if let Some(caps) = re.heredoc_piped.captures(trimmed) {
+        let interp = normalize_inline_interpreter(&caps[2])?;
+        return Some((interp, caps[1].to_string()));
+    }
+    None
+}
+
+fn match_multiline_inline_eval(trimmed: &str, re: &CiRegexes) -> Option<(&'static str, u8, bool)> {
+    let caps = re.inline_eval.captures(trimmed)?;
+    let interp_tok = caps
+        .get(1)
+        .or_else(|| caps.get(2))
+        .or_else(|| caps.get(3))?
+        .as_str();
+    let interp = normalize_inline_interpreter(interp_tok)?;
+    let quote_match = caps.get(4)?;
+    let quote = quote_match.as_str().as_bytes()[0];
+    let rest = &trimmed[quote_match.end()..];
+    if find_closing_quote(rest, quote).is_some() {
+        return None;
+    }
+    let rest_trimmed = rest.trim();
+    let rest_has_code = !rest_trimmed.is_empty() && !is_inline_comment(interp, rest_trimmed);
+    Some((interp, quote, rest_has_code))
+}
+
+fn inline_script_finding(
+    rel_path: &str,
+    line: usize,
+    interpreter: Option<&str>,
+    code_lines: usize,
+) -> Finding {
+    let (message, fix) = match interpreter {
+        Some(interp) => {
+            let ext = match interp {
+                "python" | "python3" => "py",
+                "node" => "mjs",
+                "ruby" => "rb",
+                "perl" => "pl",
+                "php" => "php",
+                _ => "sh",
+            };
+            (
+                format!(
+                    "Inline `{interp}` script ({code_lines} lines) inside `run:` at {rel_path}:{line} bypasses code and test guardrails"
+                ),
+                format!(
+                    "Extract this inline `{interp}` script into a standalone file (e.g. `scripts/<name>.{ext}`), invoke it from `run:`, and add matching tests so Hawk's language, dead-code, and analyzer checks cover it."
+                ),
+            )
+        }
+        None => (
+            format!(
+                "Large inline shell script ({code_lines} lines) inside `run:` at {rel_path}:{line} bypasses code and test guardrails"
+            ),
+            "Extract this multi-line shell logic into a standalone script (e.g. `scripts/<name>.sh`), invoke it from `run:`, and add matching tests so Hawk's language and dead-code checks cover it."
+                .to_string(),
+        ),
+    };
+    finding("github-actions", rel_path, line, "inline-script", message, fix)
+}
+
 fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
     let re = regexes();
     let lang = "github-actions";
     let mut findings = Vec::new();
-    let mut run_block_indent: Option<usize> = None;
+    let mut active_run: Option<RunBlockState> = None;
+    let mut finished_run: Option<RunBlockState> = None;
+    let mut step_item_indent: Option<usize> = None;
+    let mut step_shell: Option<&'static str> = None;
     let mut in_on_block = false;
     let mut pr_target_line: Option<usize> = None;
     let mut untrusted_head_lines: Vec<(usize, String)> = Vec::new();
@@ -354,11 +678,12 @@ fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
         let ignored = raw.contains("hawk:ignore");
         let indent = leading_spaces(raw);
 
-        if let Some(block_indent) = run_block_indent {
+        if let Some(mut run) = active_run.take() {
             if raw.trim().is_empty() {
+                active_run = Some(run);
                 continue;
             }
-            if indent > block_indent {
+            if indent > run.block_indent {
                 let trimmed = raw.trim();
                 if !ignored && !trimmed.starts_with('#') {
                     check_gha_run_line(rel_path, line_num, trimmed, re, &mut findings);
@@ -366,15 +691,28 @@ fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
                         untrusted_head_lines.push((line_num, m.as_str().to_string()));
                     }
                 }
+                run.push_line(line_num, trimmed, ignored, re);
+                active_run = Some(run);
                 continue;
             }
-            run_block_indent = None;
+            if let Some(prev) = finished_run.replace(run) {
+                prev.finish(rel_path, &mut findings);
+            }
         }
 
         let code = strip_yaml_comment(raw);
         let trimmed = code.trim();
         if trimmed.is_empty() {
             continue;
+        }
+
+        let starts_list_item = trimmed == "-" || trimmed.starts_with("- ");
+        if starts_list_item || step_item_indent.is_some_and(|si| indent <= si) {
+            if let Some(prev) = finished_run.take() {
+                prev.finish(rel_path, &mut findings);
+            }
+            step_shell = None;
+            step_item_indent = starts_list_item.then_some(indent);
         }
 
         if in_on_block && indent == 0 && !trimmed.starts_with('-') {
@@ -406,10 +744,24 @@ fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
             continue;
         }
 
+        if step_item_indent.is_some()
+            && let Some(caps) = re.shell_line.captures(code)
+        {
+            let interp = inline_shell_interpreter(strip_quotes(&caps[1]));
+            step_shell = interp;
+            if let Some(run) = finished_run.as_mut() {
+                run.shell = interp;
+            }
+            continue;
+        }
+
         if let Some(caps) = re.run_header.captures(code) {
             let rhs = caps[1].trim();
             if rhs.is_empty() || is_yaml_block_scalar(rhs) {
-                run_block_indent = Some(indent);
+                if let Some(prev) = finished_run.take() {
+                    prev.finish(rel_path, &mut findings);
+                }
+                active_run = Some(RunBlockState::new(line_num, indent, ignored, step_shell));
             } else if !ignored {
                 check_gha_run_line(rel_path, line_num, rhs, re, &mut findings);
                 if let Some(m) = re.untrusted_pr_head.find(rhs) {
@@ -459,6 +811,13 @@ fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
         {
             untrusted_head_lines.push((line_num, m.as_str().to_string()));
         }
+    }
+
+    if let Some(run) = active_run.take() {
+        run.finish(rel_path, &mut findings);
+    }
+    if let Some(run) = finished_run.take() {
+        run.finish(rel_path, &mut findings);
     }
 
     if let Some(trigger_line) = pr_target_line {
@@ -1543,5 +1902,214 @@ jobs:
 
         assert!(scan_ci_diff(".github/workflows/ci.yml", old_ci, old_ci).is_empty());
         assert!(scan_ci_diff("src/lib.rs", old_ci, new_ci).is_empty());
+    }
+
+    #[test]
+    fn github_actions_flags_oversized_inline_scripts_and_allows_short_glue() {
+        let short_and_clean = r#"
+name: CI
+on: [push]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: One-liner python
+        run: python3 -c "import json; print(json.dumps({'ok': True}))"
+      - name: Short python heredoc with comments
+        run: |
+          python3 - <<'PY'
+          # comment lines should not push this over the threshold
+          # another comment
+          import os
+          x = 1
+          y = 2
+          z = 3
+          a = 4
+          b = 5
+          c = 6
+          d = 7
+          print(os.name, x, y, z, a, b, c, d)
+          PY
+      - name: Short shell gate (15 code lines)
+        run: |
+          set -eu
+          a=1
+          b=2
+          c=3
+          d=4
+          e=5
+          f=6
+          g=7
+          h=8
+          i=9
+          j=10
+          k=11
+          l=12
+          m=13
+          echo "$a$b$c$d$e$f$g$h$i$j$k$l$m"
+      - name: Ignored heredoc
+        run: | # __HAWK_IGNORE__
+          python3 - <<'PY'
+          v1 = 1
+          v2 = 2
+          v3 = 3
+          v4 = 4
+          v5 = 5
+          v6 = 6
+          v7 = 7
+          v8 = 8
+          v9 = 9
+          v10 = 10
+          PY
+"#
+        .replace("__HAWK_IGNORE__", &format!("{}:ignore", "hawk"));
+        assert!(
+            scan_ci_and_containers(".github/workflows/ci.yml", &short_and_clean).is_empty(),
+            "short/ignored inline snippets should stay quiet"
+        );
+
+        let oversized = r#"
+name: CI
+on: [push]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inline python heredoc (10 code lines)
+        run: |
+          python3 - <<'PY'
+          a = 1
+          b = 2
+          c = 3
+          d = 4
+          e = 5
+          f = 6
+          g = 7
+          h = 8
+          i = 9
+          print(a, b, c, d, e, f, g, h, i)
+          PY
+      - name: Inline shell python (shell before run)
+        shell: python
+        run: |
+          x1 = 1
+          x2 = 2
+          x3 = 3
+          x4 = 4
+          x5 = 5
+          x6 = 6
+          x7 = 7
+          x8 = 8
+          x9 = 9
+          print(x1, x2, x3, x4, x5, x6, x7, x8, x9)
+      - name: Inline shell python (shell after run)
+        run: |
+          y1 = 1
+          y2 = 2
+          y3 = 3
+          y4 = 4
+          y5 = 5
+          y6 = 6
+          y7 = 7
+          y8 = 8
+          y9 = 9
+          print(y1, y2, y3, y4, y5, y6, y7, y8, y9)
+        shell: python3 {0}
+      - name: Multiline node eval
+        run: |
+          node -e "
+            const a = 1;
+            const b = 2;
+            const c = 3;
+            const d = 4;
+            const e = 5;
+            const f = 6;
+            const g = 7;
+            const h = 8;
+            const i = 9;
+            console.log(a, b, c, d, e, f, g, h, i);
+          "
+      - name: Large shell block (25 code lines)
+        run: |
+          s01=1
+          s02=2
+          s03=3
+          s04=4
+          s05=5
+          s06=6
+          s07=7
+          s08=8
+          s09=9
+          s10=10
+          s11=11
+          s12=12
+          s13=13
+          s14=14
+          s15=15
+          s16=16
+          s17=17
+          s18=18
+          s19=19
+          s20=20
+          s21=21
+          s22=22
+          s23=23
+          s24=24
+          echo "$s01$s24"
+"#;
+        let findings = scan_ci_and_containers(".github/workflows/ci.yml", oversized);
+        let symbols: Vec<&str> = findings
+            .iter()
+            .filter_map(|f| f.symbol.as_deref())
+            .collect();
+        assert_eq!(
+            symbols,
+            vec![
+                "inline-script",
+                "inline-script",
+                "inline-script",
+                "inline-script",
+                "inline-script",
+            ],
+            "expected one inline-script finding per oversized run block: {findings:?}"
+        );
+        assert!(findings[0].message.contains("`python3`"));
+        assert!(findings[0].fix.contains("scripts/<name>.py"));
+        assert!(findings[1].message.contains("`python`"));
+        assert!(findings[2].message.contains("`python3`"));
+        assert!(findings[3].message.contains("`node`"));
+        assert!(findings[3].fix.contains("scripts/<name>.mjs"));
+        assert!(findings[4].message.contains("Large inline shell script"));
+        assert!(findings[4].fix.contains("scripts/<name>.sh"));
+    }
+
+    #[test]
+    fn github_actions_still_flags_injection_inside_inline_heredoc() {
+        let workflow = r#"
+name: CI
+on: [pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Risky heredoc
+        run: |
+          python3 - <<'PY'
+          title = "${{ github.event.pull_request.title }}"
+          print(title)
+          PY
+"#;
+        let findings = scan_ci_and_containers(".github/workflows/ci.yml", workflow);
+        let symbols: Vec<&str> = findings
+            .iter()
+            .filter_map(|f| f.symbol.as_deref())
+            .collect();
+        assert_eq!(symbols, vec!["github.event.pull_request.title"]);
     }
 }
