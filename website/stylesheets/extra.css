@@ -108,7 +108,20 @@
 
 .md-logo img,
 .md-nav__button.md-logo img {
-  clip-path: polygon(8% 0, 100% 0, 100% 92%, 92% 100%, 0 100%, 0 8%);
+  height: 1.45rem;
+  width: auto;
+}
+
+/* Keep the homepage header locked on "Hawk" so long SEO titles never overlap on scroll */
+body:has(.hawk-home) .md-header__title--active .md-header__topic:first-child {
+  z-index: 0;
+  pointer-events: auto;
+  opacity: 1;
+  transform: none;
+}
+
+body:has(.hawk-home) .md-header__topic + .md-header__topic {
+  display: none;
 }
 
 /* Landing */
@@ -126,35 +139,64 @@
   color: var(--md-default-fg-color);
 }
 
+.hawk-landing code {
+  font-family: var(--md-code-font-family);
+  font-size: 0.84em;
+  padding: 0.1em 0.38em;
+  border: 1px solid var(--hawk-line);
+  background: var(--md-code-bg-color);
+  color: var(--md-default-fg-color);
+}
+
+.hawk-landing a {
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
 .hawk-wrap {
-  width: min(1120px, calc(100% - 32px));
+  width: min(1140px, calc(100% - 32px));
   margin: 0 auto;
 }
 
 .hawk-hero {
-  padding: 56px 0 28px;
+  padding: 36px 0 24px;
   background:
-    linear-gradient(135deg, rgba(56, 189, 248, 0.12), transparent 42%),
-    linear-gradient(315deg, rgba(99, 102, 241, 0.12), transparent 40%);
+    radial-gradient(620px 380px at 12% 8%, rgba(56, 189, 248, 0.12), transparent 60%),
+    radial-gradient(520px 360px at 88% 85%, rgba(99, 102, 241, 0.11), transparent 60%),
+    linear-gradient(rgba(56, 189, 248, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.03) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
   border-bottom: 1px solid var(--hawk-line);
+}
+
+[data-md-color-scheme="default"] .hawk-hero {
+  background:
+    radial-gradient(620px 380px at 12% 8%, rgba(14, 116, 144, 0.09), transparent 60%),
+    radial-gradient(520px 360px at 88% 85%, rgba(59, 130, 246, 0.08), transparent 60%),
+    linear-gradient(rgba(15, 23, 42, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.035) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
 }
 
 .hawk-hero-grid {
   display: grid;
-  grid-template-columns: 1.05fr 0.95fr;
-  gap: 36px;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  gap: 32px;
   align-items: center;
+}
+
+.hawk-hero-grid > * {
+  min-width: 0;
 }
 
 .hawk-kicker {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 5px 10px;
   border: 1px solid color-mix(in srgb, var(--hawk-cyan) 45%, var(--hawk-line));
   background: color-mix(in srgb, var(--hawk-cyan) 12%, transparent);
   color: var(--md-accent-fg-color);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -162,9 +204,10 @@
 }
 
 .hawk-hero h1 {
-  margin: 16px 0 14px;
-  font-size: clamp(2rem, 4.4vw, 3.25rem);
+  margin: 14px 0 12px;
+  font-size: clamp(2rem, 3.6vw, 2.95rem);
   line-height: 1.08;
+  letter-spacing: -0.035em;
 }
 
 .hawk-hero h1 span {
@@ -176,78 +219,203 @@
 }
 
 .hawk-lead {
-  max-width: 38rem;
+  max-width: 36rem;
+  margin: 0;
   color: var(--hawk-muted);
-  font-size: 1.05rem;
-  line-height: 1.65;
+  font-size: 1rem;
+  line-height: 1.6;
 }
 
 .hawk-cta {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  margin: 22px 0 16px;
+  margin: 20px 0 14px;
 }
 
 .hawk-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 42px;
+  min-height: 40px;
   padding: 0 16px;
   border: 1px solid var(--hawk-line);
   border-radius: 0;
   background: var(--hawk-card);
   color: inherit;
+  font-size: 0.88rem;
   font-weight: 700;
   text-decoration: none;
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+  transition: transform 140ms ease, border-color 140ms ease, background 140ms ease, filter 140ms ease;
+}
+
+.hawk-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--hawk-cyan);
+  background: color-mix(in srgb, var(--hawk-cyan) 10%, var(--hawk-card));
+}
+
+.hawk-btn:focus-visible,
+.hawk-cmd button:focus-visible,
+.hawk-tab:focus-visible {
+  outline: 2px solid var(--hawk-cyan);
+  outline-offset: 2px;
 }
 
 .hawk-btn-primary {
-  background: linear-gradient(135deg, #22d3ee, #3b82f6);
+  background: linear-gradient(135deg, #38bdf8, #22d3ee);
   border-color: transparent;
   color: #041018;
+}
+
+.hawk-btn-primary:hover {
+  background: linear-gradient(135deg, #7dd3fc, #38bdf8);
+  border-color: transparent;
+  color: #041018;
+}
+
+[data-md-color-scheme="default"] .hawk-btn-primary {
+  background: linear-gradient(135deg, #0369a1, #1d4ed8);
+  color: #ffffff;
+}
+
+[data-md-color-scheme="default"] .hawk-btn-primary:hover {
+  background: linear-gradient(135deg, #0284c7, #2563eb);
+  color: #ffffff;
 }
 
 .hawk-cmd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  max-width: 38rem;
-  padding: 10px 12px;
+  gap: 10px;
+  max-width: 36rem;
+  padding: 8px 10px 8px 12px;
   border: 1px solid var(--hawk-line);
   background: var(--hawk-card);
   font-family: var(--md-code-font-family);
-  font-size: 0.82rem;
+  font-size: 0.78rem;
 }
 
-.hawk-cmd span {
-  overflow-wrap: anywhere;
-  white-space: normal;
+.hawk-cmd-scroll {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+
+.hawk-cmd-prompt {
+  color: var(--md-accent-fg-color);
+  font-weight: 700;
+  user-select: none;
 }
 
 .hawk-cmd button {
+  flex-shrink: 0;
   border: 1px solid var(--hawk-line);
   background: transparent;
   color: inherit;
   padding: 4px 10px;
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
 }
 
-.hawk-banner {
-  border: 1px solid var(--hawk-line);
-  background: var(--hawk-card);
-  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px));
+.hawk-cmd button:hover {
+  border-color: var(--hawk-cyan);
+  color: var(--md-accent-fg-color);
+  background: color-mix(in srgb, var(--hawk-cyan) 10%, transparent);
 }
 
-.hawk-banner img {
-  display: block;
-  width: 100%;
-  height: auto;
+/* Live CLI preview in hero */
+.hawk-hero-term {
+  min-width: 0;
+  border: 1px solid #26354d;
+  background: #090d16;
+  color: #d7e2f2;
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.36);
 }
+
+[data-md-color-scheme="default"] .hawk-hero-term {
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16);
+}
+
+.hawk-hero-term-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid #223047;
+  background: #101826;
+  font-family: var(--md-code-font-family);
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.hawk-hero-term-bar .t-dim {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hawk-dots {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.hawk-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.hawk-dot-r { background: #fb7185; }
+.hawk-dot-y { background: #fbbf24; }
+.hawk-dot-g { background: #34d399; }
+
+.hawk-hero-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 1px 7px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.08);
+  color: #7dd3fc;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.hawk-hero-pre {
+  margin: 0;
+  padding: 13px 14px;
+  overflow-x: auto;
+  white-space: pre;
+  font-family: var(--md-code-font-family);
+  font-size: 0.68rem;
+  line-height: 1.56;
+  color: #cbd5e1;
+}
+
+.hawk-hero-pass {
+  padding: 10px 14px;
+  border-top: 1px solid #1e293b;
+  background: linear-gradient(90deg, rgba(52, 211, 153, 0.1), transparent);
+  font-family: var(--md-code-font-family);
+  font-size: 0.68rem;
+  color: #cbd5e1;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.t-prompt { color: #38bdf8; }
+.t-cmd { color: #f8fafc; font-weight: 700; }
+.t-cyan { color: #7dd3fc; font-weight: 600; }
 
 .md-main__inner:has(.hawk-home) {
   max-width: none;
@@ -258,6 +426,14 @@
   margin-left: 0;
   margin-right: 0;
   width: 100%;
+  min-width: 0;
+}
+
+.hawk-home .md-content__inner,
+.hawk-landing {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 @media (min-width: 76.25em) {
@@ -320,6 +496,11 @@
   padding: 18px;
   border: 1px solid var(--hawk-line);
   background: var(--hawk-card);
+  transition: border-color 140ms ease, transform 140ms ease;
+}
+
+.hawk-card:hover {
+  border-color: color-mix(in srgb, var(--hawk-cyan) 48%, var(--hawk-line));
 }
 
 .hawk-card h3 {
@@ -331,16 +512,30 @@
   margin: 0;
   color: var(--hawk-muted);
   font-size: 0.92rem;
+  line-height: 1.55;
 }
 
 .hawk-badge {
   display: inline-block;
   padding: 2px 8px;
   border: 1px solid color-mix(in srgb, var(--hawk-cyan) 40%, var(--hawk-line));
+  background: color-mix(in srgb, var(--hawk-cyan) 8%, transparent);
   color: var(--md-accent-fg-color);
   font-family: var(--md-code-font-family);
   font-size: 0.74rem;
   font-weight: 700;
+}
+
+.hawk-badge-danger {
+  border-color: color-mix(in srgb, var(--hawk-bad) 45%, var(--hawk-line));
+  background: color-mix(in srgb, var(--hawk-bad) 10%, transparent);
+  color: var(--hawk-bad);
+}
+
+.hawk-badge-ok {
+  border-color: color-mix(in srgb, var(--hawk-ok) 45%, var(--hawk-line));
+  background: color-mix(in srgb, var(--hawk-ok) 10%, transparent);
+  color: var(--hawk-ok);
 }
 
 .hawk-pills {
@@ -354,6 +549,13 @@
   border: 1px solid var(--hawk-line);
   background: var(--hawk-card);
   font-size: 0.86rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+a.hawk-pill:hover {
+  border-color: var(--hawk-cyan);
+  color: var(--md-accent-fg-color);
 }
 
 .hawk-pill span {
@@ -363,7 +565,7 @@
 }
 
 .hawk-term {
-  border: 1px solid var(--hawk-line);
+  border: 1px solid #26354d;
   background: #090d16;
   color: #d7e2f2;
 }
@@ -371,6 +573,7 @@
 .hawk-term-bar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
@@ -392,13 +595,23 @@
   font: inherit;
   font-size: 0.8rem;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+}
+
+.hawk-tab:hover {
+  color: #e0f2fe;
 }
 
 .hawk-tab[aria-selected="true"] {
   border-color: #38bdf8;
   color: #e0f2fe;
   background: rgba(56, 189, 248, 0.12);
+}
+
+.hawk-term-body {
+  position: relative;
 }
 
 .hawk-term pre {
@@ -445,11 +658,19 @@
 }
 
 @media (max-width: 960px) {
-  .hawk-hero-grid,
+  .hawk-hero-grid {
+    grid-template-columns: 1fr;
+  }
+
   .hawk-grid-3,
   .hawk-grid-2,
   .hawk-kpis {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .hawk-grid-3 > .hawk-card:last-child:nth-child(odd),
+  .hawk-kpis > .hawk-kpi:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 
@@ -459,7 +680,7 @@
   }
 
   .hawk-kpis {
-    width: min(1120px, calc(100% - 24px));
+    width: min(1140px, calc(100% - 24px));
     margin-left: auto;
     margin-right: auto;
   }
@@ -471,21 +692,45 @@
     grid-template-columns: 1fr;
   }
 
-  .hawk-cmd {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .hawk-cmd span {
-    white-space: normal;
-    overflow-wrap: anywhere;
+  .hawk-grid-3 > .hawk-card:last-child:nth-child(odd),
+  .hawk-kpis > .hawk-kpi:last-child:nth-child(odd) {
+    grid-column: auto;
   }
 
   .hawk-wrap {
-    width: min(1120px, calc(100% - 24px));
+    width: min(1140px, calc(100% - 24px));
   }
 
-  .hawk-term pre {
-    font-size: 0.74rem;
+  .hawk-tabs {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .hawk-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .hawk-tab {
+    flex-shrink: 0;
+  }
+
+  .hawk-term-body::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 24px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, #090d16);
+  }
+
+  .hawk-term pre,
+  .hawk-hero-pre,
+  .hawk-hero-pass {
+    font-size: 0.72rem;
   }
 }
