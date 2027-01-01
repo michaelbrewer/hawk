@@ -58,6 +58,9 @@ hawk check --base origin/main
 ## Other everyday commands
 
 ```bash
+hawk readiness            # non-blocking Tier 0–3 repo readiness report
+hawk readiness --format json
+hawk readiness --min-tier 2
 hawk languages
 hawk mcp                  # read-only MCP stdio server
 hawk lsp                  # IDE diagnostics and quick-fixes

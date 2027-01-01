@@ -154,6 +154,11 @@ hawk fix --pin-actions
 # Create a starter or auto-detected .hawk.toml (detects languages, monorepo roots & installed plugins)
 hawk init --detect        # non-interactive auto-detection
 hawk init --interactive   # guided onboarding wizard
+
+# Assess static local repo posture for safe AI coding agent workflows (Tier 0–3, non-blocking by default)
+hawk readiness
+hawk readiness --format json
+hawk readiness --min-tier 2   # optional onboarding gate (exits 1 if tier < 2)
 ```
 
 Open `hawk-report.html` directly in any browser (`file://`) to inspect KPIs, filter findings by check/severity/language, copy single or batched **Agent Fix Prompts**, or download the canonical JSON report.
@@ -209,14 +214,14 @@ The same job is also packaged as a GitLab CI/CD component in [`templates/hawk.ym
 
 ## Open-Core Architecture
 
-Hawk is designed around a single canonical, versioned **`CheckReport` JSON schema** (`schema_version`):
+Hawk is designed around a canonical, versioned **`CheckReport` JSON schema** (`schema_version`, ADR 0001) for guardrail findings, paired with a sibling versioned **`ReadinessReport` JSON schema** (`hawk readiness --format json`, ADR 0009) for non-blocking repository posture snapshots:
 
 - **Open-Source Core (MIT — this repository):**
-  - Fast local Rust CLI (`hawk check`, `hawk baseline`, `hawk hooks install`, `hawk issues`, `hawk mcp`, `hawk lsp`, `hawk languages`, `hawk init`)
+  - Fast local Rust CLI (`hawk check`, `hawk readiness`, `hawk baseline`, `hawk hooks install`, `hawk issues`, `hawk mcp`, `hawk lsp`, `hawk languages`, `hawk init`)
   - Built-in multi-language guardrails (`HAWK001`–`HAWK018`, `HAWK020`–`HAWK025`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 17 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, `knip`, `jscpd`)
   - Zero-dependency static HTML dashboard (`--dashboard hawk-report.html`) with one-click agent fix prompts and JSON/SARIF export
 - **Future Hosted Cloud (Commercial):**
-  - Ingests the exact same `CheckReport` JSON payload via `POST /v1/reports`
+  - Ingests `CheckReport` JSON (`POST /v1/reports`) alongside sibling `ReadinessReport` posture snapshots without uploading raw source code
   - PR quality gates, locked org policies, governed expiring waivers, immutable audit logs, Agent Reliability scoring, and SOC 2 compliance evidence exports
 
 No telemetry is ever sent by the open-source CLI; local scans stay 100% on your machine unless you explicitly pass `--upload`.

@@ -17,3 +17,4 @@ These records capture decisions that are hard to reverse, surprising without con
 | [0006](0006-optional-ast-feature-gate.md) | Optional Cargo feature gate for future AST adapters |
 | [0007](0007-base-revision-tamper-detection.md) | Base-revision tamper detection for agent-edited policy |
 | [0008](0008-python-integrity-inventory-and-external-analyzers.md) | Python integrity inventory without embedding Ruff's parser |
+| [0009](0009-readiness-posture-schema-and-tier-model.md) | Sibling `ReadinessReport` schema and Tier 0–3 posture model |

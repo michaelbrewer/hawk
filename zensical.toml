@@ -38,6 +38,7 @@ nav = [
     "adr/0006-optional-ast-feature-gate.md",
     "adr/0007-base-revision-tamper-detection.md",
     "adr/0008-python-integrity-inventory-and-external-analyzers.md",
+    "adr/0009-readiness-posture-schema-and-tier-model.md",
   ] },
 ]
 

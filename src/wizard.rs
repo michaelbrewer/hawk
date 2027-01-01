@@ -413,7 +413,7 @@ fn format_detected_summary(profile: &RepoProfile) -> String {
     out
 }
 
-fn detect_agents(root: &Path) -> Vec<String> {
+pub(crate) fn detect_agents(root: &Path) -> Vec<String> {
     const MARKERS: &[(&str, &str)] = &[
         (".agents", "antigravity"),
         (".claude", "claude"),
@@ -465,7 +465,7 @@ fn classify_ci_file(file_name: &str, rel_str: &str, ci: &mut CiSignals) {
     }
 }
 
-fn is_subproject_manifest(file_name: &str) -> bool {
+pub(crate) fn is_subproject_manifest(file_name: &str) -> bool {
     matches!(
         file_name,
         "Cargo.toml"

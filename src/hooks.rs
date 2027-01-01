@@ -962,7 +962,7 @@ fn merge_marked_markdown(
     Ok((write_text_file(path, &updated)?, action))
 }
 
-fn resolve_git_hooks_dir(root: &Path) -> Result<Option<PathBuf>, String> {
+pub(crate) fn resolve_git_hooks_dir(root: &Path) -> Result<Option<PathBuf>, String> {
     let dot_git = root.join(".git");
     if !dot_git.exists() {
         return Ok(None);
@@ -982,7 +982,22 @@ fn resolve_git_hooks_dir(root: &Path) -> Result<Option<PathBuf>, String> {
     } else {
         root.join(resolved)
     };
-    Ok(Some(git_path.join("hooks")))
+    // Linked git worktrees point `gitdir:` at `.git/worktrees/<name>`, whose `commondir`
+    // points back to the shared `.git` directory where git actually runs hooks.
+    let hooks_base = fs::read_to_string(git_path.join("commondir"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|common| {
+            let p = Path::new(&common);
+            if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                git_path.join(p)
+            }
+        })
+        .unwrap_or(git_path);
+    Ok(Some(hooks_base.join("hooks")))
 }
 
 #[cfg(unix)]
@@ -2258,5 +2273,33 @@ mod tests {
         let other_dir = TempDir::new("harden-non-claude");
         install_hooks_with_options(other_dir.path(), HookTarget::Cursor, opts).unwrap();
         assert!(!other_dir.path().join(".claude/settings.json").exists());
+    }
+
+    #[test]
+    fn resolve_git_hooks_dir_follows_worktree_commondir() {
+        let base = std::env::temp_dir().join(format!(
+            "hawk-hooks-commondir-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let common_git = base.join("main/.git");
+        let worktree_git = common_git.join("worktrees/feat");
+        let worktree_root = base.join("wt");
+        fs::create_dir_all(common_git.join("hooks")).unwrap();
+        fs::create_dir_all(&worktree_git).unwrap();
+        fs::create_dir_all(&worktree_root).unwrap();
+        fs::write(
+            worktree_root.join(".git"),
+            format!("gitdir: {}\n", worktree_git.display()),
+        )
+        .unwrap();
+        fs::write(worktree_git.join("commondir"), "../..\n").unwrap();
+
+        let hooks_dir = resolve_git_hooks_dir(&worktree_root).unwrap().unwrap();
+        assert_eq!(
+            fs::canonicalize(&hooks_dir).unwrap(),
+            fs::canonicalize(common_git.join("hooks")).unwrap()
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 }

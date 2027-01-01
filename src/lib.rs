@@ -24,6 +24,7 @@ pub mod mocking;
 pub mod parse;
 pub mod plugins;
 pub mod policy;
+pub mod readiness;
 pub mod report;
 pub mod review;
 pub mod sarif;

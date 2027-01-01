@@ -6,7 +6,7 @@ use hawk::lang::LanguageRegistry;
 use hawk::report::{CheckReport, Severity};
 use hawk::{
     dashboard, destructive, fix, git, issues, load_config_and_registry, lsp, mcp, plugins, policy,
-    review, run_with_policy, sarif, tamper, wizard,
+    readiness, review, run_with_policy, sarif, tamper, wizard,
 };
 use std::fs;
 use std::io::{self, Read};
@@ -83,6 +83,25 @@ enum Commands {
         /// Minimum changed-line coverage percentage required when --coverage is provided (default: 80.0)
         #[arg(long, default_value_t = 80.0)]
         min_coverage: f64,
+
+        /// Path to config file (default: <path>/.hawk.toml)
+        #[arg(long)]
+        config: Option<PathBuf>,
+    },
+
+    /// Assess static local repository readiness for safe AI coding agent workflows (non-blocking by default)
+    Readiness {
+        /// Repository or directory path to assess
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Output format: human (default) or json
+        #[arg(long, value_enum, default_value_t = ReadinessFormat::Human)]
+        format: ReadinessFormat,
+
+        /// Optional minimum readiness tier (0..=3); exit 1 when computed tier < min-tier
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=3))]
+        min_tier: Option<u8>,
 
         /// Path to config file (default: <path>/.hawk.toml)
         #[arg(long)]
@@ -355,6 +374,12 @@ enum OutputFormat {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum ReadinessFormat {
+    Human,
+    Json,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum IssueProvider {
     Github,
     Linear,
@@ -450,6 +475,50 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(1)
+            }
+        }
+
+        Commands::Readiness {
+            path,
+            format,
+            min_tier,
+            config,
+        } => {
+            if !path.exists() {
+                eprintln!("hawk error: path does not exist: {}", path.display());
+                return ExitCode::from(2);
+            }
+            if !path.is_dir() {
+                eprintln!("hawk error: path is not a directory: {}", path.display());
+                return ExitCode::from(2);
+            }
+            let root = fs::canonicalize(&path).unwrap_or(path.clone());
+            let explicit_cfg = config.clone();
+            let (cfg, registry) = match load_config_and_registry(&root, config) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let report = readiness::assess_repo(&root, &cfg, &registry, explicit_cfg.as_deref());
+            match format {
+                ReadinessFormat::Json => match serde_json::to_string_pretty(&report) {
+                    Ok(json) => println!("{json}"),
+                    Err(e) => {
+                        eprintln!("hawk error: failed to serialize JSON: {e}");
+                        return ExitCode::from(2);
+                    }
+                },
+                ReadinessFormat::Human => print!("{}", readiness::render_human(&report)),
+            }
+
+            if let Some(required) = min_tier
+                && report.tier < required
+            {
+                ExitCode::from(1)
+            } else {
+                ExitCode::SUCCESS
             }
         }
 

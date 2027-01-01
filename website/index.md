@@ -165,8 +165,8 @@ hide:
 
   <section class="hawk-section" id="open-core">
     <div class="hawk-wrap">
-      <h2>Open-core architecture around one canonical schema</h2>
-      <p class="hawk-sub">The MIT CLI stays fast, local, and free. Teams that want fleet-wide governance can later stream the same versioned <code>CheckReport</code> JSON payload.</p>
+      <h2>Open-core architecture around canonical JSON schemas</h2>
+      <p class="hawk-sub">The MIT CLI stays fast, local, and free. Teams that want fleet-wide governance can later stream versioned <code>CheckReport</code> guardrail findings (ADR 0001) alongside sibling <code>ReadinessReport</code> repo posture snapshots (ADR 0009).</p>
       <div class="hawk-grid-2">
         <div class="hawk-card hawk-tier">
           <span class="hawk-badge">MIT · free forever</span>
@@ -176,7 +176,7 @@ hide:
             <li>Incremental <code>.hawk/cache.json</code> and 17 SARIF/JSON presets</li>
             <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
             <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>
-            <li><code>hawk init --interactive</code>, <code>action.yml</code>, GitLab CI, hardened Dockerfile</li>
+            <li><code>hawk init --interactive</code>, <code>hawk readiness</code>, <code>action.yml</code>, GitLab CI, hardened Dockerfile</li>
           </ul>
         </div>
         <div class="hawk-card hawk-tier hawk-tier-cloud">
