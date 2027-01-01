@@ -11,7 +11,7 @@ hide:
   <section class="hawk-hero">
     <div class="hawk-wrap hawk-hero-grid">
       <div>
-        <div class="hawk-kicker">MIT open source · Hawk 0.4.0 · ~5.9 MB Rust binary</div>
+        <div class="hawk-kicker">MIT open source · Hawk 0.5.0 · ~6.5 MB Rust binary</div>
         <h1>Sub-second guardrails that keep <span>AI coding agents honest</span>.</h1>
         <p class="hawk-lead">
           AI agents write code quickly and quietly cut corners when tests fail: deleting cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, exposing service-role keys, shipping AI slop, weakening CI, or turning Hawk itself off.

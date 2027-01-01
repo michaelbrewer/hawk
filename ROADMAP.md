@@ -36,7 +36,13 @@ See [CHANGELOG.md](CHANGELOG.md) for shipped release details, [CONTRIBUTING.md](
 - **Stronger builder & CI guardrails:** blocks unforced `prisma db push`, `drizzle-kit push`, and `supabase db push` in `hawk hook-pretool`, narrows `HAWK011` client-exposure exemptions, and flags oversized inline scripts in GitHub Actions `run:` blocks (`HAWK008`).
 - **Multi-language signal hardening:** PowerShell `Verb-Noun` + here-strings, Swift Testing inline `@Test func` (including backticked names), Terraform `.tftest.*` + placeholder PEM filtering, Bash heredocs + nested `$(...)`, Homebrew Cask/Formula `HAWK001` skips, Python `pytestmark` alias resolution (`HAWK014`), `HAWK018` 1-based line numbers + `--staged` index reads, and `HAWK020` test/type-test skips.
 
-## Planned (after `v0.4` & Commercial Hawk Cloud)
+## Shipped (`v0.5`)
+
+- **Repo posture grading (`hawk readiness`):** standalone, non-blocking subcommand evaluating 6 statically observable pillars into concrete Tier 0–3 gates, prioritized next steps, explicit local-verification caveats, and a sibling versioned `ReadinessReport` JSON schema ([ADR 0009](docs/adr/0009-readiness-posture-schema-and-tier-model.md)).
+- **Claude containment & infra pre-tool guards:** opt-in `hawk hooks install --harden-claude`, `HAWK012` checks for removed top-level `permissions.deny` and disabled/weakened `sandbox` (including deleted/renamed-away configs), and `terraform-destroy`, `terraform-auto-approve`, `kubectl-delete-namespace`, and `kubectl-delete-all` pre-tool rules.
+- **IaC, CI & SQL migration safety:** tracked `*.tfstate*` detection (`HAWK007`), 4-dialect CI `terraform`/`tofu apply -auto-approve` checks (`HAWK008`), `checkov` detection on Kubernetes/Docker repos, and diff-scoped destructive SQL migration DDL warnings (`HAWK011`) with shared lazy `git::added_line_map` caching.
+
+## Planned (after `v0.5` & Commercial Hawk Cloud)
 
 ### Open-Source CLI (MIT)
 
@@ -64,3 +70,4 @@ Hawk CLI stays MIT-licensed, local-first, and free forever. Commercial governanc
 - [ADR 0006 — Optional Cargo Feature Gate for Future Tree-Sitter AST Call Graphs](docs/adr/0006-optional-ast-feature-gate.md)
 - [ADR 0007 — Base-Revision Tamper Detection for Agent-Edited Policy](docs/adr/0007-base-revision-tamper-detection.md)
 - [ADR 0008 — Python Integrity Inventory Without Embedding Ruff's Parser](docs/adr/0008-python-integrity-inventory-and-external-analyzers.md)
+- [ADR 0009 — Sibling `ReadinessReport` Schema and Tier 0–3 Gate Model](docs/adr/0009-readiness-posture-schema-and-tier-model.md)

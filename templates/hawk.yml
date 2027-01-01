@@ -1,7 +1,7 @@
 # Hawk GitLab CI/CD component.
 # Include from another project with:
 #   include:
-#     - component: $CI_SERVER_FQDN/michaelbrewer/hawk/hawk@0.4.0
+#     - component: $CI_SERVER_FQDN/michaelbrewer/hawk/hawk@0.5.0
 #       inputs:
 #         stage: test
 # Until the component is published to a GitLab instance, copy this file or use
@@ -13,7 +13,7 @@ spec:
       description: Pipeline stage for the Hawk guardrail job.
     hawk_version:
       default: latest
-      description: Hawk release tag to download (for example v0.4.0), or latest.
+      description: Hawk release tag to download (for example v0.5.0), or latest.
     hawk_args:
       default: ""
       description: Optional extra flags passed to `hawk check`.

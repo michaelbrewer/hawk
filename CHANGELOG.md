@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+### Added
+- **Repo posture grading (`hawk readiness` & ADR 0009):** standalone, non-blocking subcommand that grades statically observable prerequisites for safely running coding agents (Tier 0–3 across 6 pillars: agent containment, secret/state hygiene, verification loop, CI gate integrity, reproducibility, and advisory operational signals), emits prioritized top-3 next steps plus explicit local-verification caveats, and outputs a sibling versioned `ReadinessReport` JSON schema (`schema_version = "1.0"`) without modifying `CheckReport` or blocking agent Stop hooks (#31).
+- **Claude containment & infra pre-tool guards (`hawk hooks install --harden-claude`, `HAWK012`, `hawk hook-pretool`):**
+  - Opt-in `--harden-claude` flag idempotently merges 12 baseline secret/state `permissions.deny` rules (`.env*`, `*.pem`, `*.key`, `*.tfstate*`) into `.claude/settings.json` (#28).
+  - `HAWK012` (`agent-config`) errors when top-level `permissions.deny` entries are removed, top-level `sandbox.enabled` is disabled/removed, `sandbox.allowUnsandboxedCommands` is enabled or its `false` guard is deleted, or agent configs are deleted/renamed away (#28).
+  - `hawk hook-pretool` adds `terraform-destroy`, `terraform-auto-approve`, `kubectl-delete-namespace` (including versioned `ns.v1`/`namespace.v1/*`), and `kubectl-delete-all`, supporting Go bool flags (`=1`/`=t`/`=true`), combined-flag `[pretool].allow` non-masking, and read-only `--dry-run=client|server` / `--help` passes (#28).
+- **IaC state & CI auto-approve guards (`HAWK007`, `HAWK008`, `checkov`):**
+  - `HAWK007` (`no-secrets`) flags tracked `*.tfstate*` state/backup files (skipping `*.example`/`*.sample`/`*.template`, covering UTF-8, empty, and non-UTF-8 files) (#32).
+  - `HAWK008` (`ci-supply-chain`) flags `terraform`/`tofu apply -auto-approve` across GitHub Actions, GitLab CI, CircleCI, and Azure Pipelines (`Error` on PR/MR triggers, `Warning` on ungated non-PR jobs, clean when protected by `environment:` or non-PR GHA `if:` guards), reusing `crate::destructive` shell parsing (#32).
+  - `checkov` preset auto-detects and executes on Kubernetes and Docker repositories in addition to Terraform (#32).
+- **Destructive SQL migration warnings (`HAWK011`):** diff-scoped `Warning` (`destructive-migration`) for newly added `DROP TABLE` (excluding `TEMP`/`TEMPORARY`), `TRUNCATE`, `ALTER TABLE ... DROP COLUMN`, and unguarded `DELETE FROM` (including deletion-only diffs stripping `WHERE`) in forward SQL migrations, staying silent on historical migrations under `--all` while preserving diff-scoped `HAWK010` tamper parity and lazy single-pass `git::added_line_map` caching (#29).
+
+### Fixed
+- **Git worktree hook discovery & `.gitlab-ci.yaml`:** `hooks::resolve_git_hooks_dir` now follows worktree `commondir` pointers so linked git worktrees find repository hooks, and `ci_sec::classify_path` now scans `.gitlab-ci.yaml` alongside `.gitlab-ci.yml` (#31).
+- **Diff line mapping & SQL lexing:** `git::added_line_map` passes `--no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/` so custom user git diff configs cannot break added-line detection, and SQL scanning strips leading UTF-8 BOMs and handles MySQL backticks, T-SQL `[...]`/`]]`, and nested PostgreSQL `ARRAY[...]` literals (#29).
+
 ## [0.4.0] - 2026-12-31
 
 ### Added
