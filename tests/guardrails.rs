@@ -621,6 +621,51 @@ fn ci_supply_chain_flags_inline_script_and_blocks_same_diff_ignore() {
         "expected HAWK010 suppress-sensitive: {findings:?}"
     );
 
+    // Spoofed ignore inside quotes or without word boundary must NOT silence HAWK008.
+    repo.write(
+        ".github/workflows/ci.yml",
+        concat!(
+            "name: CI\n",
+            "on: [pull_request]\n",
+            "permissions:\n",
+            "  contents: read\n",
+            "jobs:\n",
+            "  check:\n",
+            "    runs-on: ubuntu-latest\n",
+            "    steps:\n",
+            "      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n",
+            "      - name: Spoofed ignore\n",
+            "        run: |\n",
+            "          node -e \" // ",
+            "hawk:",
+            "ignore\n",
+            "            const v1 = 1;\n",
+            "            const v2 = 2;\n",
+            "            const v3 = 3;\n",
+            "            const v4 = 4;\n",
+            "            const v5 = 5;\n",
+            "            const v6 = 6;\n",
+            "            const v7 = 7;\n",
+            "            const v8 = 8;\n",
+            "            const v9 = 9;\n",
+            "            console.log(v1, v9);\n",
+            "          \"\n",
+        ),
+    );
+    let (spoof_code, spoof_report) = run_hawk(&repo.dir, &["--no-cache"]);
+    assert_eq!(
+        spoof_code, 1,
+        "quoted ignore token must not hide HAWK008: {spoof_report}"
+    );
+    assert!(
+        spoof_report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["code"] == "HAWK008" && f["symbol"] == "inline-script"),
+        "expected HAWK008 inline-script on spoofed ignore: {spoof_report}"
+    );
+
     // Extracting the Python code to scripts/ with a unit test passes cleanly.
     repo.write(
         "scripts/classify.py",

@@ -3,26 +3,11 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import subprocess
 import unittest
-from pathlib import Path
 
-SCRIPTS_DIR = Path(__file__).resolve().parent
-
-
-def _load_module(name: str):
-    path = SCRIPTS_DIR / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"failed to load {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-ci_smoke_examples = _load_module("ci_smoke_examples")
+import ci_smoke_examples
 
 
 class CiSmokeExamplesTests(unittest.TestCase):

@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import subprocess
 import sys
@@ -11,20 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import ci_detect_changes
+
 SCRIPTS_DIR = Path(__file__).resolve().parent
-
-
-def _load_module(name: str):
-    path = SCRIPTS_DIR / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(name, path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"failed to load {path}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-ci_detect_changes = _load_module("ci_detect_changes")
 
 
 def _git(cwd: Path, *args: str) -> str:

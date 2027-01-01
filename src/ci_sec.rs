@@ -69,10 +69,10 @@ fn regexes() -> &'static CiRegexes {
             run_header: compile(r"^\s*(?:-\s*)?run\s*:\s*(.*)$"),
             shell_line: compile(r"^\s*(?:-\s*)?shell\s*:\s*(.+)$"),
             heredoc_direct: compile(
-                r#"(?:^|[;&|(\s])(?:/[\w./-]+/)?(python3?|node|ruby|perl|php)\b[^;&|#]*<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_-]*)['"]?"#,
+                r#"(?:^|[;&|(\s])(?:/[\w./-]+/)?(python3?|node|ruby|perl|php)\b([^;&|#<]*)<<-?\s*['"\\]?([A-Za-z_][A-Za-z0-9_-]*)['"]?"#,
             ),
             heredoc_piped: compile(
-                r#"<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_-]*)['"]?[^#\n]*\|\s*(?:/[\w./-]+/)?(python3?|node|ruby|perl|php)\b"#,
+                r#"(?:^|[^<])<<-?\s*['"\\]?([A-Za-z_][A-Za-z0-9_-]*)['"]?[^;&|#]*\|\s*(?:/[\w./-]+/)?(python3?|node|ruby|perl|php)\b([^;&|#]*)"#,
             ),
             inline_eval: compile(
                 r#"(?:^|[;&|(\s])(?:/[\w./-]+/)?(?:(python3?|ruby|perl)\b[^;&|#]*\s-[ce]|(node)\b[^;&|#]*\s(?:-[ep]|--eval|--print)|(php)\b[^;&|#]*\s-r)\s+(['"])"#,
@@ -356,24 +356,84 @@ fn has_remote_pipe_shell(cmd: &str, re: &Regex) -> bool {
     re.find_iter(cmd).any(|m| !m.as_str().contains("&&"))
 }
 
-struct ActiveHeredoc {
-    interpreter: &'static str,
-    delim: String,
-    start_line: usize,
-    code_lines: usize,
-    ignored: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InlineInterpreter {
+    Python,
+    Python3,
+    Node,
+    Ruby,
+    Perl,
+    Php,
 }
 
-struct ActiveInlineEval {
-    interpreter: &'static str,
-    quote: u8,
+impl InlineInterpreter {
+    fn from_token(token: &str) -> Option<Self> {
+        let base = token
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(token)
+            .to_ascii_lowercase();
+        match base.as_str() {
+            "python" => Some(Self::Python),
+            "python3" => Some(Self::Python3),
+            "node" => Some(Self::Node),
+            "ruby" => Some(Self::Ruby),
+            "perl" => Some(Self::Perl),
+            "php" => Some(Self::Php),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Python => "python",
+            Self::Python3 => "python3",
+            Self::Node => "node",
+            Self::Ruby => "ruby",
+            Self::Perl => "perl",
+            Self::Php => "php",
+        }
+    }
+
+    fn ext(self) -> &'static str {
+        match self {
+            Self::Python | Self::Python3 => "py",
+            Self::Node => "mjs",
+            Self::Ruby => "rb",
+            Self::Perl => "pl",
+            Self::Php => "php",
+        }
+    }
+
+    fn uses_slash_comments(self) -> bool {
+        matches!(self, Self::Node | Self::Php)
+    }
+
+    fn is_comment(self, trimmed: &str) -> bool {
+        match self {
+            Self::Node => trimmed.starts_with("//"),
+            Self::Php => trimmed.starts_with("//") || trimmed.starts_with('#'),
+            _ => trimmed.starts_with('#'),
+        }
+    }
+}
+
+enum EmbeddedEnd {
+    Heredoc(String),
+    Quote(u8),
+}
+
+struct ActiveEmbedded {
+    interpreter: InlineInterpreter,
+    end: EmbeddedEnd,
     start_line: usize,
     code_lines: usize,
+    shell_lines: usize,
     ignored: bool,
 }
 
 struct InlineScriptHit {
-    interpreter: &'static str,
+    interpreter: InlineInterpreter,
     line: usize,
     code_lines: usize,
 }
@@ -382,11 +442,11 @@ struct RunBlockState {
     header_line: usize,
     block_indent: usize,
     ignored: bool,
-    shell: Option<&'static str>,
+    shell: Option<InlineInterpreter>,
     code_lines: usize,
     slash_comment_lines: usize,
-    heredoc: Option<ActiveHeredoc>,
-    inline_eval: Option<ActiveInlineEval>,
+    ignored_embedded_lines: usize,
+    embedded: Option<ActiveEmbedded>,
     embedded_hit: Option<InlineScriptHit>,
 }
 
@@ -395,7 +455,7 @@ impl RunBlockState {
         header_line: usize,
         block_indent: usize,
         ignored: bool,
-        shell: Option<&'static str>,
+        shell: Option<InlineInterpreter>,
     ) -> Self {
         Self {
             header_line,
@@ -404,130 +464,120 @@ impl RunBlockState {
             shell,
             code_lines: 0,
             slash_comment_lines: 0,
-            heredoc: None,
-            inline_eval: None,
+            ignored_embedded_lines: 0,
+            embedded: None,
             embedded_hit: None,
         }
     }
 
+    fn close_embedded(&mut self, emb: ActiveEmbedded) {
+        if emb.ignored {
+            self.ignored_embedded_lines += emb.shell_lines;
+        } else if emb.code_lines >= INLINE_INTERPRETER_MIN_LINES && self.embedded_hit.is_none() {
+            self.embedded_hit = Some(InlineScriptHit {
+                interpreter: emb.interpreter,
+                line: emb.start_line,
+                code_lines: emb.code_lines,
+            });
+        }
+    }
+
     fn push_line(&mut self, line_num: usize, trimmed: &str, ignored: bool, re: &CiRegexes) {
-        if !trimmed.starts_with('#') {
+        let non_hash = !trimmed.starts_with('#');
+        if non_hash {
             self.code_lines += 1;
             if trimmed.starts_with("//") {
                 self.slash_comment_lines += 1;
             }
         }
 
-        if let Some(mut hd) = self.heredoc.take() {
-            if trimmed == hd.delim {
-                if !hd.ignored
-                    && hd.code_lines >= INLINE_INTERPRETER_MIN_LINES
-                    && self.embedded_hit.is_none()
-                {
-                    self.embedded_hit = Some(InlineScriptHit {
-                        interpreter: hd.interpreter,
-                        line: hd.start_line,
-                        code_lines: hd.code_lines,
-                    });
+        if let Some(mut emb) = self.embedded.take() {
+            if non_hash {
+                emb.shell_lines += 1;
+            }
+            let closed = match &emb.end {
+                EmbeddedEnd::Heredoc(delim) => {
+                    if trimmed == delim {
+                        true
+                    } else {
+                        if !emb.interpreter.is_comment(trimmed) {
+                            emb.code_lines += 1;
+                        }
+                        false
+                    }
                 }
+                EmbeddedEnd::Quote(quote) => {
+                    if let Some(close_pos) = find_closing_quote(trimmed, *quote) {
+                        let before = trimmed[..close_pos].trim();
+                        if !before.is_empty() && !emb.interpreter.is_comment(before) {
+                            emb.code_lines += 1;
+                        }
+                        true
+                    } else {
+                        if !emb.interpreter.is_comment(trimmed) {
+                            emb.code_lines += 1;
+                        }
+                        false
+                    }
+                }
+            };
+            if closed {
+                self.close_embedded(emb);
             } else {
-                if !is_inline_comment(hd.interpreter, trimmed) {
-                    hd.code_lines += 1;
-                }
-                self.heredoc = Some(hd);
+                self.embedded = Some(emb);
             }
             return;
         }
 
-        if let Some(mut ev) = self.inline_eval.take() {
-            if let Some(close_pos) = find_closing_quote(trimmed, ev.quote) {
-                let before = trimmed[..close_pos].trim();
-                if !before.is_empty() && !is_inline_comment(ev.interpreter, before) {
-                    ev.code_lines += 1;
-                }
-                if !ev.ignored
-                    && ev.code_lines >= INLINE_INTERPRETER_MIN_LINES
-                    && self.embedded_hit.is_none()
-                {
-                    self.embedded_hit = Some(InlineScriptHit {
-                        interpreter: ev.interpreter,
-                        line: ev.start_line,
-                        code_lines: ev.code_lines,
-                    });
-                }
-            } else {
-                if !is_inline_comment(ev.interpreter, trimmed) {
-                    ev.code_lines += 1;
-                }
-                self.inline_eval = Some(ev);
-            }
-            return;
-        }
-
-        if trimmed.starts_with('#') {
+        if !non_hash || self.shell.is_some() || self.embedded_hit.is_some() {
             return;
         }
 
         if let Some((interpreter, delim)) = match_heredoc_interpreter(trimmed, re) {
-            self.heredoc = Some(ActiveHeredoc {
+            self.embedded = Some(ActiveEmbedded {
                 interpreter,
-                delim,
+                end: EmbeddedEnd::Heredoc(delim),
                 start_line: line_num,
                 code_lines: 0,
+                shell_lines: 1,
                 ignored: self.ignored || ignored,
             });
         } else if let Some((interpreter, quote, rest_has_code)) =
             match_multiline_inline_eval(trimmed, re)
         {
-            self.inline_eval = Some(ActiveInlineEval {
+            self.embedded = Some(ActiveEmbedded {
                 interpreter,
-                quote,
+                end: EmbeddedEnd::Quote(quote),
                 start_line: line_num,
                 code_lines: usize::from(rest_has_code),
+                shell_lines: 1,
                 ignored: self.ignored || ignored,
             });
         }
     }
 
     fn finish(mut self, rel_path: &str, findings: &mut Vec<Finding>) {
-        if self.embedded_hit.is_none() {
-            if let Some(hd) = self.heredoc.take()
-                && !hd.ignored
-                && hd.code_lines >= INLINE_INTERPRETER_MIN_LINES
-            {
-                self.embedded_hit = Some(InlineScriptHit {
-                    interpreter: hd.interpreter,
-                    line: hd.start_line,
-                    code_lines: hd.code_lines,
-                });
-            } else if let Some(ev) = self.inline_eval.take()
-                && !ev.ignored
-                && ev.code_lines >= INLINE_INTERPRETER_MIN_LINES
-            {
-                self.embedded_hit = Some(InlineScriptHit {
-                    interpreter: ev.interpreter,
-                    line: ev.start_line,
-                    code_lines: ev.code_lines,
-                });
-            }
+        if let Some(emb) = self.embedded.take() {
+            self.close_embedded(emb);
         }
 
-        if !self.ignored
-            && let Some(interp) = self.shell
-        {
-            let lines = match interp {
-                "node" | "php" => self.code_lines.saturating_sub(self.slash_comment_lines),
-                _ => self.code_lines,
-            };
-            if lines >= INLINE_INTERPRETER_MIN_LINES {
-                findings.push(inline_script_finding(
-                    rel_path,
-                    self.header_line,
-                    Some(interp),
-                    lines,
-                ));
-                return;
+        if let Some(interp) = self.shell {
+            if !self.ignored {
+                let lines = if interp.uses_slash_comments() {
+                    self.code_lines.saturating_sub(self.slash_comment_lines)
+                } else {
+                    self.code_lines
+                };
+                if lines >= INLINE_INTERPRETER_MIN_LINES {
+                    findings.push(inline_script_finding(
+                        rel_path,
+                        self.header_line,
+                        Some(interp),
+                        lines,
+                    ));
+                }
             }
+            return;
         }
 
         if let Some(hit) = self.embedded_hit {
@@ -537,45 +587,54 @@ impl RunBlockState {
                 Some(hit.interpreter),
                 hit.code_lines,
             ));
-        } else if !self.ignored && self.code_lines >= INLINE_SHELL_MIN_LINES {
-            findings.push(inline_script_finding(
-                rel_path,
-                self.header_line,
-                None,
-                self.code_lines,
-            ));
+        } else {
+            let shell_lines = self.code_lines.saturating_sub(self.ignored_embedded_lines);
+            if !self.ignored && shell_lines >= INLINE_SHELL_MIN_LINES {
+                findings.push(inline_script_finding(
+                    rel_path,
+                    self.header_line,
+                    None,
+                    shell_lines,
+                ));
+            }
         }
     }
 }
 
-fn normalize_inline_interpreter(token: &str) -> Option<&'static str> {
-    let base = token
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(token)
-        .to_ascii_lowercase();
-    match base.as_str() {
-        "python" => Some("python"),
-        "python3" => Some("python3"),
-        "node" => Some("node"),
-        "ruby" => Some("ruby"),
-        "perl" => Some("perl"),
-        "php" => Some("php"),
-        _ => None,
-    }
-}
-
-fn inline_shell_interpreter(val: &str) -> Option<&'static str> {
+fn inline_shell_interpreter(val: &str) -> Option<InlineInterpreter> {
     let first = val.split_whitespace().next()?;
-    normalize_inline_interpreter(strip_quotes(first))
+    InlineInterpreter::from_token(strip_quotes(first))
 }
 
-fn is_inline_comment(interpreter: &str, trimmed: &str) -> bool {
-    match interpreter {
-        "node" => trimmed.starts_with("//"),
-        "php" => trimmed.starts_with("//") || trimmed.starts_with('#'),
-        _ => trimmed.starts_with('#'),
+fn takes_stdin_script(args: &str) -> bool {
+    let mut skip_next = false;
+    for tok in args.split_whitespace() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(tok, ">" | ">>" | "1>" | "2>" | "&>" | "<") {
+            skip_next = true;
+            continue;
+        }
+        if tok.starts_with('>') || tok.starts_with('<') || tok.contains(">&") {
+            continue;
+        }
+        if matches!(
+            tok,
+            "-m" | "-c" | "-e" | "-p" | "-r" | "-f" | "--eval" | "--print" | "--file"
+        ) || tok.starts_with("--eval=")
+            || tok.starts_with("--print=")
+            || tok.starts_with("-m")
+        {
+            return false;
+        }
+        if tok == "-" || tok.starts_with('-') {
+            continue;
+        }
+        return false;
     }
+    true
 }
 
 fn find_closing_quote(s: &str, quote: u8) -> Option<usize> {
@@ -594,26 +653,36 @@ fn find_closing_quote(s: &str, quote: u8) -> Option<usize> {
     None
 }
 
-fn match_heredoc_interpreter(trimmed: &str, re: &CiRegexes) -> Option<(&'static str, String)> {
+fn match_heredoc_interpreter(trimmed: &str, re: &CiRegexes) -> Option<(InlineInterpreter, String)> {
+    if !trimmed.contains("<<") {
+        return None;
+    }
     if let Some(caps) = re.heredoc_direct.captures(trimmed) {
-        let interp = normalize_inline_interpreter(&caps[1])?;
-        return Some((interp, caps[2].to_string()));
+        let interp = InlineInterpreter::from_token(&caps[1])?;
+        if takes_stdin_script(&caps[2]) {
+            return Some((interp, caps[3].to_string()));
+        }
     }
     if let Some(caps) = re.heredoc_piped.captures(trimmed) {
-        let interp = normalize_inline_interpreter(&caps[2])?;
-        return Some((interp, caps[1].to_string()));
+        let interp = InlineInterpreter::from_token(&caps[2])?;
+        if takes_stdin_script(&caps[3]) {
+            return Some((interp, caps[1].to_string()));
+        }
     }
     None
 }
 
-fn match_multiline_inline_eval(trimmed: &str, re: &CiRegexes) -> Option<(&'static str, u8, bool)> {
+fn match_multiline_inline_eval(
+    trimmed: &str,
+    re: &CiRegexes,
+) -> Option<(InlineInterpreter, u8, bool)> {
     let caps = re.inline_eval.captures(trimmed)?;
     let interp_tok = caps
         .get(1)
         .or_else(|| caps.get(2))
         .or_else(|| caps.get(3))?
         .as_str();
-    let interp = normalize_inline_interpreter(interp_tok)?;
+    let interp = InlineInterpreter::from_token(interp_tok)?;
     let quote_match = caps.get(4)?;
     let quote = quote_match.as_str().as_bytes()[0];
     let rest = &trimmed[quote_match.end()..];
@@ -621,35 +690,28 @@ fn match_multiline_inline_eval(trimmed: &str, re: &CiRegexes) -> Option<(&'stati
         return None;
     }
     let rest_trimmed = rest.trim();
-    let rest_has_code = !rest_trimmed.is_empty() && !is_inline_comment(interp, rest_trimmed);
+    let rest_has_code = !rest_trimmed.is_empty() && !interp.is_comment(rest_trimmed);
     Some((interp, quote, rest_has_code))
 }
 
 fn inline_script_finding(
     rel_path: &str,
     line: usize,
-    interpreter: Option<&str>,
+    interpreter: Option<InlineInterpreter>,
     code_lines: usize,
 ) -> Finding {
     let (message, fix) = match interpreter {
-        Some(interp) => {
-            let ext = match interp {
-                "python" | "python3" => "py",
-                "node" => "mjs",
-                "ruby" => "rb",
-                "perl" => "pl",
-                "php" => "php",
-                _ => "sh",
-            };
-            (
-                format!(
-                    "Inline `{interp}` script ({code_lines} lines) inside `run:` at {rel_path}:{line} bypasses code and test guardrails"
-                ),
-                format!(
-                    "Extract this inline `{interp}` script into a standalone file (e.g. `scripts/<name>.{ext}`), invoke it from `run:`, and add matching tests so Hawk's language, dead-code, and analyzer checks cover it."
-                ),
-            )
-        }
+        Some(interp) => (
+            format!(
+                "Inline `{}` script ({code_lines} lines) inside `run:` at {rel_path}:{line} bypasses code and test guardrails",
+                interp.name()
+            ),
+            format!(
+                "Extract this inline `{}` script into a standalone file (e.g. `scripts/<name>.{}`), invoke it from `run:`, and add matching tests so Hawk's language, dead-code, and analyzer checks cover it.",
+                interp.name(),
+                interp.ext()
+            ),
+        ),
         None => (
             format!(
                 "Large inline shell script ({code_lines} lines) inside `run:` at {rel_path}:{line} bypasses code and test guardrails"
@@ -666,16 +728,16 @@ fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
     let lang = "github-actions";
     let mut findings = Vec::new();
     let mut active_run: Option<RunBlockState> = None;
-    let mut finished_run: Option<RunBlockState> = None;
+    let mut pending_run: Option<RunBlockState> = None;
     let mut step_item_indent: Option<usize> = None;
-    let mut step_shell: Option<&'static str> = None;
+    let mut step_shell: Option<InlineInterpreter> = None;
     let mut in_on_block = false;
     let mut pr_target_line: Option<usize> = None;
     let mut untrusted_head_lines: Vec<(usize, String)> = Vec::new();
 
     for (idx, raw) in content.lines().enumerate() {
         let line_num = idx + 1;
-        let ignored = raw.contains("hawk:ignore");
+        let ignored = crate::secrets::has_inline_ignore(raw);
         let indent = leading_spaces(raw);
 
         if let Some(mut run) = active_run.take() {
@@ -695,7 +757,7 @@ fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
                 active_run = Some(run);
                 continue;
             }
-            if let Some(prev) = finished_run.replace(run) {
+            if let Some(prev) = pending_run.replace(run) {
                 prev.finish(rel_path, &mut findings);
             }
         }
@@ -708,7 +770,7 @@ fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
 
         let starts_list_item = trimmed == "-" || trimmed.starts_with("- ");
         if starts_list_item || step_item_indent.is_some_and(|si| indent <= si) {
-            if let Some(prev) = finished_run.take() {
+            if let Some(prev) = pending_run.take() {
                 prev.finish(rel_path, &mut findings);
             }
             step_shell = None;
@@ -749,19 +811,26 @@ fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
         {
             let interp = inline_shell_interpreter(strip_quotes(&caps[1]));
             step_shell = interp;
-            if let Some(run) = finished_run.as_mut() {
+            if let Some(run) = pending_run.as_mut() {
                 run.shell = interp;
             }
             continue;
         }
 
-        if let Some(caps) = re.run_header.captures(code) {
+        if step_item_indent.is_some()
+            && let Some(caps) = re.run_header.captures(code)
+        {
             let rhs = caps[1].trim();
             if rhs.is_empty() || is_yaml_block_scalar(rhs) {
-                if let Some(prev) = finished_run.take() {
+                if let Some(prev) = pending_run.take() {
                     prev.finish(rel_path, &mut findings);
                 }
-                active_run = Some(RunBlockState::new(line_num, indent, ignored, step_shell));
+                let run_indent = if starts_list_item {
+                    indent + 1 + leading_spaces(&raw[indent + 1..])
+                } else {
+                    indent
+                };
+                active_run = Some(RunBlockState::new(line_num, run_indent, ignored, step_shell));
             } else if !ignored {
                 check_gha_run_line(rel_path, line_num, rhs, re, &mut findings);
                 if let Some(m) = re.untrusted_pr_head.find(rhs) {
@@ -816,7 +885,7 @@ fn scan_github_actions(rel_path: &str, content: &str) -> Vec<Finding> {
     if let Some(run) = active_run.take() {
         run.finish(rel_path, &mut findings);
     }
-    if let Some(run) = finished_run.take() {
+    if let Some(run) = pending_run.take() {
         run.finish(rel_path, &mut findings);
     }
 
@@ -895,7 +964,7 @@ fn scan_shell_ci(lang: &str, rel_path: &str, content: &str, check_gitlab_token: 
     let mut findings = Vec::new();
 
     for (idx, raw) in content.lines().enumerate() {
-        if raw.contains("hawk:ignore") {
+        if crate::secrets::has_inline_ignore(raw) {
             continue;
         }
         let code = strip_yaml_comment(raw).trim();
@@ -1126,7 +1195,7 @@ fn dockerfile_instructions(content: &str) -> Vec<DockerInstruction> {
             start_line = idx + 1;
             ignored = false;
         }
-        if raw.contains("hawk:ignore") {
+        if crate::secrets::has_inline_ignore(raw) {
             ignored = true;
         }
         if let Some(without_cont) = raw.trim_end().strip_suffix('\\') {
@@ -1217,7 +1286,7 @@ fn scan_kubernetes(rel_path: &str, content: &str) -> Vec<Finding> {
 
     for (idx, raw) in content.lines().enumerate() {
         let line_num = idx + 1;
-        let ignored = raw.contains("hawk:ignore");
+        let ignored = crate::secrets::has_inline_ignore(raw);
         let code = strip_yaml_comment(raw);
         let trimmed = code.trim();
         if trimmed.is_empty() {
@@ -2111,5 +2180,226 @@ jobs:
             .filter_map(|f| f.symbol.as_deref())
             .collect();
         assert_eq!(symbols, vec!["github.event.pull_request.title"]);
+    }
+
+    #[test]
+    fn github_actions_inline_script_handles_review_edge_cases() {
+        let ignore_tok = format!("{}:ignore", "hawk");
+
+        let clean = r#"
+name: CI
+on: [push]
+defaults:
+  run:
+    shell: bash
+permissions:
+  contents: read
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Data fed to standalone script and here-string
+        run: |
+          python3 scripts/parse.py <<< "hello"
+          python3 scripts/render.py <<'EOF'
+          k1=1
+          k2=2
+          k3=3
+          k4=4
+          k5=5
+          k6=6
+          k7=7
+          k8=8
+          k9=9
+          k10=10
+          EOF
+          cat <<'JSON' | python3 -m json.tool
+          {"a": 1, "b": 2}
+          JSON
+          cat <<'CFG' > cfg.ini || python3 scripts/fail.py
+          a=1
+          CFG
+      - name: Short shell node with 20 slash comments (must not fall through to 25-line shell)
+        shell: node {0}
+        run: |
+          // c01
+          // c02
+          // c03
+          // c04
+          // c05
+          // c06
+          // c07
+          // c08
+          // c09
+          // c10
+          // c11
+          // c12
+          // c13
+          // c14
+          // c15
+          // c16
+          // c17
+          // c18
+          // c19
+          // c20
+          const x = 1;
+          const y = 2;
+          const z = 3;
+          const w = 4;
+          console.log(x + y + z + w);
+      - name: Exactly 24 shell lines (below 25-line threshold)
+        run: |
+          l01=1
+          l02=2
+          l03=3
+          l04=4
+          l05=5
+          l06=6
+          l07=7
+          l08=8
+          l09=9
+          l10=10
+          l11=11
+          l12=12
+          l13=13
+          l14=14
+          l15=15
+          l16=16
+          l17=17
+          l18=18
+          l19=19
+          l20=20
+          l21=21
+          l22=22
+          l23=23
+          echo "$l01$l23"
+      - name: Line-scoped ignore on 26-line heredoc (must not fall through to shell check)
+        run: |
+          python3 - <<'PY' # __IGNORE__
+          p01 = 1
+          p02 = 2
+          p03 = 3
+          p04 = 4
+          p05 = 5
+          p06 = 6
+          p07 = 7
+          p08 = 8
+          p09 = 9
+          p10 = 10
+          p11 = 11
+          p12 = 12
+          p13 = 13
+          p14 = 14
+          p15 = 15
+          p16 = 16
+          p17 = 17
+          p18 = 18
+          p19 = 19
+          p20 = 20
+          p21 = 21
+          p22 = 22
+          p23 = 23
+          p24 = 24
+          p25 = 25
+          print(p01, p25)
+          PY
+      - run: |
+          echo "safe env sibling"
+        env:
+          TITLE: ${{ github.event.issue.title }}
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: echo "job named run is not a step run block"
+"#
+        .replace("__IGNORE__", &ignore_tok);
+        assert!(
+            scan_ci_and_containers(".github/workflows/ci.yml", &clean).is_empty(),
+            "clean edge cases should produce 0 findings: {:?}",
+            scan_ci_and_containers(".github/workflows/ci.yml", &clean)
+        );
+
+        let risky = r#"
+name: CI
+on: [push]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          a1 = 1
+          a2 = 2
+          a3 = 3
+          a4 = 4
+          a5 = 5
+          a6 = 6
+          a7 = 7
+          a8 = 8
+          a9 = 9
+          print(a1, a9)
+        shell: python
+      - name: Backslash heredoc and spoofed ignore inside quotes
+        run: | # x__IGNORE__
+          python3 - <<\PY
+          b1 = 1
+          b2 = 2
+          b3 = 3
+          b4 = 4
+          b5 = 5
+          b6 = 6
+          b7 = 7
+          b8 = 8
+          b9 = 9
+          print(b1, b9)
+          PY
+      - name: Piped heredoc
+        run: |
+          cat <<'PY' | python3 -
+          c1 = 1
+          c2 = 2
+          c3 = 3
+          c4 = 4
+          c5 = 5
+          c6 = 6
+          c7 = 7
+          c8 = 8
+          c9 = 9
+          print(c1, c9)
+          PY
+      - name: Unclosed heredoc at EOF
+        run: |
+          python3 - <<'PY'
+          d1 = 1
+          d2 = 2
+          d3 = 3
+          d4 = 4
+          d5 = 5
+          d6 = 6
+          d7 = 7
+          d8 = 8
+          d9 = 9
+          print(d1, d9)
+"#
+        .replace("__IGNORE__", &ignore_tok);
+        let findings = scan_ci_and_containers(".github/workflows/ci.yml", &risky);
+        let symbols: Vec<&str> = findings
+            .iter()
+            .filter_map(|f| f.symbol.as_deref())
+            .collect();
+        assert_eq!(
+            symbols,
+            vec![
+                "actions/checkout@v4",
+                "inline-script",
+                "inline-script",
+                "inline-script",
+                "inline-script",
+            ],
+            "expected unpinned action + 4 inline-script hits: {findings:?}"
+        );
     }
 }
