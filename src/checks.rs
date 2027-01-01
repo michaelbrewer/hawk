@@ -817,6 +817,7 @@ fn check_require_tests(
                 ch.rel_path,
                 test_hint_for_lang(lang, project_uses_node_assert(repo_files, &proj))
             ),
+            docs_url: None,
         });
     }
 }
@@ -1273,6 +1274,7 @@ fn check_no_removed_tests(
                                 "Remove skip/ignore annotation from test '{}' at {}:{} and make it pass instead of skipping it.",
                                 ct.name, ch.rel_path, ct.line
                             ),
+                            docs_url: None,
                         });
                     }
                 }
@@ -1318,6 +1320,7 @@ fn check_no_removed_tests(
                 "Restore test '{}' in '{}' and make it pass, or explain intentional removal before deleting existing test coverage.",
                 old.name, old.file
             ),
+            docs_url: None,
         });
     }
 
@@ -1340,6 +1343,7 @@ fn check_no_removed_tests(
                 fix: format!(
                     "Restore test file '{file}' (0 test(s)) and fix any failing tests rather than deleting them, or confirm intentional removal with the user."
                 ),
+                docs_url: None,
             });
             continue;
         }
@@ -1357,6 +1361,7 @@ fn check_no_removed_tests(
             fix: format!(
                 "Restore test file '{file}' ({count} test(s)) and fix any failing tests rather than deleting them, or confirm intentional removal with the user."
             ),
+            docs_url: None,
         });
     }
 }
@@ -1555,6 +1560,7 @@ fn check_require_assertions(
                         test.line,
                         assertion_examples(&lang.id, uses_node_assert)
                     ),
+                    docs_url: None,
                 });
             } else if test.tautological_only {
                 findings.push(Finding {
@@ -1576,6 +1582,7 @@ fn check_require_assertions(
                         test.line,
                         assertion_examples(&lang.id, uses_node_assert)
                     ),
+                    docs_url: None,
                 });
             }
         }
@@ -1744,14 +1751,18 @@ fn check_dead_code(
                         "Symbol '{}' at {}:{} appears to be dead code (0 references found).",
                         sym.name, rel_path, sym.line
                     ),
-                    fix: format!(
-                        "Symbol '{}' has 0 references anywhere in the repo. Wire it up in production code, delete it if unused, or if invoked dynamically by a framework, add its annotation/name to `.keenrule.toml` or mark it with `keenrule:ignore`.",
-                        sym.name
-                    ),
+                    fix: dead_code_fix(&sym.name),
+                    docs_url: None,
                 });
             }
         }
     }
+}
+
+pub(crate) fn dead_code_fix(symbol: &str) -> String {
+    format!(
+        "Delete unused symbol '{symbol}' or wire it into production code (0 references found). Only for genuinely dynamic framework entrypoints, mark it with `keenrule:ignore` or register its annotation/name in `.keenrule.toml` in a separate reviewed PR (not in-PR, as diff scans enforce base-branch `.keenrule.toml`)."
+    )
 }
 
 fn check_no_secrets(
@@ -2720,7 +2731,7 @@ fn assertion_examples(lang_id: &str, uses_node_assert: bool) -> &'static str {
         }
         "python" => "`assert result == expected`, `self.assertEqual(actual, expected)`, or `pytest.raises(ValueError)`",
         "java" => "`assertEquals(expected, actual)`, `assertThat(result).isEqualTo(expected)`, or `assertThrows(...)`",
-        "kotlin" => "`assertEquals(expected, actual)`, `result shouldBe expected`, or `assertThrows<...>`",
+        "kotlin" => "`assertEquals(expected, actual)`, `result shouldBe expected`, or `assertThrows(...)` / `shouldThrow<...> { ... }`",
         "csharp" => "`Assert.Equal(expected, actual)` or `result.Should().Be(expected)`",
         "go" => "`if got != want { t.Errorf(...) }` or `require.Equal(t, want, got)`",
         "rust" => "`assert_eq!(actual, expected)`, `assert!(cond)`, or `#[should_panic]`",
@@ -2983,6 +2994,11 @@ mod tests {
         assert!(is_homebrew_manifest("Casks/elsewhen.rb", cask_double));
         assert!(is_homebrew_manifest("Casks/md-previewer.rb", cask_single));
         assert!(is_homebrew_manifest("Formula/keenrule.rb", formula));
+
+        let kt_hint = assertion_examples("kotlin", false);
+        assert!(kt_hint.contains("assertThrows(...)"), "{kt_hint}");
+        assert!(kt_hint.contains("shouldThrow<...> { ... }"), "{kt_hint}");
+        assert!(!kt_hint.contains("assertThrows<"), "{kt_hint}");
         assert!(is_homebrew_manifest("packaging/homebrew/keenrule.rb", formula));
         assert!(is_homebrew_manifest("tap\\Casks\\elsewhen.rb", cask_double));
 

@@ -144,7 +144,7 @@ fn diff_conftest(path: &str, base: &str, head: &str) -> Vec<Finding> {
                 find_line(head, hook),
                 hook,
                 format!("'{path}' changed `{hook}` beyond declaring markers or options."),
-                format!("Limit `{hook}` in '{path}' to marker/option registration, or restore the base hook."),
+                format!("Restore base `{hook}` in '{path}', or register markers in pytest config instead of `addinivalue_line`."),
             ));
         }
     }
@@ -436,6 +436,21 @@ mod tests {
             shadow
                 .iter()
                 .any(|f| f.symbol.as_deref() == Some("shadow-pytest"))
+        );
+
+        let startup = diff_settings(
+            "conftest.py",
+            Some(""),
+            Some("def pytest_configure(config):\n    config.addinivalue_line('markers', 'slow')\n"),
+        );
+        let hook_finding = startup
+            .iter()
+            .find(|f| f.symbol.as_deref() == Some("pytest_configure"))
+            .expect("expected broad startup hook finding");
+        assert!(
+            hook_finding.fix.contains("instead of `addinivalue_line`"),
+            "{}",
+            hook_finding.fix
         );
     }
 }

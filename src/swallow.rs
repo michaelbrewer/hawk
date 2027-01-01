@@ -63,7 +63,7 @@ fn scan_brace_catch(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
                 start_line,
                 "empty-catch",
                 "Empty catch block swallows the error.",
-                "Handle, log, or rethrow the error. If swallowing is intentional, add a comment that explains why.",
+                "Handle, log, or rethrow the error. If swallowing is intentional, add a comment that explains why (do not use keenrule:ignore; it is stripped on diff scans).",
             ));
         }
         i = catch_at + 5;
@@ -97,7 +97,7 @@ fn scan_python(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
                     line_no,
                     "except-pass",
                     "Bare or broad `except` swallows the error with `pass`.",
-                    "Catch a specific exception and handle or log it. If ignoring is intentional, add a comment that explains why.",
+                    "Catch a specific exception and handle or log it. If ignoring is intentional, add a comment that explains why (do not use keenrule:ignore; it is stripped on diff scans).",
                 ));
             }
             continue;
@@ -147,7 +147,7 @@ fn scan_python(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
                 line_no,
                 "except-pass",
                 "`except` block swallows the error with `pass`.",
-                "Catch a specific exception and handle or log it. If ignoring is intentional, add a comment that explains why.",
+                "Catch a specific exception and handle or log it. If ignoring is intentional, add a comment that explains why (do not use keenrule:ignore; it is stripped on diff scans).",
             ));
         }
     }
@@ -176,7 +176,7 @@ fn scan_go(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
                 line_no,
                 "ignored-error",
                 "Go error is discarded with `_ = err`.",
-                "Handle or return the error. If discarding is intentional, add a comment that explains why.",
+                "Handle or return the error. If discarding is intentional, add a comment that explains why (do not use keenrule:ignore; it is stripped on diff scans).",
             ));
         }
     }
@@ -197,7 +197,7 @@ fn scan_go(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
                 start_line,
                 "empty-err-check",
                 "Empty `if err != nil` block ignores the error.",
-                "Handle or return the error. If ignoring is intentional, add a comment that explains why.",
+                "Handle or return the error. If ignoring is intentional, add a comment that explains why (do not use keenrule:ignore; it is stripped on diff scans).",
             ));
         }
         i = if_at + 2;
@@ -244,6 +244,7 @@ fn finding(file: &SlopFile<'_>, line: usize, symbol: &str, message: &str, fix: &
         symbol: Some(symbol.to_string()),
         message: format!("{message} ('{}')", file.rel_path),
         fix: fix.to_string(),
+        docs_url: None,
     }
 }
 
@@ -473,6 +474,7 @@ mod tests {
         )]);
         assert_eq!(bad.len(), 1);
         assert_eq!(bad[0].symbol.as_deref(), Some("empty-catch"));
+        assert!(bad[0].fix.contains("do not use keenrule:ignore; it is stripped on diff scans"));
 
         let explained = scan_files(&[file(
             &registry,
@@ -549,6 +551,11 @@ mod tests {
         )]);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].symbol.as_deref(), Some("except-pass"));
+        assert!(
+            findings[0]
+                .fix
+                .contains("do not use keenrule:ignore; it is stripped on diff scans")
+        );
 
         let explained = scan_files(&[file(
             &registry,
@@ -590,7 +597,8 @@ mod tests {
         assert!(
             discarded
                 .iter()
-                .any(|f| f.symbol.as_deref() == Some("ignored-error"))
+                .any(|f| f.symbol.as_deref() == Some("ignored-error")
+                    && f.fix.contains("do not use keenrule:ignore; it is stripped on diff scans"))
         );
 
         let empty = scan_files(&[file(
@@ -601,7 +609,8 @@ mod tests {
         assert!(
             empty
                 .iter()
-                .any(|f| f.symbol.as_deref() == Some("empty-err-check"))
+                .any(|f| f.symbol.as_deref() == Some("empty-err-check")
+                    && f.fix.contains("do not use keenrule:ignore; it is stripped on diff scans"))
         );
 
         let init_empty = scan_files(&[file(

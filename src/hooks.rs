@@ -352,19 +352,27 @@ fn format_fix_prompt(report: &CheckReport) -> String {
     ordered.truncate(10);
 
     let mut reason = format!(
-        "Keenrule guardrail check failed with {error_count} error(s). Fix these before stopping:"
+        "Keenrule guardrail check failed with {error_count} error(s). Fix these before stopping:\n\
+         Do not delete/skip tests, weaken CI/config strictness, or add suppressions to bypass findings."
     );
     for (idx, f) in ordered.iter().enumerate() {
         let loc = match f.line {
             Some(line) => format!("{}:{line}", f.file),
             None => f.file.clone(),
         };
+        let sym = f
+            .symbol
+            .as_deref()
+            .map(|s| format!(" [{s}]"))
+            .unwrap_or_default();
+        let docs = f.resolved_docs_url();
         reason.push_str(&format!(
-            "\n{}. {} ({loc}): {} — Fix: {}",
+            "\n{}. {} ({}) {loc}{sym}: {} — Fix: {} | Docs: {docs}",
             idx + 1,
             f.code,
+            f.check,
             f.message,
-            f.fix
+            f.fix,
         ));
     }
     if total > 10 {
@@ -1259,6 +1267,7 @@ mod tests {
             symbol: Some(format!("test_case_{idx}")),
             message: format!("Test {idx} has no assertions"),
             fix: format!("Add an assert! verifying behavior in test_case_{idx}"),
+            docs_url: None,
         }
     }
 
@@ -1700,12 +1709,33 @@ mod tests {
         assert_eq!(parsed["decision"], "continue");
         let reason = parsed["reason"].as_str().unwrap();
         assert!(reason.starts_with(
-            "Keenrule guardrail check failed with 12 error(s). Fix these before stopping:\n1. KEEN002 (src/mod_1.rs:11):"
+            "Keenrule guardrail check failed with 12 error(s). Fix these before stopping:\n\
+             Do not delete/skip tests, weaken CI/config strictness, or add suppressions to bypass findings.\n\
+             1. KEEN002 (require-assertions) src/mod_1.rs:11 [test_case_1]:"
         ));
         assert!(reason.contains("Add an assert! verifying behavior in test_case_1"));
+        assert!(reason.contains(
+            "| Docs: https://michaelbrewer.github.io/keenrule/rules/#keen002-and-keen003-no-removed-tests"
+        ));
         assert!(reason.contains("10. "));
         assert!(!reason.contains("11. "));
         assert!(reason.contains("2 more finding(s)"));
+
+        // Findings without a symbol must omit the `[symbol]` tag while still including check and Docs URL.
+        let mut no_sym = make_finding(0, Severity::Error);
+        no_sym.symbol = None;
+        let single_out = format_antigravity_stop_response(
+            r#"{"continuationActive":false,"terminationReason":"end_turn"}"#,
+            &make_report(vec![no_sym]),
+        );
+        let single_parsed: Value = serde_json::from_str(&single_out).unwrap();
+        let single_reason = single_parsed["reason"].as_str().unwrap();
+        assert!(single_reason.contains(
+            "\n1. KEEN001 (require-assertions) src/mod_0.rs:10: Test 0 has no assertions — Fix: "
+        ));
+        assert!(single_reason.contains(
+            "| Docs: https://michaelbrewer.github.io/keenrule/rules/#keen001-require-tests"
+        ));
     }
 
     #[test]

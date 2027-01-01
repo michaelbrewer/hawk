@@ -312,6 +312,7 @@ mod tests {
                 symbol: None,
                 message: "possible secret".to_string(),
                 fix: "remove secret".to_string(),
+                docs_url: None,
             }],
         }
     }

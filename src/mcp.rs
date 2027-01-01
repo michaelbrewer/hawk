@@ -426,8 +426,9 @@ fn format_check_summary(
             Some(line) => format!("{}:{line}", f.file),
             None => f.file.clone(),
         };
+        let docs = f.resolved_docs_url();
         out.push_str(&format!(
-            "\n{}. [{sev}] {} ({}) {loc}: {} | Fix: {}",
+            "\n{}. [{sev}] {} ({}) {loc}: {} | Fix: {} | Docs: {docs}",
             idx + 1,
             f.code,
             f.check,
@@ -625,12 +626,20 @@ mod tests {
 
         let content = resp["result"]["content"].as_array().expect("content array");
         assert_eq!(content.len(), 2);
-        assert!(content[0]["text"].as_str().unwrap().contains("keenrule [FAIL]"));
+        let summary_text = content[0]["text"].as_str().unwrap();
+        assert!(summary_text.contains("keenrule [FAIL]"));
+        assert!(summary_text.contains(
+            "| Docs: https://michaelbrewer.github.io/keenrule/rules/#keen004-and-keen005-require-assertions"
+        ));
 
         let report: CheckReport =
             serde_json::from_str(content[1]["text"].as_str().unwrap()).expect("valid CheckReport");
         assert!(!report.passed);
-        assert!(report.findings.iter().any(|f| f.code == "KEEN004"));
+        assert!(report.findings.iter().any(|f| {
+            f.code == "KEEN004"
+                && f.docs_url.as_deref()
+                    == Some("https://michaelbrewer.github.io/keenrule/rules/#keen004-and-keen005-require-assertions")
+        }));
 
         // Agents must not be able to baseline away failures via MCP.
         let baseline_req = json!({
@@ -735,6 +744,9 @@ mod tests {
         assert!(prompt.contains("## Keenrule Findings & Agent Fix Prompts"));
         assert!(prompt.contains("KEEN004"));
         assert!(prompt.contains("**Fix prompt:**"));
+        assert!(prompt.contains(
+            "- Rule docs: https://michaelbrewer.github.io/keenrule/rules/#keen004-and-keen005-require-assertions"
+        ));
         assert!(prompt.contains("## Areas Static Checks Could Not Judge"));
         assert!(prompt.contains("KEENRULE_TRUST_PLUGINS=1"));
 

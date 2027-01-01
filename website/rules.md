@@ -5,7 +5,7 @@ description: Built-in Keenrule guardrails KEEN001 through KEEN018 and KEEN020 th
 
 # Rules reference
 
-Keenrule ships built-in guardrails `KEEN001`–`KEEN018` and `KEEN020`–`KEEN025`, plus `KEEN_PLUGIN` for opt-in external analyzers. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Every finding includes a deterministic Agent Fix Prompt.
+Keenrule ships built-in guardrails `KEEN001`–`KEEN018` and `KEEN020`–`KEEN025`, plus `KEEN_PLUGIN` for opt-in external analyzers. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Every finding includes a deterministic Agent Fix Prompt and a canonical rule documentation link (`docs_url` in JSON and `helpUri` in SARIF 2.1.0).
 
 | Code | Check | Default | What it catches |
 | --- | --- | --- | --- |

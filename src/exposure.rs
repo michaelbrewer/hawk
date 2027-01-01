@@ -1708,6 +1708,7 @@ fn finding(
         symbol: Some(symbol.to_string()),
         message,
         fix,
+        docs_url: None,
     }
 }
 

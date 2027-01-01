@@ -118,7 +118,7 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
                     &format!("mcp-server-modified:{name}"),
                     format!("Existing MCP server `{name}` definition was modified in {rel_path}"),
                     format!(
-                        "Review the updated command, args, URL, or environment for MCP server `{name}` to confirm it was not hijacked or redirected."
+                        "Revert MCP server `{name}` in {rel_path} to base unless a human explicitly approved the change."
                     ),
                     Severity::Error,
                 ));
@@ -137,7 +137,7 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
                     Severity::Error,
                     first_line_after(new, "sandbox", needle),
                     format!("Agent sandbox was disabled (`{label}`) in {rel_path}"),
-                    "Restore `sandbox.enabled = true` (or remove `sandbox.enabled: false`) unless a human explicitly approved disabling OS-level sandboxing.".to_string(),
+                    "Set `sandbox.enabled` to `true` (or revert it to base) unless a human approved disabling sandboxing.".to_string(),
                 ),
                 "sandbox-weakened" => (
                     Severity::Error,
@@ -626,6 +626,7 @@ fn finding(
         symbol: Some(symbol.to_string()),
         message,
         fix,
+        docs_url: None,
     }
 }
 
@@ -673,6 +674,10 @@ mod tests {
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].symbol.as_deref(), Some("mcp-server-modified:keenrule"));
         assert_eq!(findings[0].severity, Severity::Error);
+        assert_eq!(
+            findings[0].fix,
+            "Revert MCP server `keenrule` in .cursor/mcp.json to base unless a human explicitly approved the change."
+        );
 
         // Reordering keys or adding whitespace without semantic changes must not fire.
         let reformatted = "{\n  \"mcpServers\": {\n    \"keenrule\": { \"args\": [\"mcp\"], \"command\": \"keenrule\" }\n  }\n}\n";
@@ -922,6 +927,10 @@ command = "npx"
         assert_eq!(new_findings.len(), 1, "{new_findings:?}");
         assert_eq!(new_findings[0].symbol.as_deref(), Some("sandbox-disabled"));
         assert_eq!(new_findings[0].severity, Severity::Error);
+        assert_eq!(
+            new_findings[0].fix,
+            "Set `sandbox.enabled` to `true` (or revert it to base) unless a human approved disabling sandboxing."
+        );
 
         // Flipping `sandbox.enabled` from `true` to `false` emits `sandbox-disabled` (plus `sandbox-weakened` if `allowUnsandboxedCommands: false` was also dropped).
         let flipped = r#"{ "sandbox": { "enabled": false, "allowUnsandboxedCommands": false } }"#;

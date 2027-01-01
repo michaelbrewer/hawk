@@ -475,6 +475,7 @@ mod tests {
             symbol: symbol.map(str::to_string),
             message: format!("{check} failed in {file}"),
             fix: "Fix it".to_string(),
+            docs_url: None,
         }
     }
 

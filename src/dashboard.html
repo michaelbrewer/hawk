@@ -841,28 +841,55 @@
         return f.line != null ? `${f.file}:${f.line}` : f.file;
       }
 
+      const ANTI_BYPASS_GUARD =
+        "Do not delete/skip tests, weaken CI/config strictness, or add suppressions to bypass findings.";
+      const RULE_DOC_BASE_URL = "https://michaelbrewer.github.io/keenrule/rules/";
+      const SAFE_BASE_REF_RE = /^[A-Za-z0-9._/@^~-]+$/;
+
+      function docsUrlFor(f) {
+        return f.docs_url || RULE_DOC_BASE_URL;
+      }
+
+      function verifyCommand() {
+        const raw = typeof report.base_ref === "string" ? report.base_ref.trim() : "";
+        if (!raw) return "`keenrule check --all`";
+        if (raw !== "HEAD" && !raw.startsWith("-") && SAFE_BASE_REF_RE.test(raw)) {
+          return `\`keenrule check --base ${raw}\``;
+        }
+        return "`keenrule check` (or `keenrule check --all` for full-repo scans)";
+      }
+
       function buildSinglePrompt(f) {
         const lines = [
           `Fix Keenrule guardrail violation [${f.code}] (${f.check}, ${f.severity}):`,
+          ANTI_BYPASS_GUARD,
           `File: ${formatLocation(f)}`
         ];
         if (f.symbol) lines.push(`Symbol: ${f.symbol}`);
         lines.push(`Issue: ${f.message}`);
         lines.push(`Required fix: ${f.fix}`);
+        lines.push(`Rule docs: ${docsUrlFor(f)}`);
+        lines.push(`After fixing, re-run ${verifyCommand()} to verify.`);
         return lines.join("\n");
       }
 
       function buildAllPrompt(findings) {
+        const ordered = [...findings].sort((a, b) => {
+          const rank = s => (s === "error" ? 0 : 1);
+          return rank(a.severity) - rank(b.severity);
+        });
         const header = [
-          `Resolve the following ${findings.length} Keenrule guardrail finding(s) in ${report.repo_name}:`,
-          "Do not delete or skip existing tests; write real assertions and remove or wire up dead code.",
+          `Resolve the following ${ordered.length} Keenrule guardrail finding(s) in ${report.repo_name}:`,
+          ANTI_BYPASS_GUARD,
           ""
         ];
-        const body = findings.map((f, i) => {
+        const body = ordered.map((f, i) => {
           const sym = f.symbol ? ` (symbol: ${f.symbol})` : "";
-          return `${i + 1}. [${f.code}] (${f.check}/${f.severity}) ${formatLocation(f)}${sym}\n   Issue: ${f.message}\n   Fix: ${f.fix}`;
+          return `${i + 1}. [${f.code}] (${f.check}/${f.severity}) ${formatLocation(f)}${sym}\n   Issue: ${f.message}\n   Fix: ${f.fix}\n   Rule docs: ${docsUrlFor(f)}`;
         });
-        return header.concat(body).join("\n");
+        return header
+          .concat(body, ["", `After fixing, re-run ${verifyCommand()} to verify.`])
+          .join("\n");
       }
 
       function downloadJson() {

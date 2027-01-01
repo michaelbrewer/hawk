@@ -776,6 +776,7 @@ fn scan_single_file(
                         "Add real assertions to test '{}' at {}:{} verifying expected return values, state, or errors.",
                         test.name, rel_path, test.line
                     ),
+                    docs_url: None,
                 });
             } else if test.tautological_only {
                 findings.push(Finding {
@@ -794,6 +795,7 @@ fn scan_single_file(
                         "Replace tautological assertions in test '{}' at {}:{} with assertions on real behavior or return values.",
                         test.name, rel_path, test.line
                     ),
+                    docs_url: None,
                 });
             }
         }
@@ -879,10 +881,8 @@ fn cached_dead_code_findings(
                 "Symbol '{}' at {}:{} appears to be dead code (0 references found).",
                 sym.name, rel_path, sym.line
             ),
-            fix: format!(
-                "Symbol '{}' has 0 references anywhere in the repo. Wire it up in production code, delete it if unused, or if invoked dynamically by a framework, add its annotation/name to `.keenrule.toml` or mark it with `keenrule:ignore`.",
-                sym.name
-            ),
+            fix: crate::checks::dead_code_fix(&sym.name),
+            docs_url: None,
         })
         .collect()
 }
@@ -1213,6 +1213,7 @@ mod tests {
             symbol: symbol.map(str::to_string),
             message: "Test finding message".to_string(),
             fix: fix.to_string(),
+            docs_url: None,
         }
     }
 

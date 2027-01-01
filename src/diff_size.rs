@@ -40,7 +40,8 @@ pub fn scan(
         message: format!(
             "Diff changes {total} line(s), above the configured review threshold of {threshold}."
         ),
-        fix: "Split the change into smaller pull requests, or raise `max_diff_lines` after a reviewer agrees the size is justified.".to_string(),
+        fix: "Split the change into smaller pull requests. Do not raise `max_diff_lines` in the same PR (blocked by `KEEN010`); only update it in a separate reviewed PR on the base branch.".to_string(),
+        docs_url: None,
     }]
 }
 
@@ -409,6 +410,7 @@ mod tests {
         let over = scan(&repo.dir, &repo.dir, "main", false, 800, &[]);
         assert_eq!(over.len(), 1, "{over:?}");
         assert_eq!(over[0].symbol.as_deref(), Some("850>800"));
+        assert!(over[0].fix.contains("blocked by `KEEN010`"));
 
         // user_ignores skips the untracked file, dropping total back to 450.
         let ignored = scan(

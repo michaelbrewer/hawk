@@ -345,6 +345,7 @@ pub fn run_plugins(
                             "Inspect plugin `{}` configuration in `.keenrule.toml` and re-run `keenrule check`.",
                             ep.name
                         ),
+                        docs_url: None,
                     }]
                 });
                 (check_name, plugin_findings)
@@ -384,6 +385,7 @@ fn execute_plugin(root: &Path, plugin: &ResolvedPlugin) -> Vec<Finding> {
                         plugin.name
                     ),
                     fix: "Check temporary directory permissions and available disk space, then re-run `keenrule check`.".to_string(),
+                    docs_url: None,
                 }];
             }
         };
@@ -420,9 +422,10 @@ fn execute_plugin(root: &Path, plugin: &ResolvedPlugin) -> Vec<Finding> {
                     plugin.name, plugin.command
                 ),
                 fix: format!(
-                    "Ensure `{}` is installed and on PATH, or update the [[plugins]] entry in `.keenrule.toml`.",
+                    "Install `{}` on PATH and re-run `keenrule check` (do not remove `[[plugins]]` in `.keenrule.toml` in the same PR).",
                     plugin.command
                 ),
+                docs_url: None,
             }];
         }
     };
@@ -502,6 +505,7 @@ fn generic_exit_finding(
         fix: format!(
             "Run `{cmd_display}` locally, resolve the reported issues, and re-run `keenrule check`."
         ),
+        docs_url: None,
     }
 }
 
@@ -548,9 +552,9 @@ pub fn parse_plugin_output(
             message: format!(
                 "Truncated {omitted} additional findings from plugin '{plugin_name}' (cap: {MAX_FINDINGS_PER_PLUGIN})."
             ),
-            fix: format!(
-                "Run `{plugin_name}` directly after fixing the reported items to inspect the remaining findings."
-            ),
+            fix: "Run the configured plugin command directly after fixing the reported items to inspect remaining findings."
+                .to_string(),
+            docs_url: None,
         });
     }
 
@@ -715,6 +719,7 @@ fn parse_sarif(
                 symbol: rule_id.map(str::to_string),
                 message,
                 fix,
+                docs_url: None,
             });
         }
     }
@@ -780,6 +785,7 @@ fn parse_ruff(
             symbol: rule_id.map(str::to_string),
             message,
             fix,
+            docs_url: None,
         });
     }
 
@@ -846,6 +852,7 @@ fn parse_oxlint(
             symbol: rule_id.map(str::to_string),
             message,
             fix,
+            docs_url: None,
         });
     }
 
@@ -917,6 +924,7 @@ fn parse_shellcheck(
             symbol: rule_owned,
             message,
             fix,
+            docs_url: None,
         });
     }
 
@@ -966,6 +974,7 @@ fn parse_hadolint(
             symbol: rule_id.map(str::to_string),
             message,
             fix,
+            docs_url: None,
         });
     }
 
@@ -1027,6 +1036,7 @@ fn parse_sqruff(
                 symbol: rule_id.map(str::to_string),
                 message,
                 fix: default_fix(plugin_name, rule_id, &file),
+                docs_url: None,
             });
         }
     }
@@ -1601,6 +1611,12 @@ mod tests {
         let findings = execute_plugin(&root_guard.0, &missing);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].code, "KEEN_PLUGIN");
+        assert!(
+            findings[0].fix.contains("Install `keenrule-nonexistent-jscpd-binary-xyz` on PATH")
+                && findings[0].fix.contains("do not remove `[[plugins]]`"),
+            "{}",
+            findings[0].fix
+        );
         assert!(!root_guard.0.join(".keenrule").exists());
     }
 
@@ -1659,5 +1675,26 @@ mod tests {
         assert_eq!(err_findings[0].severity, Severity::Error);
         assert!(err_findings[0].message.contains("exited with code 2"));
         assert_ne!(err_findings[0].file, "stale/file.ts");
+    }
+
+    #[test]
+    fn truncation_notice_references_configured_plugin_command() {
+        let items: Vec<String> = (1..=205)
+            .map(|i| {
+                format!(
+                    r#"{{"code":"F401","message":"unused {i}","filename":"a.py","location":{{"row":{i}}}}}"#
+                )
+            })
+            .collect();
+        let stdout = format!("[{}]", items.join(","));
+        let findings =
+            parse_plugin_output("wiz", PluginFormat::Ruff, Some("python"), Path::new("."), &stdout);
+        assert_eq!(findings.len(), MAX_FINDINGS_PER_PLUGIN);
+        let notice = findings.last().unwrap();
+        assert_eq!(notice.code, "KEEN_PLUGIN");
+        assert_eq!(
+            notice.fix,
+            "Run the configured plugin command directly after fixing the reported items to inspect remaining findings."
+        );
     }
 }
