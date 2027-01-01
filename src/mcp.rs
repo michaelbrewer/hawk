@@ -122,7 +122,7 @@ fn tools_list() -> Value {
         "tools": [
             {
                 "name": "hawk_check",
-                "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks) on a repository path, applying base-revision policy and baseline ratcheting.",
+                "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks) on a repository path, applying base-revision policy and baseline ratcheting.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
@@ -145,7 +145,7 @@ fn tools_list() -> Value {
                         "only": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "Run only specific checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain)"
+                            "description": "Run only specific checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks)"
                         },
                         "skip": {
                             "type": "array",

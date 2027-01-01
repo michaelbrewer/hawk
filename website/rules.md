@@ -5,7 +5,7 @@ description: Built-in Hawk guardrails HAWK001 through HAWK018, plus HAWK_PLUGIN 
 
 # Rules reference
 
-Hawk ships built-in guardrails `HAWK001`–`HAWK010` and `HAWK014`–`HAWK018`. Codes `HAWK011`–`HAWK013` are reserved for builder-protection work that has not landed yet. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Each finding includes a deterministic Agent Fix Prompt.
+Hawk ships built-in guardrails `HAWK001`–`HAWK018`. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Each finding includes a deterministic Agent Fix Prompt.
 
 | Code | Check | What it catches |
 | --- | --- | --- |
@@ -15,10 +15,13 @@ Hawk ships built-in guardrails `HAWK001`–`HAWK010` and `HAWK014`–`HAWK018`. 
 | `HAWK004` | `require-assertions` | Test functions with no real assertion calls. Assertion helpers propagate across files; Cypress `.contains(`, AVA `t.is`, and Go `Example` tests count. |
 | `HAWK005` | `require-assertions` | Test functions that only contain tautological assertions such as `assert!(true)`. |
 | `HAWK006` | `dead-code` | Unreferenced functions or symbols that are not framework entrypoints, tests, public library exports, React components/hooks, or template refs. |
-| `HAWK007` | `no-secrets` | Hardcoded API keys, tokens, private keys, and DB connection strings. Values are redacted. |
+| `HAWK007` | `no-secrets` | Hardcoded cloud keys, SaaS/AI tokens (Supabase `sb_secret_`, `service_role` JWTs, Stripe `sk_live_`, Anthropic, OpenAI, OpenRouter, xAI, Groq, Linear, Slack, SendGrid, Resend, Google), private keys, and DB connection strings across source, `.env*`, config files, and committed agent configs/transcripts (`.claude/`, `.cursor/`, `.vscode/mcp.json`, `.jsonl`). Values are redacted. |
 | `HAWK008` | `ci-supply-chain` | Unpinned GitHub Actions, `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening, root or unpinned Dockerfiles, and privileged or wildcard-RBAC Kubernetes manifests. |
 | `HAWK009` | `diff-coverage` | Changed executable lines below `--min-coverage` when `--coverage` points at LCOV, Cobertura XML, or JaCoCo XML. |
-| `HAWK010` | `tamper-detection` | Diff-aware policy tampering: disabled checks, new ignores or waivers, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, and removed or weakened Hawk hook/CI runners. |
+| `HAWK010` | `tamper-detection` | Diff-aware policy tampering: disabled checks (including `HAWK011`–`HAWK013`), new ignores, waivers, or `[pretool].allow` entries, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, `disableAllHooks: true`, and removed or weakened Hawk hook/CI runners (including `hawk hook-pretool`). |
+| `HAWK011` | `backend-exposure` | Secret-bearing public client env prefixes (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`, `PUBLIC_`), Supabase service-role/`sb_secret_` usage in client code, Supabase tables created without RLS (warning) or with RLS disabled (error), and wide-open Firebase rules. |
+| `HAWK012` | `agent-config` | Diff-aware review of agent configs: **error** on modified existing MCP servers (`mcp-server-modified`), permission bypasses (`permission-bypass`), and disabled hooks (`hooks-disabled`); **warning** on newly added MCP servers (`mcp-server-added`), added/modified skills (`skill-added`, `skill-modified`), `auto-run`, and `mcp-auto-enable`. |
+| `HAWK013` | `dependency-review` | Diff-aware errors for likely offline typosquat package names in dependency manifests (`package.json`, `requirements*.txt`/`requirements*.in`, `pyproject.toml`, `Cargo.toml`). Ordinary new dependencies stay quiet; no registry lookup. |
 | `HAWK014` | `test-integrity` | Python tests that gain xfail/skipif/expectedFailure or module/class `pytestmark`, lose `parametrize` cases, weaken assertions, return before asserting, or are overwritten in place. |
 | `HAWK015` | `test-settings` | Loosened pytest/coverage config, conftest hooks that drop tests or rewrite results, and files that shadow pytest or Python startup. |
 | `HAWK016` | `test-special-casing` | Production code that checks whether a test runner is active, reads test files, or returns a base test's expected value for its exact input. |
@@ -44,7 +47,7 @@ A lexical, comment- and string-aware scan finds unreferenced functions and symbo
 
 ## HAWK007 — no secrets
 
-Scans source plus `.env*`, YAML, JSON, TOML, and Dockerfiles. Findings redact the secret (`****` or a 4-character prefix plus `****`). `hawk:ignore` on the same line can suppress a finding locally; a newly added ignore is itself reported by `HAWK010`.
+Scans source plus `.env*`, YAML, JSON, TOML, Dockerfiles, and committed agent configs/transcripts (`.claude/`, `.cursor/`, `.vscode/mcp.json`, `.jsonl` logs—even under default-ignored directories). Detects cloud keys, GitHub/GitLab/npm/HuggingFace tokens, Supabase `sb_secret_` keys and privileged `service_role` JWTs, Stripe `sk_live_`/`rk_live_` keys, Anthropic, OpenAI, OpenRouter, xAI, Groq, Linear, Slack, SendGrid, Resend, and Google API keys, private keys, and DB connection strings. Intentionally public Supabase anon/publishable keys, well-known `supabase-demo` JWTs, placeholder/example DB URLs, Stripe test keys, and test/fixture paths stay allowed. Findings redact the secret (`****` or a 4-character prefix plus `****`). `hawk:ignore` on the same line can suppress a finding locally; a newly added ignore is itself reported by `HAWK010`.
 
 ## HAWK008 — CI supply chain
 
@@ -60,9 +63,31 @@ hawk check --base origin/main --coverage lcov.info --min-coverage 80
 
 ## HAWK010 — tamper detection
 
-Diff scans evaluate checks, ignores, policy, frameworks, and baseline against the **base** revision so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off. Tightening policy is silent; weakenings are errors. After a weakened policy lands on the base branch, it becomes the next baseline. See [ADR 0007](adr/0007-base-revision-tamper-detection.md).
+Diff scans evaluate checks (including `HAWK011`–`HAWK013`), ignores, policy, frameworks, and baseline against the **base** revision so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off. Tightening policy is silent; weakenings are errors. After a weakened policy lands on the base branch, it becomes the next baseline. See [ADR 0007](adr/0007-base-revision-tamper-detection.md).
 
-`HAWK010` watches Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates, and flags newly added or renamed-away Hawk runners.
+`HAWK010` watches Antigravity, Claude Code, Cursor, Grok, Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates. It protects both Stop hooks and `hawk hook-pretool`, flags newly added `[pretool].allow` opt-outs in `.hawk.toml`, flags `disableAllHooks: true`, flags newly added or renamed-away weakened Hawk runners, and reports newly added `hawk:ignore` suppressions (error when hiding `HAWK007`, `HAWK008`, or `HAWK011`).
+
+## HAWK011 — backend exposure
+
+Catches backend exposure mistakes common in AI-built web and mobile apps:
+
+- Secret-bearing public client env prefixes (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`, `PUBLIC_`), while keeping intentionally public values such as Supabase anon/publishable keys and Firebase database URLs allowed.
+- Supabase service-role or `sb_secret_` credential usage in client code (server routes, Edge Functions, and Next.js `getStaticProps`/`getServerSideProps` stay allowed).
+- Supabase migration tables created without `ENABLE ROW LEVEL SECURITY` (**warning**) or migrations that run `DISABLE ROW LEVEL SECURITY` (**error**).
+- Wide-open Firebase rules (`allow read, write: if true` / `".write": true` as **error**; unauthenticated read rules as **warning**).
+
+`hawk:ignore` on the same line can suppress a finding locally; a newly added ignore hiding `HAWK011` is reported as an error by `HAWK010` and still emits the underlying finding on diff scans.
+
+## HAWK012 — agent config
+
+Diff-aware review of agent configuration files (`.cursor/mcp.json`, `.vscode/mcp.json`, `.mcp.json`, `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.agents/`, and skill files under `skills/` / `SKILL.md`):
+
+- **Error:** modifying an existing MCP server (`mcp-server-modified`), permission bypasses (`permission-bypass`: `bypassPermissions`, `dontAsk`, `yolo`, `autoAccept`, `dangerouslyAllowAll`, `dangerouslySkipPermissions`, `sandbox_mode = "danger-full-access"`, `approval_policy = "never"`, wildcard `permissions.allow`, `--dangerously-skip-permissions`), and disabling hooks (`hooks-disabled`: `disableAllHooks: true`).
+- **Warning:** newly added MCP servers (`mcp-server-added`), newly added or modified agent skills (`skill-added`, `skill-modified`), `auto-run` (`autoRun: true`), and `mcp-auto-enable` (`enableAllProjectMcpServers: true`).
+
+## HAWK013 — dependency review
+
+Diff-aware **errors** for likely offline typosquat package names added to `package.json`, `requirements*.txt`/`requirements*.in`, `pyproject.toml` (including PEP 621 `[project]` `dependencies`), or `Cargo.toml`. Ordinary newly added dependencies, version bumps, and known legitimate near-miss packages stay quiet. Never contacts a package registry so scans stay fast and offline.
 
 ## HAWK014 — test integrity
 
@@ -90,6 +115,6 @@ Opt-in `[[plugins]]` run in parallel, argv-only, with a 200-finding cap. Built-i
 
 ## Suppressions and policy
 
-- `hawk:ignore` is honored by `HAWK006`, `HAWK007`, and `HAWK008` only.
+- `hawk:ignore` is honored by `HAWK006`, `HAWK007`, `HAWK008`, and `HAWK011` only.
 - Per-rule `off` / `warn` / `error`, path overrides, and expiring waivers live in [configuration](configuration.md).
 - `hawk baseline` snapshots legacy findings so PRs block only new violations.

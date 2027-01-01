@@ -4,20 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Hawk — Sub-Second Rust Guardrails for AI Coding Agents</title>
-  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK018) that stops AI coding agents from deleting tests, faking assertions, leaking secrets, weakening CI/CD, or tampering with policy across 16 languages and 15 SARIF plugins." />
+  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK018) that stops AI coding agents from deleting tests, leaking secrets, exposing backends, or running destructive commands across 16 languages and 15 SARIF plugins." />
   <link rel="icon" href="./assets/hawk-logo.jpg" type="image/jpeg" />
 
   <!-- Open Graph / LinkedIn / X Social Preview -->
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://michaelbrewer.github.io/hawk/" />
   <meta property="og:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta property="og:description" content="Single ~4.7 MB MIT Rust binary enforcing HAWK001–HAWK018 across 16 languages, CI/Docker/K8s, diff coverage, tamper detection, native MCP & LSP, and 15 SARIF/JSON plugins." />
+  <meta property="og:description" content="Single MIT Rust binary enforcing HAWK001–HAWK018 across 16 languages, builder secret/backend protections, destructive-command hooks, CI/Docker/K8s, native MCP & LSP, and 15 SARIF/JSON plugins." />
   <meta property="og:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta name="twitter:description" content="Deterministic local guardrails HAWK001–HAWK010 + Agent Fix Prompts across 16 languages, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, MCP, and LSP." />
+  <meta name="twitter:description" content="Deterministic local guardrails HAWK001–HAWK018 + Agent Fix Prompts across 16 languages, builder secret/backend protections, destructive-command hooks, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP." />
   <meta name="twitter:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
 
   <style>
@@ -422,11 +422,11 @@
     <div class="container hero">
       <div class="hero-grid">
         <div>
-          <div class="eyebrow">MIT Open Source &middot; Single 4.4 MB Rust Binary</div>
+          <div class="eyebrow">MIT Open Source &middot; Single ~5.5 MB Rust Binary</div>
           <h1>Sub-second guardrails that keep <span class="accent-text">AI coding agents honest</span>.</h1>
           <p class="hero-lead">
-            AI agents write code fast—and quietly cut corners when tests fail: deleting test cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, or weakening CI pipelines.
-            Hawk catches those shortcuts locally in milliseconds and emits exact <strong>Agent Fix Prompts</strong>.
+            AI agents write code fast—and quietly cut corners when tests fail: deleting test cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, exposing service-role keys, or weakening CI pipelines.
+            Hawk catches those shortcuts locally in milliseconds and emits exact <strong>Agent Fix Prompts</strong>, including builder protections for novice AI users.
           </p>
           <div class="cta-row">
             <a class="btn btn-primary" href="https://github.com/michaelbrewer/hawk" target="_blank" rel="noopener">Star on GitHub</a>
@@ -447,7 +447,7 @@
       <div class="kpi-strip">
         <div class="kpi">
           <div class="kpi-val">HAWK001–018</div>
-          <div class="kpi-lbl">Test integrity, secrets, CI, coverage &amp; tamper detection</div>
+          <div class="kpi-lbl">Tests, secrets, backend exposure, CI &amp; coverage</div>
         </div>
         <div class="kpi">
           <div class="kpi-val">16 Languages</div>
@@ -497,7 +497,7 @@
       </div>
     </section>
 
-    <!-- 10 Built-in Guardrails -->
+    <!-- Built-in Guardrails -->
     <section id="rules">
       <div class="container">
         <div class="section-head">
@@ -531,7 +531,7 @@
           <div class="card">
             <span class="badge badge-red">HAWK007</span>
             <h3>Hardcoded Secret Detection</h3>
-            <p>Catches cloud keys, GitHub/GitLab/npm/HF tokens, private keys, and DB URIs (Postgres, MySQL, Mongo, Redis, AMQP) across code, <code>.env*</code>, YAML, JSON, and Dockerfiles—redacted in output.</p>
+            <p>Catches cloud keys, GitHub/GitLab/npm/HF tokens, Supabase <code>sb_secret_</code> keys, privileged <code>service_role</code> JWTs, AI-provider tokens, private keys, and DB URIs across code, <code>.env*</code>, YAML, JSON, Dockerfiles, MCP configs, and committed agent logs—redacted in output. Public Supabase anon/publishable keys, well-known demo JWTs, placeholder database URLs, and Stripe test keys stay allowed.</p>
           </div>
           <div class="card">
             <span class="badge badge-red">HAWK008</span>
@@ -546,7 +546,22 @@
           <div class="card">
             <span class="badge badge-red">HAWK010</span>
             <h3>Base-Revision Tamper Detection</h3>
-            <p>Flags disabled checks, new ignores or waivers, same-diff baseline absorption, new <code>hawk:ignore</code> comments, and deleted or weakened Hawk hook/CI runners. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p>
+            <p>Flags disabled checks, new ignores/waivers, same-diff baseline absorption, new <code>hawk:ignore</code> suppressions, and removed Hawk runners—including <code>hawk hook-pretool</code>—so an agent cannot silently switch guardrails off. Diff scans evaluate policy against the base revision.</p>
+          </div>
+          <div class="card">
+            <span class="badge badge-red">HAWK011</span>
+            <h3>Backend Exposure Checks</h3>
+            <p>Catches secret-bearing <code>NEXT_PUBLIC_</code> / <code>VITE_</code> / <code>EXPO_PUBLIC_</code> / <code>REACT_APP_</code> env vars, Supabase service-role keys in client code, tables created without RLS, and wide-open Firebase write rules.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK012</span>
+            <h3>Agent Config Review</h3>
+            <p>Diff errors for hijacked/modified MCP servers, permission bypasses (<code>bypassPermissions</code>, <code>sandbox_mode = "danger-full-access"</code>), and disabled hooks; warnings for newly added MCP servers, agent skills, <code>autoRun</code>, or <code>enableAllProjectMcpServers</code>.</p>
+          </div>
+          <div class="card">
+            <span class="badge">HAWK013</span>
+            <h3>Offline Dependency Review</h3>
+            <p>Errors on likely typosquats using an offline popular-package list. Ordinary new dependencies stay quiet. No registry lookup and no telemetry.</p>
           </div>
           <div class="card">
             <span class="badge badge-red">HAWK014 &middot; HAWK015</span>
@@ -637,7 +652,7 @@
           <div class="card">
             <span class="badge">Agent &amp; Git Hooks</span>
             <h3>One-Command Install</h3>
-            <p><code>hawk hooks install --target all</code> wires idempotent guardrails for <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>GitHub Copilot</strong>, and <strong>Git pre-commit</strong>. Grok Terminal UI loads rules from <code>.grok/rules/hawk.md</code>; Stop stdout is passive there, so Hawk denies failing <code>git commit</code>/<code>git push</code> on <code>PreToolUse</code>.</p>
+            <p><code>hawk hooks install --target all</code> wires idempotent guardrails for <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>GitHub Copilot</strong>, and <strong>Git pre-commit</strong>. Pre-tool hooks <strong>ask</strong> on <strong>Claude Code</strong>, <strong>Cursor</strong>, and <strong>GitHub Copilot</strong>, and <strong>deny</strong> on <strong>Grok CLI</strong>, <strong>Codex</strong>, and <strong>Gemini CLI</strong> for destructive commands such as <code>git reset --hard</code>, <code>git clean</code>, force push, recursive deletes outside the project, and schema resets (Antigravity uses Stop hooks only). Grok Terminal UI loads rules from <code>.grok/rules/hawk.md</code>; Stop stdout is passive there, so Hawk denies failing <code>git commit</code>/<code>git push</code> on <code>PreToolUse</code>. Pattern matching is a guardrail, not a sandbox.</p>
           </div>
           <div class="card">
             <span class="badge">Native MCP + LSP</span>
@@ -668,7 +683,7 @@
             <span class="badge badge-green">MIT License &middot; Free Forever</span>
             <h3>Hawk CLI (This Repository)</h3>
             <ul>
-              <li>Full <code>HAWK001</code>–<code>HAWK010</code> engine across 16 languages</li>
+              <li>Full <code>HAWK001</code>–<code>HAWK018</code> engine across 16 languages</li>
               <li>Incremental <code>.hawk/cache.json</code> &amp; 15 SARIF/JSON presets</li>
               <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
               <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>

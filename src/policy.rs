@@ -54,9 +54,13 @@ impl BaselineEntry {
             code: f.code.clone(),
             file: f.file.clone(),
             symbol: f.symbol.clone(),
-            // Bind secret, CI/container, and tamper findings per line so adding a second issue
-            // in the same file is never masked; keep HAWK001–HAWK006 resilient to line shifts.
-            line: if matches!(f.code.as_str(), "HAWK007" | "HAWK008" | "HAWK010") {
+            // Bind secret, CI/container, tamper, exposure, and agent-config findings per line so
+            // adding a second issue in the same file is never masked; keep HAWK001–HAWK006 and
+            // HAWK013 (`typosquat:<name>` is already unique per package) resilient to line shifts.
+            line: if matches!(
+                f.code.as_str(),
+                "HAWK007" | "HAWK008" | "HAWK010" | "HAWK011" | "HAWK012"
+            ) {
                 f.line
             } else {
                 None
@@ -141,7 +145,17 @@ pub fn apply_policy(
             None
         };
 
-        let mut level = lookup_rule(&policy.rules, &finding).unwrap_or(RuleLevel::Error);
+        // Unconfigured HAWK011–HAWK013 keep native warning severity. Other checks
+        // still default to error, matching the pre-existing policy behavior.
+        let mut level = lookup_rule(&policy.rules, &finding).unwrap_or_else(|| {
+            if matches!(finding.code.as_str(), "HAWK011" | "HAWK012" | "HAWK013")
+                && finding.severity == Severity::Warning
+            {
+                RuleLevel::Warn
+            } else {
+                RuleLevel::Error
+            }
+        });
 
         for ov in &policy.overrides {
             if !ov
@@ -764,5 +778,19 @@ mod tests {
         assert_eq!(today.len(), 10);
         assert_eq!(&today[4..5], "-");
         assert_eq!(&today[7..8], "-");
+    }
+
+    #[test]
+    fn baseline_omits_line_for_hawk013_typosquats() {
+        let mut finding = sample_finding(
+            "HAWK013",
+            "dependency-review",
+            "package.json",
+            Some("typosquat:expresz"),
+        );
+        finding.line = Some(14);
+        let entry = BaselineEntry::from_finding(&finding);
+        assert_eq!(entry.line, None);
+        assert_eq!(entry.symbol.as_deref(), Some("typosquat:expresz"));
     }
 }

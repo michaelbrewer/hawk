@@ -11,14 +11,47 @@ Stop / AfterAgent adapters print the host continue payload and Hawk fix prompts 
 
 ## Agent and Git hooks
 
-- **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`. On failure the adapter returns `{"decision":"continue","reason":"..."}`.
-- **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk hook-stop --agent claude`). The adapter returns `{"decision":"block","reason":"..."}`.
-- **Cursor:** `.cursor/hooks.json` (`stop` hook running `hawk hook-stop --agent cursor`) + `.cursor/rules/hawk.mdc`. Cursor continues only when the hook prints a non-empty `followup_message`.
-- **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` + `Stop`) + `.grok/rules/hawk.md`. The Terminal UI loads every `*.md` in `.grok/rules/`; a compatibility copy is also written to `.grok/hawk-agent.md`. Trust the folder with `/hooks-trust` before project hooks run. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate, and `Stop` stdout is ignored, so Hawk denies `git commit` / `git push` on `PreToolUse` when the working-tree `hawk check` fails. The PreToolUse hook sets `failClosed`. Agents Window / Grok Build desktop also get a Cursor-style `stop` hook in `.cursor/hooks.json`.
-- **OpenAI Codex:** `.codex/hooks.json` (`Stop` hook running `hawk hook-stop --agent codex`). Review and trust the hook with `/hooks` before Codex will run it.
-- **Gemini CLI:** `.gemini/settings.json` (`AfterAgent` hook running `hawk hook-stop --agent gemini`). On failure the adapter returns `{"decision":"deny","reason":"..."}`. Gemini ignores project hooks until the folder is trusted (`GEMINI_CLI_TRUST_WORKSPACE=true` or the interactive trust prompt).
-- **GitHub Copilot coding agent / CLI:** `.github/hooks/hawk.json` (`sessionStart` installs a checksum-verified Hawk binary when missing; `agentStop` runs `hawk hook-stop --agent copilot`), Hawk rules appended to `.github/copilot-instructions.md`, and `.github/workflows/copilot-setup-steps.yml` when that file is not already present.
+- **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`. On failure the adapter returns `{"decision":"continue","reason":"..."}`. Currently uses `Stop` hooks only (destructive-command pre-tool guard tracked in Issue #18).
+- **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk hook-stop --agent claude` + `PreToolUse` hook with matcher `Bash|PowerShell` running `hawk hook-pretool --agent claude`). Stop returns `{"decision":"block","reason":"..."}`; PreToolUse returns `ask` on destructive commands.
+- **Cursor:** `.cursor/hooks.json` (`stop` hook running `hawk hook-stop --agent cursor` + `beforeShellExecution` hook running `hawk hook-pretool --agent cursor`) + `.cursor/rules/hawk.mdc`. Cursor continues only when `stop` prints a non-empty `followup_message`, and `beforeShellExecution` returns `ask` on destructive commands.
+- **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` with matcher `Bash|run_terminal_command` and `failClosed: true` running `hawk hook-pretool --agent grok` + `Stop`) + `.grok/rules/hawk.md`. The Terminal UI loads every `*.md` in `.grok/rules/`; a compatibility copy is also written to `.grok/hawk-agent.md`. Trust the folder with `/hooks-trust` before project hooks run. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate, and `Stop` stdout is ignored, so Hawk denies destructive commands and denies `git commit` / `git push` on `PreToolUse` when the working-tree `hawk check` fails. Agents Window / Grok Build desktop also get a Cursor-style `stop` hook in `.cursor/hooks.json`.
+- **OpenAI Codex:** `.codex/hooks.json` (`Stop` hook running `hawk hook-stop --agent codex` + `PreToolUse` hook with matcher `Bash|shell|exec_command` running `hawk hook-pretool --agent codex`, returning `deny` on destructive commands). Review and trust the hook with `/hooks` before Codex will run it.
+- **Gemini CLI:** `.gemini/settings.json` (`AfterAgent` hook running `hawk hook-stop --agent gemini` + `BeforeTool` hook with matcher `run_shell_command|Shell` running `hawk hook-pretool --agent gemini`, returning `deny` on destructive commands). On failure `AfterAgent` returns `{"decision":"deny","reason":"..."}`. Gemini ignores project hooks until the folder is trusted (`GEMINI_CLI_TRUST_WORKSPACE=true` or the interactive trust prompt).
+- **GitHub Copilot coding agent / CLI:** `.github/hooks/hawk.json` (`sessionStart` installs a checksum-verified Hawk binary when missing; `preToolUse` runs `hawk hook-pretool --agent copilot`, returning `ask` on destructive commands; `agentStop` runs `hawk hook-stop --agent copilot`), Hawk rules appended to `.github/copilot-instructions.md`, and `.github/workflows/copilot-setup-steps.yml` when that file is not already present.
 - **Git:** `.git/hooks/pre-commit` (`hawk check --staged`)
+
+## Destructive-command pre-tool guard
+
+`hawk hook-pretool --agent <host>` intercepts dangerous shell commands before execution. Because host hook protocols differ on whether `ask` is enforced or silently ignored, Hawk splits the 6 supported hosts explicitly:
+
+| Decision | Hosts & hook wiring |
+| --- | --- |
+| **`ask`** (interactive prompt) | **Claude Code** (`PreToolUse`, matcher `Bash\|PowerShell`), **Cursor** (`beforeShellExecution`), **GitHub Copilot** (`preToolUse`) |
+| **`deny`** (fail closed) | **Grok CLI** (`PreToolUse`, matcher `Bash\|run_terminal_command`, `failClosed: true`), **OpenAI Codex** (`PreToolUse`, matcher `Bash\|shell\|exec_command`), **Gemini CLI** (`BeforeTool`, matcher `run_shell_command\|Shell`) |
+
+Hosts whose hook contract only guarantees `deny` never emit `ask`, so an unrecognized decision cannot fail open. **Antigravity** currently uses `Stop` hooks only (destructive-command guard tracked in Issue #18).
+
+Caught destructive commands (and their `.hawk.toml` `[pretool]` rule IDs):
+
+- `recursive-delete`: recursive deletes escaping the project root (`rm -rf /`, `rm -rf ~`, `rm -rf ..`, absolute paths outside the workspace, and PowerShell `Remove-Item -Recurse` targeting root, home, or parent paths)
+- `git-reset-hard`: `git reset --hard`
+- `git-clean`: `git clean -f` (and other `git clean` deletions)
+- `git-force-push`: `git push --force`, `-f`, or `+ref` (including when combined with `--force-with-lease`)
+- `git-force-with-lease`: `git push --force-with-lease` / `--force-if-includes` without raw `--force`, `-f`, or `+ref`
+- `schema-reset`: `prisma` (`prisma migrate reset`, `prisma db push --force-reset`) and `drizzle-kit` (`drizzle-kit push --force`) forced pushes/resets
+- `supabase-db-reset`: `supabase db reset`
+- `drop-database`: `DROP DATABASE` / `DROP SCHEMA ... CASCADE` / `dropdb`
+
+Teams that routinely use specific commands (for example, lease-checked force pushes or local Supabase resets) can opt out individual rule IDs in `.hawk.toml`:
+
+```toml
+[pretool]
+allow = ["git-force-with-lease", "supabase-db-reset"]
+```
+
+All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-force-push`, `git-force-with-lease`, `schema-reset`, `supabase-db-reset`, `drop-database` (plus `"all"`). Matching is case-insensitive, and allowing one rule still checks any remaining commands in a shell chain.
+
+`hawk hook-pretool` is a pattern-matching guardrail, not a sandbox: obfuscated commands can still run, and hosts without a blocking pre-tool hook are unprotected. Removing `hawk hook-pretool` from watched hook files or adding new `[pretool].allow` entries in PR diffs is flagged by `HAWK010`.
 
 ## GitHub Actions
 

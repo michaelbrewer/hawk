@@ -1,3 +1,4 @@
+pub mod agent_cfg;
 pub mod analyzers;
 pub mod cache;
 pub mod checks;
@@ -5,6 +6,9 @@ pub mod ci_sec;
 pub mod config;
 pub mod coverage;
 pub mod dashboard;
+pub mod deps;
+pub mod destructive;
+pub mod exposure;
 pub mod fix;
 pub mod git;
 pub mod hooks;

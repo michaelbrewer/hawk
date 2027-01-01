@@ -32,9 +32,9 @@ pub struct ReportSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
-    /// Stable rule code: HAWK001..HAWK010 or HAWK_PLUGIN[_<RULE_ID>]
+    /// Stable rule code: HAWK001..HAWK018 or HAWK_PLUGIN[_<RULE_ID>]
     pub code: String,
-    /// Check name: require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, diff-coverage, tamper-detection, plugin:<name>
+    /// Check name: require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, diff-coverage, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks, plugin:<name>
     pub check: String,
     pub severity: Severity,
     pub language: Option<String>,

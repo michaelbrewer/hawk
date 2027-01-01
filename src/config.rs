@@ -10,9 +10,16 @@ pub struct Config {
     pub ignore: Vec<String>,
     pub checks: ChecksConfig,
     pub policy: PolicyConfig,
+    pub pretool: PretoolConfig,
     pub frameworks: HashMap<String, FrameworkOverride>,
     pub custom_languages: Vec<CustomLanguageConfig>,
     pub plugins: Vec<ExternalPlugin>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PretoolConfig {
+    pub allow: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -25,6 +32,9 @@ pub struct ChecksConfig {
     pub no_secrets: bool,
     pub ci_supply_chain: bool,
     pub tamper_detection: bool,
+    pub backend_exposure: bool,
+    pub agent_config: bool,
+    pub dependency_review: bool,
     pub test_integrity: bool,
     pub test_settings: bool,
     pub test_special_casing: bool,
@@ -107,6 +117,9 @@ impl Default for ChecksConfig {
             no_secrets: true,
             ci_supply_chain: true,
             tamper_detection: true,
+            backend_exposure: true,
+            agent_config: true,
+            dependency_review: true,
             test_integrity: true,
             test_settings: true,
             test_special_casing: true,
@@ -181,6 +194,9 @@ dead_code = true
 no_secrets = true
 ci_supply_chain = true
 tamper_detection = true
+backend_exposure = true
+agent_config = true
+dependency_review = true
 test_integrity = true
 test_settings = true
 test_special_casing = true
@@ -202,6 +218,10 @@ silenced_checks = true
 # [policy.overrides.rules]
 # require-tests = "warn"
 # dead-code = "off"
+
+# Opt out specific pre-tool destructive-command guard rules (commit on the base branch):
+# [pretool]
+# allow = ["git-force-with-lease", "supabase-db-reset"]
 
 # Extend any built-in language with custom framework annotations or assertion helpers:
 # [frameworks.java]
