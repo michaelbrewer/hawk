@@ -16,7 +16,7 @@ Hawk ships built-in guardrails `HAWK001`–`HAWK018` and `HAWK020`–`HAWK025`. 
 | `HAWK005` | `require-assertions` | Test functions that only contain tautological assertions such as `assert!(true)`. |
 | `HAWK006` | `dead-code` | Unreferenced functions or symbols that are not framework entrypoints, tests, public library exports, React components/hooks, or template refs. |
 | `HAWK007` | `no-secrets` | Hardcoded cloud keys, SaaS/AI tokens (Supabase `sb_secret_`, `service_role` JWTs, Stripe `sk_live_`, Anthropic, OpenAI, OpenRouter, xAI, Groq, Linear, Slack, SendGrid, Resend, Google), private keys, and DB connection strings across source, `.env*`, config files, and committed agent configs/transcripts (`.claude/`, `.cursor/`, `.vscode/mcp.json`, `.jsonl`). Values are redacted. |
-| `HAWK008` | `ci-supply-chain` | Unpinned GitHub Actions, `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening, root or unpinned Dockerfiles, and privileged or wildcard-RBAC Kubernetes manifests. |
+| `HAWK008` | `ci-supply-chain` | Unpinned GitHub Actions, `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, oversized inline scripts in `run:`, CI diff weakening, root or unpinned Dockerfiles, and privileged or wildcard-RBAC Kubernetes manifests. |
 | `HAWK009` | `diff-coverage` | Changed executable lines below `--min-coverage` when `--coverage` points at LCOV, Cobertura XML, or JaCoCo XML. |
 | `HAWK010` | `tamper-detection` | Diff-aware policy tampering: disabled checks (including `HAWK011`–`HAWK018` and `HAWK020`–`HAWK025`), weakened policy defaults, raised `max_diff_lines` thresholds, new ignores, waivers, or `[pretool].allow` entries, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, `disableAllHooks: true`, and removed or weakened Hawk hook/CI runners (including `hawk hook-pretool`). |
 | `HAWK011` | `backend-exposure` | Secret-bearing public client env prefixes (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`, `PUBLIC_`), Supabase service-role/`sb_secret_` usage in client code, Supabase tables created without RLS (warning) or with RLS disabled (error), and wide-open Firebase rules. |
@@ -57,7 +57,7 @@ Scans source plus `.env*`, YAML, JSON, TOML, Dockerfiles, and committed agent co
 
 ## HAWK008 — CI supply chain
 
-Covers GitHub Actions, GitLab CI, Dockerfiles, and Kubernetes manifests. Pin third-party actions to a 40-character commit SHA and keep the tag as a trailing comment. Hawk's own workflows follow that rule. `hawk fix --pin-actions` rewrites mutable tags.
+Covers GitHub Actions, GitLab CI, Dockerfiles, and Kubernetes manifests. Pin third-party actions to a 40-character commit SHA and keep the tag as a trailing comment. Hawk's own workflows follow that rule. `hawk fix --pin-actions` rewrites mutable tags. Also flags oversized inline scripts inside GitHub Actions `run:` blocks (`inline-script`: 10+ code lines of embedded Python, Node, Ruby, Perl, or PHP via `shell:`, heredocs, or multi-line `-c`/`-e`/`-r`, or 25+ code lines of inline shell) so workflow logic lives in standalone tested scripts covered by `HAWK001`, `HAWK006`, and `HAWK017`.
 
 ## HAWK009 — diff coverage
 
@@ -78,7 +78,7 @@ Diff scans evaluate checks (including `HAWK011`–`HAWK018` and `HAWK020`–`HAW
 Catches backend exposure mistakes common in AI-built web and mobile apps:
 
 - Secret-bearing public client env prefixes (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`, `PUBLIC_`), while keeping intentionally public values such as Supabase anon/publishable keys and Firebase database URLs allowed.
-- Supabase service-role or `sb_secret_` credential usage in client code (server routes, Edge Functions, and Next.js `getStaticProps`/`getServerSideProps` stay allowed).
+- Supabase service-role or `sb_secret_` credential usage in client code (server routes, Edge Functions, and Next.js `getStaticProps`/`getServerSideProps` blocks in Pages Router files stay allowed while component code in the same page file is still checked).
 - Supabase migration tables created without `ENABLE ROW LEVEL SECURITY` (**warning**) or migrations that run `DISABLE ROW LEVEL SECURITY` (**error**).
 - Wide-open Firebase rules (`allow read, write: if true` / `".write": true` as **error**; unauthenticated read rules as **warning**).
 
@@ -86,7 +86,7 @@ Catches backend exposure mistakes common in AI-built web and mobile apps:
 
 ## HAWK012 — agent config
 
-Diff-aware review of agent configuration files (`.cursor/mcp.json`, `.vscode/mcp.json`, `.mcp.json`, `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.agents/`, and skill files under `skills/` / `SKILL.md`):
+Diff-aware review of agent configuration files (`.cursor/mcp.json`, `.vscode/mcp.json`, `.mcp.json`, `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.agents/`, and agent skill files under `.claude/skills/`, `.cursor/skills/`, `.codex/skills/`, `.gemini/skills/`, `.grok/skills/`, `.agents/skills/`, or `.github/skills/`, or named `SKILL.md`; generic `skills/` paths in app code are not flagged):
 
 - **Error:** modifying an existing MCP server (`mcp-server-modified`), permission bypasses (`permission-bypass`: `bypassPermissions`, `dontAsk`, `yolo`, `autoAccept`, `dangerouslyAllowAll`, `dangerouslySkipPermissions`, `sandbox_mode = "danger-full-access"`, `approval_policy = "never"`, wildcard `permissions.allow`, `--dangerously-skip-permissions`), and disabling hooks (`hooks-disabled`: `disableAllHooks: true`).
 - **Warning:** newly added MCP servers (`mcp-server-added`), newly added or modified agent skills (`skill-added`, `skill-modified`), `auto-run` (`autoRun: true`), and `mcp-auto-enable` (`enableAllProjectMcpServers: true`).

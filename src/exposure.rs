@@ -473,6 +473,253 @@ fn mask_astro_frontmatter(content: &str) -> String {
     out
 }
 
+fn is_pages_router_path(trimmed_path: &str) -> bool {
+    if is_server_only_path(trimmed_path) {
+        return false;
+    }
+    let Some((parent, _)) = trimmed_path.rsplit_once('/') else {
+        return false;
+    };
+    let segs: Vec<&str> = parent.split('/').collect();
+    let Some(idx) = segs.iter().position(|&s| s == "pages") else {
+        return false;
+    };
+    !segs[..idx].iter().any(|s| {
+        matches!(
+            *s,
+            "components"
+                | "app"
+                | "hooks"
+                | "client"
+                | "browser"
+                | "views"
+                | "screens"
+                | "lib"
+                | "utils"
+        )
+    })
+}
+
+#[derive(Default)]
+struct DelimDepth {
+    paren: usize,
+    bracket: usize,
+    brace: usize,
+}
+
+impl DelimDepth {
+    fn is_zero(&self) -> bool {
+        self.paren == 0 && self.bracket == 0 && self.brace == 0
+    }
+
+    fn step(&mut self, b: u8) {
+        match b {
+            b'(' => self.paren += 1,
+            b')' => self.paren = self.paren.saturating_sub(1),
+            b'[' => self.bracket += 1,
+            b']' => self.bracket = self.bracket.saturating_sub(1),
+            b'{' => self.brace += 1,
+            b'}' => self.brace = self.brace.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
+fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+fn find_matching_delim(bytes: &[u8], open_idx: usize, open: u8, close: u8) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, &b) in bytes.iter().enumerate().skip(open_idx) {
+        if b == open {
+            depth += 1;
+        } else if b == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i + 1);
+            }
+        }
+    }
+    None
+}
+
+fn skip_balanced_angle(bytes: &[u8], open_idx: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, &b) in bytes.iter().enumerate().skip(open_idx) {
+        if b == b'<' {
+            depth += 1;
+        } else if b == b'>' && (i == 0 || bytes[i - 1] != b'=') {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i + 1);
+            }
+        }
+    }
+    None
+}
+
+fn scan_expr_end(bytes: &[u8], start: usize) -> usize {
+    let mut depth = DelimDepth::default();
+    for (i, &b) in bytes.iter().enumerate().skip(start) {
+        if depth.is_zero() && (b == b';' || b == b'\n') {
+            return if b == b';' { i + 1 } else { i };
+        }
+        depth.step(b);
+    }
+    bytes.len()
+}
+
+fn find_pages_export_end(stripped: &str, match_start: usize, match_end: usize) -> Option<usize> {
+    let bytes = stripped.as_bytes();
+    if stripped[match_start..match_end].contains("function") {
+        let mut i = skip_ws(bytes, match_end);
+        if bytes.get(i) == Some(&b'<') {
+            i = skip_balanced_angle(bytes, i)?;
+            i = skip_ws(bytes, i);
+        }
+        if bytes.get(i) != Some(&b'(') {
+            return None;
+        }
+        i = find_matching_delim(bytes, i, b'(', b')')?;
+
+        let mut saw_colon = false;
+        let mut angle = 0usize;
+        let mut depth = DelimDepth::default();
+        while i < bytes.len() {
+            let b = bytes[i];
+            if angle == 0 && depth.is_zero() {
+                match b {
+                    b':' => saw_colon = true,
+                    b';' => return Some(i + 1),
+                    b'{' => {
+                        let end = find_matching_delim(bytes, i, b'{', b'}')?;
+                        // Inline object return types (`: { props: Props } { ... }`) precede another `{`, `|`, `&`, or `[`.
+                        if saw_colon {
+                            let next = skip_ws(bytes, end);
+                            if matches!(bytes.get(next), Some(b'{' | b'|' | b'&' | b'[')) {
+                                i = next;
+                                continue;
+                            }
+                        }
+                        return Some(end);
+                    }
+                    _ => {}
+                }
+            }
+            if b == b'<' {
+                angle += 1;
+            } else if b == b'>' && (i == 0 || bytes[i - 1] != b'=') {
+                angle = angle.saturating_sub(1);
+            } else {
+                depth.step(b);
+            }
+            i += 1;
+        }
+        return None;
+    }
+
+    let mut i = match_end;
+    let mut depth = DelimDepth::default();
+    let mut init_start = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if depth.is_zero() {
+            if b == b';' {
+                return Some(i + 1);
+            }
+            if b == b'='
+                && bytes.get(i + 1) != Some(&b'=')
+                && bytes.get(i + 1) != Some(&b'>')
+                && !matches!(
+                    i.checked_sub(1).and_then(|p| bytes.get(p)),
+                    Some(b'!' | b'<' | b'>' | b'=')
+                )
+            {
+                init_start = Some(i + 1);
+                break;
+            }
+        }
+        depth.step(b);
+        i += 1;
+    }
+
+    let mut i = init_start?;
+    let mut saw_token = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if depth.is_zero() {
+            if b == b'=' && bytes.get(i + 1) == Some(&b'>') {
+                let body_start = skip_ws(bytes, i + 2);
+                return match bytes.get(body_start) {
+                    Some(b'{') => find_matching_delim(bytes, body_start, b'{', b'}'),
+                    Some(_) => Some(scan_expr_end(bytes, body_start)),
+                    None => Some(bytes.len()),
+                };
+            }
+            if b == b';' {
+                return Some(i + 1);
+            }
+            if b == b'\n' && saw_token {
+                let next = skip_ws(bytes, i + 1);
+                if !bytes[next..].starts_with(b"=>") {
+                    return Some(i);
+                }
+                i = next;
+                continue;
+            }
+        }
+        if !b.is_ascii_whitespace() {
+            saw_token = true;
+        }
+        depth.step(b);
+        i += 1;
+    }
+    Some(bytes.len())
+}
+
+/// Replace non-newline characters inside Next.js Pages Router `getStaticProps` /
+/// `getServerSideProps` exports with spaces so line numbers stay aligned while
+/// component code in the same file remains scanned for service-role env vars.
+fn mask_pages_server_exports(content: &str) -> String {
+    let stripped = crate::parse::strip_comments_and_strings(content, crate::lang::CommentStyle::CStyle);
+    if stripped.len() != content.len() {
+        return content.to_string();
+    }
+
+    let mut out = String::with_capacity(content.len());
+    let mut cursor = 0usize;
+    for m in pages_server_export_regex().find_iter(&stripped) {
+        let start = m.start();
+        if start < cursor {
+            continue;
+        }
+        let Some(end) = find_pages_export_end(&stripped, start, m.end()) else {
+            continue;
+        };
+        if !content.is_char_boundary(start) || !content.is_char_boundary(end) {
+            continue;
+        }
+        out.push_str(&content[cursor..start]);
+        for ch in content[start..end].chars() {
+            if matches!(ch, '\n' | '\r') {
+                out.push(ch);
+            } else {
+                out.push(' ');
+            }
+        }
+        cursor = end;
+    }
+    if cursor == 0 {
+        return content.to_string();
+    }
+    out.push_str(&content[cursor..]);
+    out
+}
+
 /// Scan a file for backend exposure mistakes common in AI-built apps (HAWK011).
 pub fn scan_exposure(rel_path: &str, content: &str, supabase_repo: bool) -> Vec<Finding> {
     scan_exposure_with_schemas(rel_path, content, supabase_repo, &["public".to_string()])
@@ -490,32 +737,42 @@ pub fn scan_exposure_with_schemas(
     let lower_path = rel_path.replace('\\', "/").to_ascii_lowercase();
     let trimmed_path = lower_path.trim_start_matches("./");
     let test_path = crate::secrets::is_test_fixture_path(trimmed_path);
-    let example_path = trimmed_path.contains("/example/")
-        || trimmed_path.contains("/examples/")
-        || trimmed_path.starts_with("examples/");
+    let example_path = trimmed_path.starts_with("example/")
+        || trimmed_path.starts_with("examples/")
+        || trimmed_path.contains("/example/")
+        || trimmed_path.contains("/examples/");
     let has_use_server = content.contains("\"use server\"") || content.contains("'use server'");
     let has_use_client = content.contains("\"use client\"") || content.contains("'use client'");
-    let pages_server = pages_server_export_regex().is_match(content);
+    let mask_pages_exports = is_pages_router_path(trimmed_path)
+        && !has_use_client
+        && pages_server_export_regex().is_match(content);
 
-    let client_base = !test_path
-        && !example_path
+    let client_candidate = !test_path
         && !has_use_server
         && !is_server_only_path(trimmed_path)
         && (has_use_client
             || is_client_code_path(trimmed_path)
             || is_src_client_module(trimmed_path, content));
-    let client = client_base && (has_use_client || !pages_server);
+    let check_service_role = client_candidate && (!example_path || has_use_client);
+    let check_sb_secret = client_candidate;
     let sql_file = is_sql_path(trimmed_path);
     let astro_masked = trimmed_path
         .ends_with(".astro")
         .then(|| mask_astro_frontmatter(content));
+    let astro_base = astro_masked.as_deref().unwrap_or(content);
+    let pages_masked = mask_pages_exports.then(|| mask_pages_server_exports(astro_base));
     let mut astro_lines = astro_masked.as_deref().map(str::lines);
+    let mut pages_lines = pages_masked.as_deref().map(str::lines);
 
     for (idx, line) in content.lines().enumerate() {
-        let client_line = astro_lines
+        let astro_line = astro_lines
             .as_mut()
             .and_then(Iterator::next)
             .unwrap_or(line);
+        let service_role_line = pages_lines
+            .as_mut()
+            .and_then(Iterator::next)
+            .unwrap_or(astro_line);
         if crate::secrets::has_inline_ignore(line) {
             continue;
         }
@@ -542,8 +799,12 @@ pub fn scan_exposure_with_schemas(
             }
         }
 
-        if (client && service_role_ref_regex().is_match(client_line))
-            || (client_base && hardcoded_sb_secret_regex().is_match(client_line))
+        let has_sb_secret = check_sb_secret
+            && hardcoded_sb_secret_regex().find_iter(astro_line).any(|m| {
+                !example_path || has_use_client || !crate::secrets::has_placeholder(m.as_str())
+            });
+        if (check_service_role && service_role_ref_regex().is_match(service_role_line))
+            || has_sb_secret
         {
             findings.push(finding(
                 rel_path,
@@ -1033,12 +1294,124 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
                 .all(|f| f.symbol.as_deref() != Some("service-role-in-client")),
             "{findings:?}"
         );
-        let pages = "export const getStaticProps = async () => ({ props: {} });\nconst key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n";
+        let pages_arrow = "export const getStaticProps = async () => ({ props: { key: process.env.SUPABASE_SERVICE_ROLE_KEY } });\n";
         assert!(
-            scan_exposure("pages/tickets.tsx", pages, false)
-                .iter()
-                .all(|f| f.symbol.as_deref() != Some("service-role-in-client")),
-            "Pages Router data functions run on the server"
+            scan_exposure("pages/tickets.tsx", pages_arrow, false).is_empty(),
+            "Pages Router arrow expression data functions run on the server"
+        );
+        let pages_block = "export const getStaticProps = async () => {\n  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n  return { props: { key } };\n};\n";
+        assert!(
+            scan_exposure("pages/tickets.tsx", pages_block, false).is_empty(),
+            "Pages Router block arrow data functions run on the server"
+        );
+        let pages_fn = "export async function getServerSideProps(): Promise<{ props: { key: string | undefined } }> {\n  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n  return { props: { key } };\n}\n";
+        assert!(
+            scan_exposure("pages/tickets.tsx", pages_fn, false).is_empty(),
+            "Pages Router async function data functions run on the server"
+        );
+    }
+
+    #[test]
+    fn pages_router_masks_only_server_exports() {
+        let page = [
+            "// café 🚀",
+            "export async function getServerSideProps() {",
+            "  const brace = \"}\";",
+            "  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;",
+            "  return { props: { key, brace } };",
+            "}",
+            "export default function TicketsPage() {",
+            "  const leaked = process.env.SUPABASE_SERVICE_ROLE_KEY;",
+            "  return <div>{leaked}</div>;",
+            "}",
+        ]
+        .join("\n");
+        let findings = scan_exposure("pages/tickets.tsx", &page, false);
+        let summary: Vec<_> = findings
+            .iter()
+            .map(|f| (f.symbol.as_deref().unwrap_or(""), f.line.unwrap_or(0)))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("service-role-in-client", 8)],
+            "only component code outside getServerSideProps must fire: {findings:?}"
+        );
+
+        let single_line = "export const getStaticProps = () => process.env.SUPABASE_SERVICE_ROLE_KEY;\nexport default function Page() { return process.env.SUPABASE_SERVICE_ROLE_KEY; }\n";
+        let single_findings = scan_exposure("pages/index.tsx", single_line, false);
+        assert_eq!(single_findings.len(), 1, "{single_findings:?}");
+        assert_eq!(single_findings[0].line, Some(2));
+
+        let wrapped = "export const getStaticProps = withAuth(async () => {\n  return process.env.SUPABASE_SERVICE_ROLE_KEY;\n});\nexport default function Page() { return process.env.SUPABASE_SERVICE_ROLE_KEY; }\n";
+        let wrapped_findings = scan_exposure("pages/wrapped.tsx", wrapped, false);
+        assert_eq!(wrapped_findings.len(), 1, "{wrapped_findings:?}");
+        assert_eq!(wrapped_findings[0].line, Some(4));
+
+        let ternary = "export const getStaticProps = () => (cond) ? { props: { key: process.env.SUPABASE_SERVICE_ROLE_KEY } } : { props: {} };\nexport default function Page() { return process.env.SUPABASE_SERVICE_ROLE_KEY; }\n";
+        let ternary_findings = scan_exposure("pages/ternary.tsx", ternary, false);
+        assert_eq!(ternary_findings.len(), 1, "{ternary_findings:?}");
+        assert_eq!(ternary_findings[0].line, Some(2));
+
+        let non_pages = "export const getStaticProps = async () => {\n  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n  return { props: { key } };\n};\n";
+        for path in [
+            "src/components/Admin.tsx",
+            "src/components/pages/Admin.tsx",
+            "app/pages/Admin.tsx",
+        ] {
+            let non_pages_findings = scan_exposure(path, non_pages, false);
+            assert_eq!(non_pages_findings.len(), 1, "{path}: {non_pages_findings:?}");
+            assert_eq!(non_pages_findings[0].line, Some(2), "{path}");
+        }
+
+        let use_client_page = "\"use client\";\nexport async function getStaticProps() {\n  return { props: { key: process.env.SUPABASE_SERVICE_ROLE_KEY } };\n}\n";
+        let use_client_findings = scan_exposure("pages/client.tsx", use_client_page, false);
+        assert_eq!(use_client_findings.len(), 1, "{use_client_findings:?}");
+        assert_eq!(use_client_findings[0].line, Some(3));
+    }
+
+    #[test]
+    fn narrows_examples_exemption_for_use_client_and_real_sb_secrets() {
+        let real_sb = format!("sb_secret_{}", "abcdefghijklmnop");
+        for path in ["examples/next/components/Auth.tsx", "example/Auth.tsx"] {
+            let use_client_env = "\"use client\";\nconst key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n";
+            let env_findings = scan_exposure(path, use_client_env, false);
+            assert_eq!(env_findings.len(), 1, "{path}: {env_findings:?}");
+            assert_eq!(
+                env_findings[0].symbol.as_deref(),
+                Some("service-role-in-client")
+            );
+
+            let use_client_sb = format!("\"use client\";\nconst key = \"{real_sb}\";\n");
+            assert_eq!(
+                scan_exposure(path, &use_client_sb, false).len(),
+                1,
+                "{path} must flag sb_secret_ under use client"
+            );
+
+            let bare_real_sb = format!("const exampleKey = \"{real_sb}\";\n");
+            assert_eq!(
+                scan_exposure(path, &bare_real_sb, false).len(),
+                1,
+                "{path} must flag non-placeholder sb_secret_ without use client"
+            );
+
+            let placeholder_sb = "const key = \"sb_secret_your_key_here\";\n";
+            assert!(
+                scan_exposure(path, placeholder_sb, false).is_empty(),
+                "{path} must keep placeholder sb_secret_ quiet"
+            );
+
+            let bare_env = "const key = process.env.SUPABASE_SERVICE_ROLE_KEY;\n";
+            assert!(
+                scan_exposure(path, bare_env, false).is_empty(),
+                "{path} must keep non-use-client env refs quiet"
+            );
+        }
+
+        let server_example_sb = format!("const key = \"{real_sb}\";\n");
+        assert!(
+            scan_exposure("examples/server/seed.ts", &server_example_sb, false).is_empty(),
+            "non-client example scripts must stay exempted"
         );
     }
 

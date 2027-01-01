@@ -129,6 +129,28 @@ pub fn load_baseline(path: &Path) -> Result<Option<BaselineFile>, String> {
     Ok(Some(baseline))
 }
 
+/// Rules whose unconfigured default policy level is `warn` (accepted by rule code or check name).
+/// Shared with `tamper::default_rule_level` so policy evaluation and HAWK010 tamper checks stay aligned.
+pub(crate) fn is_default_warn_rule(key: &str) -> bool {
+    matches!(
+        key.trim().to_ascii_lowercase().replace('_', "-").as_str(),
+        "hawk017"
+            | "hawk020"
+            | "hawk021"
+            | "hawk022"
+            | "hawk023"
+            | "hawk024"
+            | "hawk025"
+            | "python-analyzers"
+            | "type-escape"
+            | "swallowed-errors"
+            | "over-mocking"
+            | "diff-size"
+            | "strictness-weakening"
+            | "unvalidated-parse"
+    )
+}
+
 /// Apply policy rules, path overrides (with waiver expiry enforcement), and baseline ratcheting.
 pub fn apply_policy(
     mut report: CheckReport,
@@ -154,21 +176,12 @@ pub fn apply_policy(
             None
         };
 
-        // Unconfigured HAWK011–HAWK013 and HAWK020–HAWK025 keep native warning severity. Other
-        // checks still default to error, matching the pre-existing policy behavior.
+        // Unconfigured HAWK011–HAWK013 (mixed error/warn) and unconditionally default-warn rules
+        // (HAWK017, HAWK020–HAWK025) keep native warning severity. Other checks default to error.
         let mut level = lookup_rule(&policy.rules, &finding).unwrap_or_else(|| {
-            if matches!(
-                finding.code.as_str(),
-                "HAWK011"
-                    | "HAWK012"
-                    | "HAWK013"
-                    | "HAWK020"
-                    | "HAWK021"
-                    | "HAWK022"
-                    | "HAWK023"
-                    | "HAWK024"
-                    | "HAWK025"
-            ) && finding.severity == Severity::Warning
+            if (matches!(finding.code.as_str(), "HAWK011" | "HAWK012" | "HAWK013")
+                || is_default_warn_rule(&finding.code))
+                && finding.severity == Severity::Warning
             {
                 RuleLevel::Warn
             } else {
@@ -851,6 +864,44 @@ mod tests {
         }
         for code in ["HAWK014", "HAWK018", "HAWK_PLUGIN"] {
             assert_eq!(by_code.get(code), Some(&Severity::Error), "code={code}");
+        }
+    }
+
+    #[test]
+    fn unconfigured_hawk017_warning_stays_warn_unless_escalated() {
+        let mut warning = sample_finding("HAWK017", "python-analyzers", "src/app.py", Some("ruff"));
+        warning.severity = Severity::Warning;
+
+        let default_outcome = apply_policy(
+            sample_report(vec![warning.clone()]),
+            &PolicyConfig::default(),
+            None,
+            "2026-06-01",
+        );
+        assert!(default_outcome.report.passed);
+        assert_eq!(default_outcome.report.summary.warnings, 1);
+        assert_eq!(default_outcome.report.summary.errors, 0);
+        assert_eq!(default_outcome.report.findings[0].severity, Severity::Warning);
+
+        for key in ["HAWK017", "python-analyzers"] {
+            let policy = PolicyConfig {
+                rules: BTreeMap::from([(key.to_string(), RuleLevel::Error)]),
+                ..Default::default()
+            };
+            let outcome = apply_policy(
+                sample_report(vec![warning.clone()]),
+                &policy,
+                None,
+                "2026-06-01",
+            );
+            assert!(!outcome.report.passed, "key={key}");
+            assert_eq!(outcome.report.summary.errors, 1, "key={key}");
+            assert_eq!(outcome.report.summary.warnings, 0, "key={key}");
+            assert_eq!(
+                outcome.report.findings[0].severity,
+                Severity::Error,
+                "key={key}"
+            );
         }
     }
 }
