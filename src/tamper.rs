@@ -1543,20 +1543,10 @@ fn effective_max_diff_lines(n: usize) -> usize {
 }
 
 fn default_rule_level(key: &str) -> RuleLevel {
-    match key.trim().to_ascii_lowercase().replace('_', "-").as_str() {
-        "hawk020"
-        | "hawk021"
-        | "hawk022"
-        | "hawk023"
-        | "hawk024"
-        | "hawk025"
-        | "type-escape"
-        | "swallowed-errors"
-        | "over-mocking"
-        | "diff-size"
-        | "strictness-weakening"
-        | "unvalidated-parse" => RuleLevel::Warn,
-        _ => RuleLevel::Error,
+    if crate::policy::is_default_warn_rule(key) {
+        RuleLevel::Warn
+    } else {
+        RuleLevel::Error
     }
 }
 
@@ -2417,6 +2407,54 @@ mod tests {
             enforcement_policy(&base_strict.policy, &warn_waiver.policy)
                 .overrides
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn hawk017_default_warn_policy_tamper_semantics() {
+        let base_default = Config::default();
+        let explicit_warn =
+            cfg_from("[policy.rules]\nHAWK017 = \"warn\"\npython-analyzers = \"warn\"\n");
+        assert!(
+            diff_config(&base_default, &explicit_warn, ".hawk.toml").is_empty(),
+            "explicitly setting default-warn HAWK017 to warn is not a downgrade"
+        );
+
+        let turned_off =
+            cfg_from("[policy.rules]\nHAWK017 = \"off\"\npython-analyzers = \"off\"\n");
+        let off_findings = diff_config(&base_default, &turned_off, ".hawk.toml");
+        for sym in ["policy-downgrade:HAWK017", "policy-downgrade:python-analyzers"] {
+            assert!(
+                off_findings.iter().any(|f| {
+                    f.code == RULE_CODE
+                        && f.severity == Severity::Error
+                        && f.symbol.as_deref() == Some(sym)
+                }),
+                "missing {sym}: {off_findings:?}"
+            );
+        }
+        let enforced_off = enforcement_policy(&base_default.policy, &turned_off.policy);
+        assert_eq!(enforced_off.rules.get("HAWK017"), Some(&RuleLevel::Warn));
+        assert_eq!(
+            enforced_off.rules.get("python-analyzers"),
+            Some(&RuleLevel::Warn)
+        );
+
+        let base_strict = cfg_from("[policy.rules]\nHAWK017 = \"error\"\n");
+        let downgraded_warn = cfg_from("[policy.rules]\nHAWK017 = \"warn\"\n");
+        let downgrade_findings = diff_config(&base_strict, &downgraded_warn, ".hawk.toml");
+        assert!(
+            downgrade_findings.iter().any(|f| {
+                f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("policy-downgrade:HAWK017")
+            }),
+            "{downgrade_findings:?}"
+        );
+        let enforced_downgrade = enforcement_policy(&base_strict.policy, &downgraded_warn.policy);
+        assert_eq!(
+            enforced_downgrade.rules.get("HAWK017"),
+            Some(&RuleLevel::Error)
         );
     }
 }

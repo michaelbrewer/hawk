@@ -167,15 +167,10 @@ pub fn render_tailored_toml(
     let _ = write!(
         out,
         "\nignore = [\n  # \"generated/\",\n  # \"migrations/\",\n]\n\n\
-         [checks]\n\
-         require_tests = true\n\
-         no_removed_tests = true\n\
-         require_assertions = true\n\
-         dead_code = true\n\
-         no_secrets = true\n\
-         ci_supply_chain = true\n\n\
+         {checks}\n\
          [policy.rules]\n\
-         dead-code = \"{dead_code_level}\"\n"
+         dead-code = \"{dead_code_level}\"\n",
+        checks = config::STARTER_CHECKS_TOML,
     );
 
     if enable_plugins && !profile.installed_plugins.is_empty() {
@@ -567,9 +562,15 @@ mod tests {
         };
 
         let with_plugins = render_tailored_toml(&profile, true, true);
+        assert!(with_plugins.contains(config::STARTER_CHECKS_TOML));
         let cfg_with: Config = toml::from_str(&with_plugins).unwrap();
         assert!(cfg_with.checks.require_tests);
         assert!(cfg_with.checks.ci_supply_chain);
+        assert!(cfg_with.checks.tamper_detection);
+        assert!(cfg_with.checks.python_analyzers);
+        assert!(cfg_with.checks.unvalidated_parse);
+        assert!(!cfg_with.checks.diff_size);
+        assert_eq!(cfg_with.checks.max_diff_lines, 800);
         assert_eq!(
             cfg_with.policy.rules.get("dead-code"),
             Some(&RuleLevel::Error)
@@ -578,6 +579,7 @@ mod tests {
         assert_eq!(plugin_names, vec!["ruff", "zizmor"]);
 
         let without_plugins = render_tailored_toml(&profile, false, false);
+        assert!(without_plugins.contains(config::STARTER_CHECKS_TOML));
         let cfg_without: Config = toml::from_str(&without_plugins).unwrap();
         assert_eq!(
             cfg_without.policy.rules.get("dead-code"),

@@ -852,8 +852,13 @@ fn init_detect_generates_valid_tailored_config() {
     let content = fs::read_to_string(&cfg_path).expect("generated .hawk.toml");
     assert!(content.contains("python") && content.contains("typescript"));
     assert!(content.contains("[checks]"));
+    assert!(content.contains("unvalidated_parse = true"));
     let parsed: hawk::config::Config = toml::from_str(&content).expect("valid Config TOML");
     assert!(parsed.checks.ci_supply_chain);
+    assert!(parsed.checks.tamper_detection);
+    assert!(parsed.checks.python_analyzers);
+    assert!(parsed.checks.unvalidated_parse);
+    assert!(!parsed.checks.diff_size);
 }
 
 #[test]
