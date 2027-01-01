@@ -1035,6 +1035,9 @@ fn strip_sql_comments(sql: &str) -> String {
     let mut i = 0;
     let mut in_single = false;
     let mut in_double = false;
+    let mut in_backtick = false;
+    let mut in_bracket = false;
+    let mut array_depth: usize = 0;
     let mut dollar_tag: Option<&[u8]> = None;
     let mut block_depth: usize = 0;
 
@@ -1099,6 +1102,34 @@ fn strip_sql_comments(sql: &str) -> String {
             i += ch.len_utf8();
             continue;
         }
+        if in_backtick {
+            if b == b'`' {
+                if bytes.get(i + 1) == Some(&b'`') {
+                    out.push_str("``");
+                    i += 2;
+                    continue;
+                }
+                in_backtick = false;
+            }
+            let ch = sql[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if in_bracket {
+            if b == b']' {
+                if bytes.get(i + 1) == Some(&b']') {
+                    out.push_str("]]");
+                    i += 2;
+                    continue;
+                }
+                in_bracket = false;
+            }
+            let ch = sql[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
         if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
             while i < bytes.len() && bytes[i] != b'\n' {
                 let ch = sql[i..].chars().next().unwrap();
@@ -1121,10 +1152,19 @@ fn strip_sql_comments(sql: &str) -> String {
             dollar_tag = Some(tag);
             continue;
         }
-        if b == b'\'' {
-            in_single = true;
-        } else if b == b'"' {
-            in_double = true;
+        match b {
+            b'\'' => in_single = true,
+            b'"' => in_double = true,
+            b'`' => in_backtick = true,
+            b'[' => {
+                if array_depth > 0 || is_preceded_by_array_kw(out.as_bytes(), out.len()) {
+                    array_depth += 1;
+                } else if is_bracket_identifier_start(out.as_bytes(), out.len(), array_depth) {
+                    in_bracket = true;
+                }
+            }
+            b']' => array_depth = array_depth.saturating_sub(1),
+            _ => {}
         }
         let ch = sql[i..].chars().next().unwrap();
         out.push(ch);
@@ -1154,6 +1194,9 @@ fn split_sql_statements(cleaned: &str) -> Vec<(&str, usize, usize)> {
     let mut line = 1usize;
     let mut in_single = false;
     let mut in_double = false;
+    let mut in_backtick = false;
+    let mut in_bracket = false;
+    let mut array_depth: usize = 0;
     let mut dollar_tag: Option<&[u8]> = None;
     let mut i = 0;
 
@@ -1195,6 +1238,28 @@ fn split_sql_statements(cleaned: &str) -> Vec<(&str, usize, usize)> {
             i += 1;
             continue;
         }
+        if in_backtick {
+            if b == b'`' {
+                if bytes.get(i + 1) == Some(&b'`') {
+                    i += 2;
+                    continue;
+                }
+                in_backtick = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_bracket {
+            if b == b']' {
+                if bytes.get(i + 1) == Some(&b']') {
+                    i += 2;
+                    continue;
+                }
+                in_bracket = false;
+            }
+            i += 1;
+            continue;
+        }
         if b == b'$'
             && let Some(tag) = match_dollar_quote_tag(bytes, i)
         {
@@ -1205,10 +1270,20 @@ fn split_sql_statements(cleaned: &str) -> Vec<(&str, usize, usize)> {
         match b {
             b'\'' => in_single = true,
             b'"' => in_double = true,
+            b'`' => in_backtick = true,
+            b'[' => {
+                if array_depth > 0 || is_preceded_by_array_kw(bytes, i) {
+                    array_depth += 1;
+                } else if is_bracket_identifier_start(bytes, i, array_depth) {
+                    in_bracket = true;
+                }
+            }
+            b']' => array_depth = array_depth.saturating_sub(1),
             b';' => {
                 push_sql_stmt(&mut out, &cleaned[stmt_start..i], stmt_start_line);
                 stmt_start = i + 1;
                 stmt_start_line = line;
+                array_depth = 0;
             }
             _ => {}
         }
@@ -1348,27 +1423,25 @@ fn mask_delimited(
     }
 }
 
-fn is_bracket_identifier_start(bytes: &[u8], pos: usize) -> bool {
-    if pos > 0
-        && matches!(
-            bytes[pos - 1],
-            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b')' | b']' | b'"' | b'`'
-        )
-    {
-        return false;
-    }
+fn is_preceded_by_array_kw(bytes: &[u8], pos: usize) -> bool {
     let mut end = pos;
     while end > 0 && bytes[end - 1].is_ascii_whitespace() {
         end -= 1;
     }
-    if end >= 5 && bytes[end - 5..end].eq_ignore_ascii_case(b"ARRAY") {
-        let before_ok =
-            end == 5 || !(bytes[end - 6].is_ascii_alphanumeric() || bytes[end - 6] == b'_');
-        if before_ok {
-            return false;
-        }
+    end >= 5
+        && bytes[end - 5..end].eq_ignore_ascii_case(b"ARRAY")
+        && (end == 5 || !(bytes[end - 6].is_ascii_alphanumeric() || bytes[end - 6] == b'_'))
+}
+
+fn is_bracket_identifier_start(bytes: &[u8], pos: usize, array_depth: usize) -> bool {
+    if array_depth > 0 || is_preceded_by_array_kw(bytes, pos) {
+        return false;
     }
-    true
+    !(pos > 0
+        && matches!(
+            bytes[pos - 1],
+            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b')' | b']' | b'"' | b'`'
+        ))
 }
 
 /// Mask SQL string literals, dollar-quoted bodies, and quoted/bracketed identifiers while
@@ -1377,6 +1450,7 @@ fn mask_sql_literals(stmt: &str) -> String {
     let bytes = stmt.as_bytes();
     let mut out = String::with_capacity(stmt.len());
     let mut i = 0;
+    let mut array_depth: usize = 0;
 
     while i < bytes.len() {
         if bytes[i] == b'$'
@@ -1400,8 +1474,22 @@ fn mask_sql_literals(stmt: &str) -> String {
             b'\'' => mask_delimited(stmt, bytes, &mut i, b'\'', ' ', true, &mut out),
             b'"' => mask_delimited(stmt, bytes, &mut i, b'"', 'x', true, &mut out),
             b'`' => mask_delimited(stmt, bytes, &mut i, b'`', 'x', true, &mut out),
-            b'[' if is_bracket_identifier_start(bytes, i) => {
-                mask_delimited(stmt, bytes, &mut i, b']', 'x', true, &mut out)
+            b'[' => {
+                if array_depth > 0 || is_preceded_by_array_kw(bytes, i) {
+                    array_depth += 1;
+                    out.push('[');
+                    i += 1;
+                } else if is_bracket_identifier_start(bytes, i, array_depth) {
+                    mask_delimited(stmt, bytes, &mut i, b']', 'x', true, &mut out);
+                } else {
+                    out.push('[');
+                    i += 1;
+                }
+            }
+            b']' => {
+                array_depth = array_depth.saturating_sub(1);
+                out.push(']');
+                i += 1;
             }
             _ => {
                 let ch = stmt[i..].chars().next().unwrap();
@@ -2413,19 +2501,29 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
         assert_eq!(del_findings[0].line, Some(2));
         assert!(del_findings[0].message.contains("DELETE FROM"), "{del_findings:?}");
 
-        // PostgreSQL ARRAY['[...]'] literals and T-SQL doubled `]]` bracket escapes.
+        // PostgreSQL 1D/2D ARRAY['[...]'] literals, T-SQL `]]` escapes, and comment/semicolon chars inside backticks/brackets.
         let pg_tsql = [
             "ALTER TABLE filters ADD COLUMN tags text[] DEFAULT ARRAY['[default]'], DROP COLUMN old_pattern;",
             "ALTER TABLE filters ADD COLUMN tags2 text[] DEFAULT ARRAY ['[default]'], DROP COLUMN old_pattern2;",
+            "ALTER TABLE filters ADD COLUMN mat text[][] DEFAULT ARRAY[['[default]']], DROP COLUMN old_mat;",
+            "ALTER TABLE filters ADD COLUMN mat2 text[][] DEFAULT ARRAY[ ['[default]'] ], DROP COLUMN old_mat2;",
             "DELETE FROM tokens USING unnest(ARRAY['[expired]']) AS t(val) WHERE tokens.tag = t.val;",
             "ALTER TABLE [foo]] DROP COLUMN bar] ADD COLUMN safe int;",
+            "ALTER TABLE `user--flags` DROP COLUMN legacy_col;",
+            "ALTER TABLE [user--flags] DROP COLUMN legacy_col2;",
+            "ALTER TABLE `user;flags` DROP COLUMN legacy_col3;",
+            "ALTER TABLE [user]]--flags;x] DROP COLUMN legacy_col4;",
         ]
         .join("\n");
         let pg_tsql_findings =
             scan_destructive_sql_migrations("migrations/013_pg_tsql.sql", &pg_tsql, None);
         let pg_tsql_lines: Vec<usize> =
             pg_tsql_findings.iter().filter_map(|f| f.line).collect();
-        assert_eq!(pg_tsql_lines, vec![1, 2], "{pg_tsql_findings:?}");
+        assert_eq!(
+            pg_tsql_lines,
+            vec![1, 2, 3, 4, 7, 8, 9, 10],
+            "{pg_tsql_findings:?}"
+        );
 
         // Leading UTF-8 BOM must not hide the first statement.
         let bom_findings =

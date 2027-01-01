@@ -50,6 +50,15 @@ pub fn is_slop_language(lang_id: &str) -> bool {
     SLOP_LANGS.contains(&lang_id)
 }
 
+pub(crate) fn has_slop_change(changes: &[SlopChange], registry: &LanguageRegistry) -> bool {
+    changes.iter().any(|ch| {
+        !matches!(ch.status, FileStatus::Deleted)
+            && registry
+                .for_path(Path::new(&ch.rel_path))
+                .is_some_and(|l| is_slop_language(&l.id))
+    })
+}
+
 pub fn line_in_scope(added: &Option<BTreeSet<usize>>, line: usize) -> bool {
     added.as_ref().is_none_or(|set| set.contains(&line))
 }
@@ -287,13 +296,7 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
         return out;
     }
 
-    let has_slop_change = changes.iter().any(|ch| {
-        !matches!(ch.status, FileStatus::Deleted)
-            && registry
-                .for_path(Path::new(&ch.rel_path))
-                .is_some_and(|l| is_slop_language(&l.id))
-    });
-    if !has_slop_change {
+    if !has_slop_change(changes, registry) {
         return out;
     }
 

@@ -476,15 +476,9 @@ pub fn run_checks(
                 lang: rf.lang,
             })
             .collect();
-        let has_slop_change = !opts.all
+        let slop_added_lines = if !opts.all
             && in_git_repo
-            && change_rows.iter().any(|ch| {
-                !matches!(ch.status, FileStatus::Deleted)
-                    && registry
-                        .for_path(Path::new(&ch.rel_path))
-                        .is_some_and(|l| slop::is_slop_language(&l.id))
-            });
-        let slop_added_lines = if has_slop_change
+            && slop::has_slop_change(&change_rows, registry)
             && let Some(ref gr) = git_root
         {
             Some(
@@ -577,20 +571,6 @@ pub fn run_checks(
             &mut fallback_sb,
             has_sql,
         );
-        let has_modified_migration = raw_changes.iter().any(|ch| {
-            matches!(ch.status, FileStatus::Modified | FileStatus::Renamed { .. })
-                && exposure::is_sql_migration_path(&ch.path)
-                && match &ch.status {
-                    FileStatus::Renamed { old_path } => exposure::is_sql_migration_path(old_path),
-                    _ => true,
-                }
-        });
-        if has_modified_migration
-            && let Some(ref gr) = git_root
-        {
-            cached_added_lines
-                .get_or_insert_with(|| git::added_line_map(gr, &opts.base_ref, opts.staged));
-        }
         // Compare against the config this scan actually loaded, including `--config`.
         let scan_findings = findings.clone();
         findings.extend(tamper::scan_tamper(
@@ -600,7 +580,7 @@ pub fn run_checks(
             &raw_changes,
             &scan_findings,
             supabase_ctx,
-            cached_added_lines.as_ref(),
+            &mut cached_added_lines,
         ));
     }
 

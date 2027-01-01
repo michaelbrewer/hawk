@@ -3145,4 +3145,29 @@ fn hawk011_destructive_sql_migrations_catches_renames_stripped_where_and_avoids_
             .any(|f| f["code"] == "HAWK010" && f["symbol"] == "suppress-sensitive"),
         "unexpected false HAWK010 suppress-sensitive error: {findings:?}"
     );
+
+    // 4) Subdirectory scan under `examples/` must still populate added_line_map in tamper checks
+    //    so adding an inline ignore onto a historical DROP TABLE line triggers suppress-sensitive Error.
+    let sub_repo = TempRepo::new("destructive_sql_examples_subdir");
+    sub_repo.write("examples/demo/migrations/001.sql", "DROP TABLE old_demo;\n");
+    sub_repo.commit("init subdir migration");
+    sub_repo.write(
+        "examples/demo/migrations/001.sql",
+        "DROP TABLE old_demo; -- hawk:ignore\n",
+    );
+    let (sub_code, sub_report) = run_hawk(
+        &sub_repo.dir.join("examples/demo"),
+        &["--base", "HEAD", "--only", "tamper-detection", "--no-cache"],
+    );
+    assert_eq!(sub_code, 1, "expected HAWK010 suppress-sensitive in examples/ subdir: {sub_report}");
+    let sub_findings = sub_report["findings"].as_array().unwrap();
+    assert!(
+        sub_findings.iter().any(|f| {
+            f["code"] == "HAWK010"
+                && f["severity"] == "error"
+                && f["symbol"] == "suppress-sensitive"
+                && f["file"] == "migrations/001.sql"
+        }),
+        "expected HAWK010 suppress-sensitive on migrations/001.sql: {sub_findings:?}"
+    );
 }

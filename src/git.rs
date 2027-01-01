@@ -217,6 +217,7 @@ pub fn added_line_map(
         "-c",
         "core.quotepath=false",
         "diff",
+        "--no-color",
         "--no-ext-diff",
         "--src-prefix=a/",
         "--dst-prefix=b/",
@@ -720,9 +721,10 @@ index 1111111..2222222 100644
         run(&["init", "-q", "-b", "main"]);
         run(&["config", "user.email", "test@hawk.dev"]);
         run(&["config", "user.name", "Hawk Test"]);
-        // Enable mnemonic prefixes (i/, w/) and a broken external diff tool to verify overrides.
+        // Enable mnemonic prefixes (i/, w/), forced color, and a broken external diff tool to verify overrides.
         run(&["config", "diff.mnemonicPrefix", "true"]);
         run(&["config", "diff.external", "false"]);
+        run(&["config", "color.diff", "always"]);
 
         fs::write(base.join("migrations/001.sql"), "CREATE TABLE a (id int);\n").unwrap();
         fs::write(

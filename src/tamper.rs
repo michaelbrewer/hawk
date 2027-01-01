@@ -206,7 +206,7 @@ pub fn scan_tamper(
     changes: &[FileChange],
     findings: &[Finding],
     supabase_ctx: &SupabaseContext,
-    cached_added_lines: Option<&HashMap<String, BTreeSet<usize>>>,
+    cached_added_lines: &mut Option<HashMap<String, BTreeSet<usize>>>,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
     out.extend(diff_config(
@@ -622,19 +622,27 @@ fn diff_ignores_and_hooks(
     staged: bool,
     changes: &[FileChange],
     supabase_ctx: &SupabaseContext,
-    cached_added_lines: Option<&HashMap<String, BTreeSet<usize>>>,
+    cached_added_lines: &mut Option<HashMap<String, BTreeSet<usize>>>,
 ) -> Vec<Finding> {
     let has_modified_migration = changes.iter().any(|ch| {
-        matches!(ch.status, FileStatus::Modified | FileStatus::Renamed { .. })
-            && exposure::is_sql_migration_path(&ch.path)
-            && match &ch.status {
-                FileStatus::Renamed { old_path } => exposure::is_sql_migration_path(old_path),
-                _ => true,
+        if !matches!(ch.status, FileStatus::Modified | FileStatus::Renamed { .. }) {
+            return false;
+        }
+        let rel = git_path_to_root(root, git_root, &ch.path.replace('\\', "/"));
+        if !exposure::is_sql_migration_path(&rel) {
+            return false;
+        }
+        match &ch.status {
+            FileStatus::Renamed { old_path } => {
+                let old_rel = git_path_to_root(root, git_root, &old_path.replace('\\', "/"));
+                exposure::is_sql_migration_path(&old_rel)
             }
+            _ => true,
+        }
     });
-    let owned_added_map = (has_modified_migration && cached_added_lines.is_none())
-        .then(|| git::added_line_map(git_root, base_ref, staged));
-    let added_map = cached_added_lines.or(owned_added_map.as_ref());
+    let added_map = has_modified_migration.then(|| {
+        &*cached_added_lines.get_or_insert_with(|| git::added_line_map(git_root, base_ref, staged))
+    });
     let empty_added = BTreeSet::new();
 
     let mut findings = Vec::new();
@@ -674,10 +682,11 @@ fn diff_ignores_and_hooks(
                     FileStatus::Renamed { old_path } => old_path.replace('\\', "/"),
                     _ => git_path.clone(),
                 };
+                let old_rel = git_path_to_root(root, git_root, &old_path);
                 let old = git::file_at_ref(git_root, base_ref, &old_path).unwrap_or_default();
                 let new = read_current(root, git_root, staged, &git_path).unwrap_or_default();
                 let renamed_into_migration = matches!(ch.status, FileStatus::Renamed { .. })
-                    && !exposure::is_sql_migration_path(&old_path);
+                    && !exposure::is_sql_migration_path(&old_rel);
                 let scope = if renamed_into_migration {
                     MigrationScope::default()
                 } else {
