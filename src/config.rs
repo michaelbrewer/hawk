@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -191,16 +192,7 @@ pub fn default_ignore_dirs() -> &'static [&'static str] {
     ]
 }
 
-pub fn starter_toml() -> &'static str {
-    r#"# Hawk guardrail configuration (.hawk.toml)
-# Works out of the box with zero config; customize frameworks, ignores, or plugins below.
-
-ignore = [
-  # "generated/",
-  # "migrations/",
-]
-
-[checks]
+pub(crate) const STARTER_CHECKS_TOML: &str = r#"[checks]
 require_tests = true
 no_removed_tests = true
 require_assertions = true
@@ -224,7 +216,23 @@ unvalidated_parse = true
 # Opt-in oversized-diff review flag (HAWK023). Off by default.
 # diff_size = true
 # max_diff_lines = 800
+"#;
 
+pub fn starter_toml() -> &'static str {
+    static STARTER: OnceLock<String> = OnceLock::new();
+    STARTER.get_or_init(|| {
+        [
+            r#"# Hawk guardrail configuration (.hawk.toml)
+# Works out of the box with zero config; customize frameworks, ignores, or plugins below.
+
+ignore = [
+  # "generated/",
+  # "migrations/",
+]
+
+"#,
+            STARTER_CHECKS_TOML,
+            r#"
 # Policy-as-code for gradual legacy migration (off | warn | error):
 # [policy]
 # baseline_file = ".hawk-baseline.json"
@@ -258,11 +266,54 @@ unvalidated_parse = true
 # or any custom CLI (SARIF/JSON output is parsed into canonical file/line findings):
 # [[plugins]]
 # name = "ruff"
-#
-# [[plugins]]
-# name = "vulture"
-# command = "vulture"
-# args = ["src"]
-# languages = ["python"]
-"#
+"#,
+        ]
+        .concat()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starter_toml_includes_all_checks_and_omits_vulture_plugin() {
+        let starter = starter_toml();
+        assert!(starter.contains(STARTER_CHECKS_TOML));
+        assert!(!starter.contains("name = \"vulture\""));
+        for key in [
+            "require_tests = true",
+            "no_removed_tests = true",
+            "require_assertions = true",
+            "dead_code = true",
+            "no_secrets = true",
+            "ci_supply_chain = true",
+            "tamper_detection = true",
+            "backend_exposure = true",
+            "agent_config = true",
+            "dependency_review = true",
+            "test_integrity = true",
+            "test_settings = true",
+            "test_special_casing = true",
+            "python_analyzers = true",
+            "silenced_checks = true",
+            "type_escape = true",
+            "swallowed_errors = true",
+            "over_mocking = true",
+            "strictness_weakening = true",
+            "unvalidated_parse = true",
+            "# diff_size = true",
+            "# max_diff_lines = 800",
+        ] {
+            assert!(starter.contains(key), "starter_toml missing {key}");
+        }
+
+        let cfg = Config::parse(starter, "starter.toml").unwrap();
+        assert!(cfg.checks.tamper_detection);
+        assert!(cfg.checks.python_analyzers);
+        assert!(cfg.checks.unvalidated_parse);
+        assert!(!cfg.checks.diff_size);
+        assert_eq!(cfg.checks.max_diff_lines, 800);
+        assert!(cfg.plugins.is_empty());
+    }
 }
