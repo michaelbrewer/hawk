@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.2] - 2027-01-02
+
+### Added
+- **Canonical rule docs URLs & SARIF `helpUri`:** made `src/sarif.rs` (`RULE_DOC_BASE_URL`, `rule_doc_anchor`, `rule_doc_url`) the single source of truth for canonical rule docs URLs, wired additive `docs_url` into JSON reports (`CheckReport::finalize` / `Finding::resolved_docs_url()`) and `helpUri` into SARIF 2.1.0 output, surfaced `Rule docs:` links across Stop hooks, MCP, `review-prompt`, and local HTML dashboards (with errors-first sorting and sanitized `base_ref` verify commands), and updated `scripts/check-site-rules.py` to parse built-in codes and canonical anchors directly from `src/sarif.rs` (#40).
+
+### Fixed
+- **Anti-bypass Agent Fix Prompts:** fixed 13 `Finding.fix` hints that previously pointed agents at `KEEN010`-blocked `.keenrule.toml`/`keenrule:ignore` edits or inaccurate syntax (Kotlin `assertThrows`, `KEEN020` inline syntax, `KEEN021`/`KEEN023`/`KEEN006`/`KEEN_PLUGIN`, `KEEN009 --coverage <path>`, `KEEN008` CircleCI/plan, `KEEN012` revert/sandbox, `KEEN015` `addinivalue_line`, and `KEEN010` Stop-hook matcher), and added an anti-bypass guard across hook/MCP/review/dashboard prompts (#40).
+
+### Documentation
+- **Expanded reference docs for all built-in rules and plugins:** rewrote all 23 rule sections (`KEEN001`–`KEEN018`, `KEEN020`–`KEEN025`, `KEEN_PLUGIN`) in `website/rules.md` against the Rust implementation with a clickable summary index table, `<small>` metadata bars, rationale, patterns, exemptions, examples, and configuration while preserving all 24 existing `#keen...` anchors; documented JSON `docs_url` and SARIF `helpUri` (#39, #40).
+- **Rules index table wrapping:** prevented mid-word wrapping in the `Code`, `Check`, and `Default` columns of the top summary index table on `/rules/` (#41).
+
 ## [0.6.1] - 2027-01-01
 
 ### Fixed

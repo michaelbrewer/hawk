@@ -18,7 +18,7 @@ inputs:
     required: false
     default: ""
   version:
-    description: "Keenrule release tag to download (for example `v0.6.1`), or `latest`."
+    description: "Keenrule release tag to download (for example `v0.6.2`), or `latest`."
     required: false
     default: "latest"
   upload-sarif:

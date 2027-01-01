@@ -5,7 +5,7 @@ description: Install the Keenrule CLI from GitHub Releases, Homebrew, or source,
 
 # Install
 
-Keenrule ships as a single native Rust binary for macOS, Linux, and Windows. Current release: **v0.6.1**.
+Keenrule ships as a single native Rust binary for macOS, Linux, and Windows. Current release: **v0.6.2**.
 
 ## From GitHub Releases
 
@@ -15,9 +15,9 @@ Linux x86_64 example:
 
 ```bash
 curl -fsSL -o keenrule-x86_64-unknown-linux-gnu.tar.gz \
-  https://github.com/michaelbrewer/keenrule/releases/download/v0.6.1/keenrule-x86_64-unknown-linux-gnu.tar.gz
+  https://github.com/michaelbrewer/keenrule/releases/download/v0.6.2/keenrule-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSL -o SHA256SUMS.txt \
-  https://github.com/michaelbrewer/keenrule/releases/download/v0.6.1/SHA256SUMS.txt
+  https://github.com/michaelbrewer/keenrule/releases/download/v0.6.2/SHA256SUMS.txt
 grep ' keenrule-x86_64-unknown-linux-gnu.tar.gz$' SHA256SUMS.txt | sha256sum -c -
 tar -xzf keenrule-x86_64-unknown-linux-gnu.tar.gz
 install -m 755 keenrule "$HOME/.local/bin/keenrule"
@@ -45,7 +45,7 @@ cargo install --git https://github.com/michaelbrewer/keenrule
 
 ## Homebrew
 
-The formula in [`packaging/homebrew/keenrule.rb`](https://github.com/michaelbrewer/keenrule/blob/main/packaging/homebrew/keenrule.rb) pins the v0.6.1 release archives and `SHA256SUMS.txt` hashes.
+The formula in [`packaging/homebrew/keenrule.rb`](https://github.com/michaelbrewer/keenrule/blob/main/packaging/homebrew/keenrule.rb) pins the v0.6.2 release archives and `SHA256SUMS.txt` hashes.
 
 ## Upgrading from pre-0.6.0 installs
 
