@@ -49,7 +49,7 @@ Tests must assert real behavior. Empty smoke tests and tautologies fail. Asserti
 
 ## KEEN006 — dead code
 
-A lexical, comment- and string-aware scan finds unreferenced functions and symbols. Framework entrypoints, tests, public library exports on package entry files, exported React components and hooks, Next.js app/pages exports, Bash `function name` declarations, `.rst` doc references, and MDX/template references are kept. See [ADR 0003](adr/0003-lexical-scanner-before-tree-sitter.md).
+A lexical, comment- and string-aware scan finds unreferenced functions and symbols. Framework entrypoints, Swift `protocol` declarations, `extension Type: Protocol` conformances, and `*Delegate`/`*DataSource` callbacks on conforming Swift types (while still checking `private`/`fileprivate` helpers and plain extensions), tests, public library exports on package entry files, exported React components and hooks, Next.js app/pages exports, Bash `function name` declarations, `.rst` doc references, and MDX/template references are kept. See [ADR 0003](adr/0003-lexical-scanner-before-tree-sitter.md).
 
 ## KEEN007 — no secrets
 

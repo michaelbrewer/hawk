@@ -55,11 +55,27 @@ fn strip_for_references_ex(src: &str, style: CommentStyle, python_fstrings: bool
     let stripped = strip_inner(src, style, true, python_fstrings);
     let mut out = String::with_capacity(stripped.len());
     for (nc, st) in no_comments.lines().zip(stripped.lines()) {
-        let t = st.trim_start();
-        if is_annotation_line(t) || t.starts_with("variable ") || t.starts_with("module ") {
+        let leading_ws = st.len() - st.trim_start().len();
+        let t = &st[leading_ws..];
+        if t.starts_with("variable ")
+            || t.starts_with("module ")
+            || (t.starts_with('[') && t.trim_end().ends_with(']'))
+        {
             out.push_str(nc);
         } else {
-            out.push_str(st);
+            match scan_annotation_prefix(t) {
+                AttrScan::Unclosed => out.push_str(nc),
+                AttrScan::Complete(end) => {
+                    let split = leading_ws + end;
+                    if nc.len() == st.len() && nc.is_char_boundary(split) {
+                        out.push_str(&nc[..split]);
+                        out.push_str(&st[split..]);
+                    } else {
+                        out.push_str(st);
+                    }
+                }
+                AttrScan::Invalid => out.push_str(st),
+            }
         }
         out.push('\n');
     }
@@ -802,7 +818,14 @@ pub fn extract_symbols_in(
     rel_path: &str,
 ) -> Vec<DeclaredSymbol> {
     let raw_lines: Vec<&str> = src.lines().collect();
-    let stripped = strip_for_references_lang(src, lang);
+    // Only Terraform declares symbols inside quoted strings (`variable "name"`).
+    // Blank strings for all other languages so quoted `)`/`]`/`{` inside annotations
+    // cannot break annotation balancing or brace depth.
+    let stripped = if lang.id == "terraform" {
+        strip_for_references_lang(src, lang)
+    } else {
+        strip_comments_and_strings(src, lang.comment_style)
+    };
     let st_lines: Vec<&str> = stripped.lines().collect();
 
     let mut symbols = Vec::new();
@@ -814,6 +837,7 @@ pub fn extract_symbols_in(
     let mut trait_brace_depth: i32 = 0;
     let mut in_impl_trait = false;
     let mut impl_trait_depth: i32 = 0;
+    let mut swift_blocks: Vec<SwiftBlock> = Vec::new();
     let mut class_is_entrypoint = false;
     let mut class_brace_depth: i32 = 0;
     let mut brace_depth: i32 = 0;
@@ -842,8 +866,10 @@ pub fn extract_symbols_in(
 
         // Track Rust #[cfg(test)] mod ... blocks so inline test helpers are marked as test code
         if lang.id == "rust"
-            && pending_annotations.iter().any(|a| a.contains("cfg(test)"))
+            && (pending_annotations.iter().any(|a| a.contains("cfg(test)"))
+                || trimmed.contains("cfg(test)"))
             && trimmed.contains("mod ")
+            && !trimmed.ends_with(';')
         {
             in_cfg_test_mod = true;
             cfg_test_brace_depth = brace_depth;
@@ -865,8 +891,27 @@ pub fn extract_symbols_in(
             impl_trait_depth = brace_depth;
         }
 
+        // Track Swift protocols, conformance extensions (`extension Type: Proto`),
+        // and types conforming to `*Delegate` / `*DataSource` protocols (single- or multi-line).
+        if lang.id == "swift"
+            && let Some(header) = read_swift_block_header(&st_lines, idx)
+        {
+            if header.starts_with("protocol ") {
+                in_trait_or_interface = true;
+                trait_brace_depth = brace_depth;
+            } else if let Some(kind) = classify_swift_block(&header) {
+                swift_blocks.push(SwiftBlock {
+                    kind,
+                    open_depth: brace_depth,
+                });
+            }
+        }
+
         // Track framework-annotated classes (e.g. @RestController, @Configuration, [ApiController])
-        if trimmed.contains("class ") && pending_annotations.iter().any(|a| lang.is_entrypoint_annotation(a)) {
+        if trimmed.contains("class ")
+            && (pending_annotations.iter().any(|a| lang.is_entrypoint_annotation(a))
+                || lang.is_entrypoint_annotation(trimmed))
+        {
             class_is_entrypoint = true;
             class_brace_depth = brace_depth;
         }
@@ -888,68 +933,69 @@ pub fn extract_symbols_in(
                     .get(idx + 1)
                     .is_some_and(|next| next.to_ascii_uppercase().contains("RETURNS TRIGGER")));
 
-        for re in &lang.fn_decl_matchers {
-            if let Some(caps) = re.captures(line)
-                && let Some(m) = caps.get(1)
-            {
-                if lang.id == "bash" && !bash_decl_looks_complete(&st_lines, idx, trimmed) {
-                    break;
-                }
-                let name = m.as_str().to_string();
-                    if lang.keywords.contains(&name) {
-                        break;
-                    }
-                    // Skip Python dunder methods (__init__, __repr__, etc.)
-                    if lang.id == "python" && name.starts_with("__") && name.ends_with("__") {
-                        break;
-                    }
-                    // Skip interface/trait declarations and Rust trait impl methods
-                    if in_trait_or_interface || in_impl_trait {
-                        break;
-                    }
-                    // Skip JS/TS/Java/Kotlin `override` methods (invoked via polymorphism)
-                    let is_override = trimmed.starts_with("override ")
-                        || trimmed.contains(" override ");
-                    // Exported functions in JS/TS `export default` or Rust `pub fn` in lib.rs
-                    let is_lib_export = (lang.id == "typescript" || lang.id == "javascript")
-                        && trimmed.starts_with("export default ");
-                    let is_rust_pub_lib = is_rust_lib
-                        && rel_path.ends_with("lib.rs")
-                        && trimmed.starts_with("pub ");
-                    // Go exported functions in non-main packages may be library APIs,
-                    // still check private funcs; for app files (package main), check all non-main.
-                    let is_python_framework_hook = lang.id == "python"
-                        && (python_clean_method(line, &name)
-                            || python_admin_hook(rel_path, &name)
-                            || ((name == "upgrade" || name == "downgrade")
-                                && (rel_path.contains("alembic/")
-                                    || rel_path.contains("migrations/"))));
-                    let is_entrypoint = is_entry_ann
-                        || is_override
-                        || is_lib_export
-                        || is_rust_pub_lib
-                        || is_sql_entrypoint
-                        || is_python_framework_hook
-                        || lang.entrypoint_names.contains(&name)
-                        || (class_is_entrypoint && trimmed.starts_with("public "));
-
-                    let is_test = is_test_ann
-                        || in_cfg_test_mod
-                        || (lang.id == "python" && name.starts_with("test_"))
-                        || (lang.id == "go"
-                            && (name.starts_with("Test")
-                                || name.starts_with("Benchmark")
-                                || name.starts_with("Fuzz")
-                                || name.starts_with("Example")));
-
-                    symbols.push(DeclaredSymbol {
-                        name,
-                        line: idx + 1,
-                        is_entrypoint,
-                        is_test,
-                        is_ignored: has_inline_ignore,
+        if let Some(name) = match_fn_decl(line, lang) {
+            let skip = (lang.id == "bash" && !bash_decl_looks_complete(&st_lines, idx, trimmed))
+                || lang.keywords.contains(&name)
+                // Skip Python dunder methods (__init__, __repr__, etc.)
+                || (lang.id == "python" && name.starts_with("__") && name.ends_with("__"))
+                // Skip interface/trait declarations and Rust trait impl methods
+                || in_trait_or_interface
+                || in_impl_trait;
+            if !skip {
+                // Skip JS/TS/Java/Kotlin `override` methods (invoked via polymorphism)
+                let is_override = trimmed.starts_with("override ")
+                    || trimmed.contains(" override ");
+                // Exported functions in JS/TS `export default` or Rust `pub fn` in lib.rs
+                let is_lib_export = (lang.id == "typescript" || lang.id == "javascript")
+                    && trimmed.starts_with("export default ");
+                let is_rust_pub_lib = is_rust_lib
+                    && rel_path.ends_with("lib.rs")
+                    && trimmed.starts_with("pub ");
+                // Go exported functions in non-main packages may be library APIs,
+                // still check private funcs; for app files (package main), check all non-main.
+                let is_python_framework_hook = lang.id == "python"
+                    && (python_clean_method(line, &name)
+                        || python_admin_hook(rel_path, &name)
+                        || ((name == "upgrade" || name == "downgrade")
+                            && (rel_path.contains("alembic/")
+                                || rel_path.contains("migrations/"))));
+                let is_swift_conformance_method = lang.id == "swift"
+                    && !is_swift_private_decl(trimmed)
+                    && swift_blocks.last().is_some_and(|block| {
+                        brace_depth == block.open_depth + 1
+                            && match &block.kind {
+                                SwiftBlockKind::ConformanceExtension => true,
+                                SwiftBlockKind::DelegateType(protos) => {
+                                    swift_matches_delegate(&name, &st_lines, idx, protos)
+                                }
+                            }
                     });
-                    break;
+                let is_entrypoint = is_entry_ann
+                    || is_override
+                    || is_lib_export
+                    || is_rust_pub_lib
+                    || is_sql_entrypoint
+                    || is_python_framework_hook
+                    || is_swift_conformance_method
+                    || lang.entrypoint_names.contains(&name)
+                    || (class_is_entrypoint && trimmed.starts_with("public "));
+
+                let is_test = is_test_ann
+                    || in_cfg_test_mod
+                    || (lang.id == "python" && name.starts_with("test_"))
+                    || (lang.id == "go"
+                        && (name.starts_with("Test")
+                            || name.starts_with("Benchmark")
+                            || name.starts_with("Fuzz")
+                            || name.starts_with("Example")));
+
+                symbols.push(DeclaredSymbol {
+                    name,
+                    line: idx + 1,
+                    is_entrypoint,
+                    is_test,
+                    is_ignored: has_inline_ignore,
+                });
             }
         }
 
@@ -962,6 +1008,14 @@ pub fn extract_symbols_in(
         }
         if in_impl_trait && brace_depth <= impl_trait_depth && close_braces > 0 {
             in_impl_trait = false;
+        }
+        if close_braces > 0 {
+            while swift_blocks
+                .last()
+                .is_some_and(|block| brace_depth <= block.open_depth)
+            {
+                swift_blocks.pop();
+            }
         }
         if class_is_entrypoint && brace_depth <= class_brace_depth && close_braces > 0 {
             class_is_entrypoint = false;
@@ -1221,15 +1275,7 @@ fn token_counts(body: &str) -> HashMap<&str, usize> {
 fn find_asserting_helpers(st_lines: &[&str], lang: &LanguageSpec) -> Vec<String> {
     let mut helpers = Vec::new();
     for (idx, &line) in st_lines.iter().enumerate() {
-        let mut helper_name: Option<String> = None;
-        for re in &lang.fn_decl_matchers {
-            if let Some(caps) = re.captures(line)
-                && let Some(m) = caps.get(1)
-            {
-                helper_name = Some(m.as_str().to_string());
-                break;
-            }
-        }
+        let mut helper_name = match_fn_decl(line, lang);
         // Java/C# helpers often wrap parameters across lines, so the strict
         // `... ) {` matcher misses them. Fall back to the signature name.
         if helper_name.is_none()
@@ -1303,16 +1349,448 @@ fn identifier_referenced(body: &str, name: &str) -> bool {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AttrScan {
+    Complete(usize),
+    Unclosed,
+    Invalid,
+}
+
+fn match_fn_decl(line: &str, lang: &LanguageSpec) -> Option<String> {
+    let target = if lang.id == "swift" {
+        strip_swift_decl_prefix(line.trim())
+    } else {
+        line
+    };
+    lang.fn_decl_matchers.iter().find_map(|re| {
+        re.captures(target)
+            .and_then(|caps| caps.get(1))
+            .map(|m| m.as_str().to_string())
+    })
+}
+
+/// Advances past a balanced `open`..`close` pair starting at `bytes[start] == open`.
+/// Returns `None` if the delimiter is left open at end-of-line (multi-line construct).
+fn skip_balanced(bytes: &[u8], start: usize, open: u8, close: u8) -> Option<usize> {
+    let mut depth = 1i32;
+    let mut i = start + 1;
+    while i < bytes.len() && depth > 0 {
+        if bytes[i] == open {
+            depth += 1;
+        } else if bytes[i] == close {
+            depth -= 1;
+        }
+        i += 1;
+    }
+    (depth == 0).then_some(i)
+}
+
+/// Scans one `@Ident` annotation plus chained `.Ident`, `:Ident`, `(...)`, or `[...]` suffixes.
+fn scan_at_annotation(bytes: &[u8], start: usize) -> AttrScan {
+    if bytes.get(start) != Some(&b'@') {
+        return AttrScan::Invalid;
+    }
+    let mut i = start + 1;
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+        i += 1;
+    }
+    if i == start + 1 {
+        return AttrScan::Invalid;
+    }
+    while i < bytes.len() {
+        if matches!(bytes[i], b'(' | b'[') {
+            let close = if bytes[i] == b'(' { b')' } else { b']' };
+            match skip_balanced(bytes, i, bytes[i], close) {
+                Some(next) => i = next,
+                None => return AttrScan::Unclosed,
+            }
+        } else if matches!(bytes[i], b'.' | b':')
+            && bytes
+                .get(i + 1)
+                .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        {
+            i += 2;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    AttrScan::Complete(i)
+}
+
+/// Scans one or more leading `@...` or `#[...]` annotations on a line.
+fn scan_annotation_prefix(trimmed: &str) -> AttrScan {
+    let bytes = trimmed.as_bytes();
+    let mut i = 0;
+    let mut saw = false;
+    while i < bytes.len() {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r') {
+            i += 1;
+        }
+        let next = if bytes.get(i) == Some(&b'@') {
+            scan_at_annotation(bytes, i)
+        } else if bytes.get(i..i + 2) == Some(b"#[") {
+            match skip_balanced(bytes, i + 1, b'[', b']') {
+                Some(end) => AttrScan::Complete(end),
+                None => AttrScan::Unclosed,
+            }
+        } else {
+            break;
+        };
+        match next {
+            AttrScan::Complete(end) => {
+                saw = true;
+                i = end;
+            }
+            AttrScan::Unclosed => return AttrScan::Unclosed,
+            AttrScan::Invalid => break,
+        }
+    }
+    if saw {
+        AttrScan::Complete(i)
+    } else {
+        AttrScan::Invalid
+    }
+}
+
+/// Returns true only when `trimmed` consists solely of standalone annotation/attribute
+/// syntax (or opens an unclosed multi-line annotation), so inline-annotated declarations
+/// like `@MainActor final class Foo {`, `@Test func bar()`, or `#[inline] fn baz()`
+/// are still parsed for declarations and brace depth.
 fn is_annotation_line(trimmed: &str) -> bool {
-    if trimmed.starts_with("@test ") || trimmed.starts_with("@test\t") {
-        return false;
+    match scan_annotation_prefix(trimmed) {
+        AttrScan::Complete(end) => trimmed[end..].trim().is_empty(),
+        AttrScan::Unclosed => true,
+        AttrScan::Invalid => trimmed.starts_with('[') && trimmed.ends_with(']'),
     }
-    if trimmed.starts_with('@') && extract_swift_func_name(trimmed, 0).is_some() {
-        return false;
+}
+
+struct SwiftBlock {
+    kind: SwiftBlockKind,
+    open_depth: i32,
+}
+
+enum SwiftBlockKind {
+    ConformanceExtension,
+    DelegateType(Vec<SwiftDelegateProto>),
+}
+
+struct SwiftDelegateProto {
+    base: String,
+    stems: Vec<String>,
+}
+
+fn leading_upper_run(s: &str) -> usize {
+    s.bytes().take_while(|b| b.is_ascii_uppercase()).count()
+}
+
+fn lower_camel(s: &str) -> String {
+    let upper = leading_upper_run(s);
+    let lower_len = if upper <= 1 || upper == s.len() {
+        upper
+    } else {
+        upper - 1
+    };
+    format!("{}{}", s[..lower_len].to_ascii_lowercase(), &s[lower_len..])
+}
+
+impl SwiftDelegateProto {
+    fn from_protocol_name(proto: &str) -> Option<Self> {
+        let base = proto
+            .strip_suffix("Delegate")
+            .or_else(|| proto.strip_suffix("DataSource"))
+            .or_else(|| {
+                ["Delegate", "DataSource"].into_iter().find_map(|kw| {
+                    let (head, tail) = proto.split_once(kw)?;
+                    let upper = leading_upper_run(head);
+                    (upper >= 3
+                        && upper < head.len()
+                        && tail.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
+                    .then_some(head)
+                })
+            })?;
+        if base.is_empty() {
+            return None;
+        }
+        let mut stems = vec![lower_camel(base)];
+        // Apple ObjC delegate protocols carry a 2-letter prefix (`CL`, `NS`, `UI`, `CB`, ...)
+        // or 3-letter prefix (`XML`, `URL`) that callbacks omit (`CLLocationManagerDelegate` -> `locationManager`).
+        let upper = leading_upper_run(base);
+        if upper >= 3 && upper < base.len() {
+            let prefix_len = upper - 1;
+            let remainder = &base[prefix_len..];
+            if prefix_len == 2 || (prefix_len == 3 && remainder.len() >= 6) {
+                let stripped = lower_camel(remainder);
+                if !stems.contains(&stripped) {
+                    stems.push(stripped);
+                }
+            }
+        }
+        Some(Self {
+            base: base.to_string(),
+            stems,
+        })
     }
-    trimmed.starts_with('@')
-        || trimmed.starts_with("#[")
-        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+}
+
+fn strip_swift_decl_prefix(trimmed: &str) -> &str {
+    let bytes = trimmed.as_bytes();
+    let mut i = 0;
+    loop {
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r') {
+            i += 1;
+        }
+        if let AttrScan::Complete(next) = scan_at_annotation(bytes, i)
+            && next < bytes.len()
+            && matches!(bytes[next], b' ' | b'\t')
+        {
+            i = next;
+            continue;
+        }
+        let end = bytes[i..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+            .count()
+            + i;
+        if end < bytes.len()
+            && matches!(bytes[end], b' ' | b'\t')
+            && matches!(
+                &trimmed[i..end],
+                "public"
+                    | "internal"
+                    | "package"
+                    | "private"
+                    | "fileprivate"
+                    | "open"
+                    | "final"
+                    | "nonisolated"
+                    | "indirect"
+                    | "distributed"
+            )
+        {
+            i = end;
+            continue;
+        }
+        break;
+    }
+    &trimmed[i..]
+}
+
+fn read_swift_block_header(st_lines: &[&str], idx: usize) -> Option<String> {
+    let first = strip_swift_decl_prefix(st_lines[idx].trim());
+    let kw = ["protocol ", "extension ", "class ", "struct ", "actor ", "enum "]
+        .into_iter()
+        .find(|k| first.starts_with(k))?;
+
+    let after_kw = first[kw.len()..].trim_start();
+    if !after_kw
+        .as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || matches!(*b, b'_' | b'`' | b'[' | b'('))
+    {
+        return None;
+    }
+    if kw == "class " {
+        let first_end = if let Some(rest) = after_kw.strip_prefix('`') {
+            rest.find('`').map_or(0, |p| p + 2)
+        } else {
+            after_kw
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count()
+        };
+        let first_word = &after_kw[..first_end];
+        let tail = after_kw[first_end..].trim_start();
+        let valid_type_tail = tail.is_empty()
+            || tail.starts_with(':')
+            || tail.starts_with('<')
+            || tail.starts_with('{')
+            || tail.starts_with("where ")
+            || tail.starts_with("where\t");
+        if matches!(first_word, "func" | "var" | "let" | "subscript" | "init") || !valid_type_tail {
+            return None;
+        }
+    }
+
+    if first.contains('{') {
+        return Some(first.to_string());
+    }
+    let mut header = first.to_string();
+    for next in &st_lines[(idx + 1)..(idx + 12).min(st_lines.len())] {
+        let t = next.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.contains(';') || t.starts_with("func ") {
+            return None;
+        }
+        header.push(' ');
+        header.push_str(t);
+        if t.contains('{') {
+            return Some(header);
+        }
+    }
+    None
+}
+
+fn parse_swift_conformances(header: &str) -> Option<Vec<String>> {
+    let after_kw = ["extension ", "class ", "struct ", "actor ", "enum "]
+        .into_iter()
+        .find_map(|k| header.strip_prefix(k))?;
+    let bytes = after_kw.as_bytes();
+    let mut depth = 0i32;
+    let mut colon = None;
+    let mut end = bytes.len();
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'{' => {
+                end = i;
+                break;
+            }
+            b'[' | b'<' | b'(' => depth += 1,
+            b']' | b'>' | b')' => depth = (depth - 1).max(0),
+            b':' if depth == 0 && colon.is_none() => colon = Some(i),
+            b'w' if depth == 0
+                && bytes[i..].starts_with(b"where")
+                && (i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_'))
+                && bytes
+                    .get(i + 5)
+                    .is_none_or(|n| !n.is_ascii_alphanumeric() && *n != b'_') =>
+            {
+                end = i;
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    let list = &after_kw[colon? + 1..end];
+    let mut out = Vec::new();
+    let mut start = 0;
+    depth = 0;
+    for (i, b) in list.bytes().enumerate() {
+        match b {
+            b'[' | b'<' | b'(' => depth += 1,
+            b']' | b'>' | b')' => depth = (depth - 1).max(0),
+            b',' | b'&' if depth == 0 => {
+                if let Some(name) = extract_swift_protocol_name(&list[start..i]) {
+                    out.push(name);
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if let Some(name) = extract_swift_protocol_name(&list[start..]) {
+        out.push(name);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn extract_swift_protocol_name(raw: &str) -> Option<String> {
+    let mut rest = strip_swift_decl_prefix(raw.trim());
+    for kw in ["any ", "some "] {
+        if let Some(r) = rest.strip_prefix(kw) {
+            rest = r.trim_start();
+        }
+    }
+    let ident = rest
+        .split(['<', '(', '&', ' ', '\t'])
+        .next()
+        .unwrap_or("")
+        .rsplit('.')
+        .next()
+        .unwrap_or("");
+    (!ident.is_empty() && ident.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+        .then(|| ident.to_string())
+}
+
+fn classify_swift_block(header: &str) -> Option<SwiftBlockKind> {
+    let conformances = parse_swift_conformances(header)?;
+    if header.starts_with("extension ") {
+        return Some(SwiftBlockKind::ConformanceExtension);
+    }
+    let delegates: Vec<SwiftDelegateProto> = conformances
+        .iter()
+        .filter_map(|p| SwiftDelegateProto::from_protocol_name(p))
+        .collect();
+    (!delegates.is_empty()).then_some(SwiftBlockKind::DelegateType(delegates))
+}
+
+fn starts_with_camel_prefix(text: &str, prefix: &str) -> bool {
+    text.strip_prefix(prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.as_bytes()[0].is_ascii_uppercase())
+}
+
+fn read_swift_signature(st_lines: &[&str], idx: usize) -> String {
+    let mut sig = strip_swift_decl_prefix(st_lines[idx].trim()).to_string();
+    let mut depth = paren_delta(&sig);
+    for next in &st_lines[(idx + 1)..(idx + 8).min(st_lines.len())] {
+        if depth <= 0 {
+            break;
+        }
+        let t = next.trim();
+        if !t.is_empty() {
+            sig.push(' ');
+            sig.push_str(t);
+            depth += paren_delta(t);
+        }
+    }
+    sig
+}
+
+fn swift_params_mention_type(sig: &str, base: &str) -> bool {
+    let Some(open) = sig.find('(') else {
+        return false;
+    };
+    let close = skip_balanced(sig.as_bytes(), open, b'(', b')').map_or(sig.len(), |end| end - 1);
+    let params = &sig[open + 1..close];
+    params.match_indices(base).any(|(pos, _)| {
+        let before = &params[..pos];
+        let after_colon = before.rfind(':').is_some_and(|c| !before[c + 1..].contains(','));
+        let before_ok = pos == 0
+            || (!params.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                && params.as_bytes()[pos - 1] != b'_');
+        let after_ok = params.as_bytes().get(pos + base.len()).is_none_or(|&n| {
+            n.is_ascii_uppercase() || (!n.is_ascii_alphanumeric() && n != b'_')
+        });
+        after_colon && before_ok && after_ok
+    })
+}
+
+fn swift_matches_delegate(
+    name: &str,
+    st_lines: &[&str],
+    idx: usize,
+    protos: &[SwiftDelegateProto],
+) -> bool {
+    let name_match = protos.iter().any(|proto| {
+        proto.stems.iter().any(|stem| {
+            starts_with_camel_prefix(name, stem)
+                || (name.bytes().any(|b| b.is_ascii_uppercase())
+                    && starts_with_camel_prefix(stem, name))
+        }) || (name.len() > proto.base.len()
+            && name.ends_with(&proto.base)
+            && proto.base.as_bytes()[0].is_ascii_uppercase())
+    });
+    if name_match {
+        return true;
+    }
+    // Cocoa callbacks whose name omits the stem still take the delegating type in their parameters
+    // (e.g. `webView(_:didFinish navigation: WKNavigation!)`, `numberOfRows(in tableView: NSTableView)`).
+    let sig = read_swift_signature(st_lines, idx);
+    protos
+        .iter()
+        .any(|proto| swift_params_mention_type(&sig, &proto.base))
+}
+
+fn is_swift_private_decl(trimmed: &str) -> bool {
+    trimmed
+        .split_whitespace()
+        .take_while(|&tok| tok != "func")
+        .any(|tok| tok == "private" || tok == "fileprivate")
 }
 
 /// Extracts the function name from a Swift `func <name>(` or `func <name><...>` declaration
@@ -2275,5 +2753,260 @@ echo "\$(escaped_call)"
         let mut pc = HashMap::new();
         count_identifiers(&py_s, &mut pc);
         assert_eq!(pc.get("kept_py").copied(), Some(1));
+    }
+
+    #[test]
+    fn swift_protocol_and_conformance_extension_entrypoints() {
+        let cfg = crate::config::Config::default();
+        let reg = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let swift = reg
+            .for_path(std::path::Path::new("Sources/App/LocationMonitor.swift"))
+            .unwrap();
+        let src = r#"import CoreBluetooth
+import CoreLocation
+import Foundation
+import MetalKit
+import WebKit
+
+protocol CustomDelegate:
+    AnyObject
+{
+    var active: Bool { get }
+    func didFinishCustomWork()
+}
+
+@objc protocol LegacyDelegate {
+    func handleLegacyEvent()
+}
+
+@MainActor final class InlineMonitor:
+    NSObject,
+    CLLocationManagerDelegate,
+    CBCentralManagerDelegate
+{
+    struct Inner {
+        func deadInnerClassHelper() {}
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {}
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {}
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {}
+    private func deadPrivateInDelegateClass(_ manager: CLLocationManager) {}
+    func deadClassHelper() {}
+}
+
+final class MultiFrameworkDelegate: NSObject, URLSessionDataDelegate, WKNavigationDelegate, NSTableViewDataSource, MTKViewDelegate, UICollectionViewDelegateFlowLayout {
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {}
+    @available(macOS 14.0, *) func webView(
+        _ webView: WKWebView,
+        didFinish navigation: WKNavigation!
+    ) {
+        func deadLocalFuncInDelegate() {}
+    }
+    @available(macOS 14.0, *) func numberOfRows(in tableView: NSTableView) -> Int { 0 }
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    func collectionView(_ cv: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize { .zero }
+    func viewProfile() {}
+}
+
+final class ComposedDelegate: NSObject, Sendable & CLLocationManagerDelegate, UITableViewDataSourcePrefetching {
+    nonisolated func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {}
+    func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {}
+    class dynamic var activeDelegate: CLLocationManagerDelegate { fatalError() }
+    func deadComposedHelper() {}
+}
+
+final class SubclassNotDelegate: AppDelegateBase {
+    func appDeadHelper() {}
+}
+
+@available(macOS 14.0, *) func deadAvailSameLine() {}
+@inline(__always) func deadInlineAlwaysSameLine() {}
+
+final class ExtMonitor: NSObject {}
+
+extension ExtMonitor
+    : CoreLocation.CLLocationManagerDelegate
+{
+    struct Nested {
+        func deadNestedHelper() {}
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {}
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+    private func deadPrivateHelper() {}
+    fileprivate func deadFileprivateHelper() {}
+}
+
+@MainActor extension ExtMonitor: URLSessionDelegate {
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {}
+}
+
+extension ExtMonitor: Equatable {}
+
+extension ExtMonitor {
+    func deadPlainExtensionHelper() {}
+}
+
+extension Array where Element: Equatable {
+    func deadWhereExtensionHelper() {}
+}
+
+extension [String: Int] {
+    func deadDictExtensionHelper() {}
+}
+"#;
+        let syms = extract_symbols_in(None, src, swift, "Sources/App/LocationMonitor.swift");
+        let by_name = |name: &str| -> Vec<&DeclaredSymbol> {
+            syms.iter().filter(|s| s.name == name).collect()
+        };
+
+        // Protocol signatures (single- or multi-line) are abstract declarations, not dead code.
+        assert!(by_name("didFinishCustomWork").is_empty(), "protocol method leaked: {syms:?}");
+        assert!(by_name("handleLegacyEvent").is_empty(), "@objc protocol method leaked: {syms:?}");
+
+        // Delegate callbacks on conforming types & conformance extensions are entrypoints
+        // with zero per-framework hardcoding.
+        let auth_syms = by_name("locationManagerDidChangeAuthorization");
+        assert_eq!(auth_syms.len(), 2, "expected both auth callbacks: {syms:?}");
+        assert!(auth_syms.iter().all(|s| s.is_entrypoint), "{auth_syms:?}");
+
+        let lm_syms = by_name("locationManager");
+        assert_eq!(lm_syms.len(), 2, "expected both locationManager callbacks: {syms:?}");
+        assert!(lm_syms.iter().all(|s| s.is_entrypoint), "{lm_syms:?}");
+
+        for expected_entry in [
+            "centralManagerDidUpdateState",
+            "urlSession",
+            "webView",
+            "numberOfRows",
+            "mtkView",
+            "collectionView",
+            "locationManagerDidPauseLocationUpdates",
+            "tableView",
+        ] {
+            let found = by_name(expected_entry);
+            assert!(!found.is_empty(), "missing {expected_entry}: {syms:?}");
+            assert!(
+                found.iter().all(|s| s.is_entrypoint),
+                "{expected_entry} must be marked entrypoint: {found:?}"
+            );
+        }
+
+        // Real dead helpers (including `viewProfile` on MTKViewDelegate and private helpers)
+        // must stay non-entrypoint.
+        for dead in [
+            "deadInnerClassHelper",
+            "deadPrivateInDelegateClass",
+            "deadClassHelper",
+            "deadLocalFuncInDelegate",
+            "deadComposedHelper",
+            "viewProfile",
+            "appDeadHelper",
+            "deadAvailSameLine",
+            "deadInlineAlwaysSameLine",
+            "deadNestedHelper",
+            "deadPrivateHelper",
+            "deadFileprivateHelper",
+            "deadPlainExtensionHelper",
+            "deadWhereExtensionHelper",
+            "deadDictExtensionHelper",
+        ] {
+            let found = by_name(dead);
+            assert_eq!(found.len(), 1, "missing expected symbol {dead}: {syms:?}");
+            assert!(
+                !found[0].is_entrypoint,
+                "{dead} must not be marked entrypoint: {:?}",
+                found[0]
+            );
+        }
+    }
+
+    #[test]
+    fn annotation_prefix_preserves_refs_handles_quoted_delims_and_non_swift_paths() {
+        let cfg = crate::config::Config::default();
+        let reg = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+
+        // 1. Quoted `)` / `]` / `{` inside annotations must not drop preceding entrypoints or drift braces.
+        let swift = reg.for_path(std::path::Path::new("Sources/App/A.swift")).unwrap();
+        let swift_src = concat!(
+            "@objc\n",
+            "@available(*, deprecated, message: \"1) use {newApi}\")\n",
+            "func objcWithQuotedParen() {}\n",
+            "func deadAfterQuotedBrace() {}\n",
+        );
+        let swift_syms = extract_symbols_in(None, swift_src, swift, "Sources/App/A.swift");
+        assert!(swift_syms.iter().any(|s| s.name == "objcWithQuotedParen" && s.is_entrypoint));
+        assert!(swift_syms.iter().any(|s| s.name == "deadAfterQuotedBrace" && !s.is_entrypoint));
+
+        let rust = reg.for_path(std::path::Path::new("src/lib.rs")).unwrap();
+        let rust_src = concat!(
+            "#[export_name = \"sym]1\"]\n",
+            "fn exported_c_sym() {}\n",
+            "#[cfg(test)] mod test_helpers;\n",
+            "fn dead_prod_after_mod_decl() {}\n",
+            "#[serde(default = \"default_port\")] pub port: u16 = \"not_a_ref\";\n",
+        );
+        let rust_syms = extract_symbols_in(None, rust_src, rust, "src/bin/app.rs");
+        assert!(rust_syms.iter().any(|s| s.name == "exported_c_sym" && s.is_entrypoint));
+        assert!(
+            rust_syms
+                .iter()
+                .any(|s| s.name == "dead_prod_after_mod_decl" && !s.is_test && !s.is_entrypoint),
+            "same-line `#[cfg(test)] mod foo;` must not hide later prod funcs: {rust_syms:?}"
+        );
+
+        // 2. Same-line attribute strings stay visible for identifier counting while trailing code strings stay blanked.
+        let rust_refs = strip_for_references_lang(rust_src, rust);
+        let mut counts = HashMap::new();
+        count_identifiers(&rust_refs, &mut counts);
+        assert_eq!(counts.get("default_port").copied(), Some(1));
+        assert_eq!(counts.get("not_a_ref").copied(), None);
+
+        // 3. Same-line Java `@Qualifier(...)` preserves refs and `@RestController public class` marks public methods.
+        let java = reg.for_path(std::path::Path::new("src/Api.java")).unwrap();
+        let java_src = concat!(
+            "@RestController public class Api {\n",
+            "    @Qualifier(\"myBean\") private final Svc svc;\n",
+            "    public void handleRequest() {}\n",
+            "    private void deadPrivate() {}\n",
+            "}\n",
+        );
+        let java_refs = strip_for_references_lang(java_src, java);
+        let mut jcounts = HashMap::new();
+        count_identifiers(&java_refs, &mut jcounts);
+        assert_eq!(jcounts.get("myBean").copied(), Some(1));
+        let java_syms = extract_symbols_in(None, java_src, java, "src/Api.java");
+        assert!(java_syms.iter().any(|s| s.name == "handleRequest" && s.is_entrypoint));
+        assert!(java_syms.iter().any(|s| s.name == "deadPrivate" && !s.is_entrypoint));
+
+        // 4. Chained Python decorators attach to the following function.
+        let py = reg.for_path(std::path::Path::new("app/routes.py")).unwrap();
+        let py_src = concat!(
+            "@app.router().get(\"/users\")\n",
+            "def list_users():\n",
+            "    return []\n",
+            "@decorators[0].route(\"/health\")\n",
+            "def health():\n",
+            "    return \"ok\"\n",
+        );
+        let py_syms = extract_symbols_in(None, py_src, py, "app/routes.py");
+        assert!(py_syms.iter().any(|s| s.name == "list_users" && s.is_entrypoint));
+        assert!(py_syms.iter().any(|s| s.name == "health" && !s.is_entrypoint));
+        assert!(is_annotation_line("@app.router().get(\"/users\")"));
+        assert!(is_annotation_line("@decorators[0].route(\"/health\")"));
+
+        // 5. Inline-annotated Swift asserting helper is recognized by `extract_tests`.
+        let swift_test_src = concat!(
+            "@available(macOS 14.0, *) func assertValid(_ v: Int) {\n",
+            "    #expect(v > 0)\n",
+            "}\n",
+            "@Test func checksValue() {\n",
+            "    assertValid(1)\n",
+            "}\n",
+        );
+        let swift_tests = extract_tests(swift_test_src, swift);
+        assert_eq!(swift_tests.len(), 1);
+        assert!(swift_tests[0].has_assertion, "inline @available helper should propagate assertions");
     }
 }
