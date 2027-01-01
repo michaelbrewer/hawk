@@ -3067,3 +3067,82 @@ fn hawk011_destructive_sql_migrations_diff_scoped_all_quiet_policy_and_tamper() 
     assert_eq!(promo_findings[0]["severity"], "error");
     assert_eq!(promo_findings[0]["symbol"], "destructive-migration");
 }
+
+#[test]
+fn hawk011_destructive_sql_migrations_catches_renames_stripped_where_and_avoids_false_tamper() {
+    let repo = TempRepo::new("destructive_sql_edge_cases");
+    repo.write("scripts/wipe.sql", "DROP TABLE scratch_users;\n");
+    repo.write("migrations/001_old.down.sql", "TRUNCATE rollback_tbl;\n");
+    repo.write("migrations/001_keep.sql", "DROP TABLE historical_old;\n");
+    repo.write(
+        "migrations/002_guarded_delete.sql",
+        "DELETE FROM sessions\nWHERE expired = true\n;\n",
+    );
+    repo.write(
+        "migrations/003_alter.sql",
+        "ALTER TABLE accounts\n  DROP COLUMN historical_col,\n  ADD COLUMN col_a text;\n",
+    );
+    repo.commit("base fixtures");
+
+    // 1) Renaming non-migration or down-migration SQL into a forward migration path must scan all statements;
+    //    pure rename of an already-committed forward migration stays quiet.
+    run_git(&repo.dir, &["mv", "scripts/wipe.sql", "migrations/004_from_script.sql"]);
+    run_git(&repo.dir, &["mv", "migrations/001_old.down.sql", "migrations/005_from_down.sql"]);
+    run_git(&repo.dir, &["mv", "migrations/001_keep.sql", "migrations/001_kept_renamed.sql"]);
+
+    // 2) Stripping WHERE from a committed multiline DELETE FROM (deletion-only diff) must be caught.
+    repo.write(
+        "migrations/002_guarded_delete.sql",
+        "DELETE FROM sessions\n;\n",
+    );
+
+    // 3) Adding a safe ADD COLUMN with an inline ignore inside a historical multiline ALTER TABLE
+    //    must emit 0 HAWK011 findings and only HAWK010 suppress-added (Warning), NOT suppress-sensitive (Error).
+    repo.write(
+        "migrations/003_alter.sql",
+        "ALTER TABLE accounts\n  DROP COLUMN historical_col,\n  ADD COLUMN col_a text,\n  ADD COLUMN col_b text; -- hawk:ignore\n",
+    );
+
+    let (code, report) = run_hawk(
+        &repo.dir,
+        &[
+            "--base",
+            "HEAD",
+            "--only",
+            "backend-exposure,tamper-detection",
+            "--no-cache",
+        ],
+    );
+    assert_eq!(code, 0, "expected warnings only (no false HAWK010 error): {report}");
+    let findings = report["findings"].as_array().unwrap();
+
+    let destructive_files: Vec<&str> = findings
+        .iter()
+        .filter(|f| f["code"] == "HAWK011" && f["symbol"] == "destructive-migration")
+        .filter_map(|f| f["file"].as_str())
+        .collect();
+    assert_eq!(
+        destructive_files,
+        vec![
+            "migrations/002_guarded_delete.sql",
+            "migrations/004_from_script.sql",
+            "migrations/005_from_down.sql",
+        ],
+        "unexpected destructive-migration files: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK010"
+                && f["severity"] == "warning"
+                && f["symbol"] == "suppress-added"
+                && f["file"] == "migrations/003_alter.sql"
+        }),
+        "expected HAWK010 suppress-added warning on migrations/003_alter.sql: {findings:?}"
+    );
+    assert!(
+        !findings
+            .iter()
+            .any(|f| f["code"] == "HAWK010" && f["symbol"] == "suppress-sensitive"),
+        "unexpected false HAWK010 suppress-sensitive error: {findings:?}"
+    );
+}

@@ -8,7 +8,7 @@ use crate::git::{self, FileStatus};
 use crate::lang::{CommentStyle, LanguageRegistry, LanguageSpec};
 use crate::secrets;
 use crate::tamper;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -286,7 +286,7 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
     }
 
     let added_map = git_root
-        .map(|gr| added_line_map(gr, base_ref, staged))
+        .map(|gr| git::added_line_map(gr, base_ref, staged))
         .unwrap_or_default();
 
     for ch in changes {
@@ -349,31 +349,6 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
 
 fn all_line_numbers(content: &str) -> BTreeSet<usize> {
     (1..=content.lines().count()).collect()
-}
-
-pub(crate) fn added_line_map(
-    git_root: &Path,
-    base_ref: &str,
-    staged: bool,
-) -> HashMap<String, BTreeSet<usize>> {
-    if !git::has_ref(git_root, base_ref) {
-        return HashMap::new();
-    }
-    let mut cmd = std::process::Command::new("git");
-    cmd.arg("-C")
-        .arg(git_root)
-        .args(["-c", "core.quotepath=false", "diff", "-U0", "-M"]);
-    if staged {
-        cmd.arg("--cached");
-    }
-    cmd.arg(base_ref);
-    match cmd.output() {
-        Ok(out) if out.status.success() => {
-            let diff = String::from_utf8_lossy(&out.stdout);
-            crate::coverage::parse_unified_diff_added_lines(&diff)
-        }
-        _ => HashMap::new(),
-    }
 }
 
 #[cfg(test)]

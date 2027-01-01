@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -202,6 +202,31 @@ pub fn list_non_ignored_files(root: &Path) -> Option<Vec<String>> {
         files.push(s);
     }
     Some(files)
+}
+
+pub fn added_line_map(
+    git_root: &Path,
+    base_ref: &str,
+    staged: bool,
+) -> HashMap<String, BTreeSet<usize>> {
+    if !has_ref(git_root, base_ref) {
+        return HashMap::new();
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(git_root)
+        .args(["-c", "core.quotepath=false", "diff", "-U0", "-M"]);
+    if staged {
+        cmd.arg("--cached");
+    }
+    cmd.arg(base_ref);
+    match cmd.output() {
+        Ok(out) if out.status.success() => {
+            let diff = String::from_utf8_lossy(&out.stdout);
+            crate::coverage::parse_unified_diff_added_lines(&diff)
+        }
+        _ => HashMap::new(),
+    }
 }
 
 pub fn added_lines_with_numbers(

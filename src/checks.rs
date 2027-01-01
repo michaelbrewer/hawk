@@ -1994,15 +1994,21 @@ fn check_backend_exposure(
     );
 
     let has_modified_migration = candidates.iter().any(|ch| {
-        !matches!(ch.status, FileStatus::Added) && exposure::is_sql_migration_path(&ch.rel_path)
+        !matches!(ch.status, FileStatus::Added)
+            && exposure::is_sql_migration_path(&ch.rel_path)
+            && ch
+                .old_git_path
+                .as_deref()
+                .is_none_or(exposure::is_sql_migration_path)
     });
     let added_map = if has_modified_migration
         && let Some(gr) = git_root
     {
-        Some(slop::added_line_map(gr, &opts.base_ref, opts.staged))
+        Some(git::added_line_map(gr, &opts.base_ref, opts.staged))
     } else {
         None
     };
+    let empty_added = BTreeSet::new();
 
     for ch in candidates {
         let Some(content) =
@@ -2010,13 +2016,17 @@ fn check_backend_exposure(
         else {
             continue;
         };
-        let revealed = if let Some(gr) = git_root {
-            let old = git::file_at_ref(
+        let old = if let Some(gr) = git_root {
+            git::file_at_ref(
                 gr,
                 &opts.base_ref,
                 ch.old_git_path.as_deref().unwrap_or(&ch.git_path),
             )
-            .unwrap_or_default();
+            .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let revealed = if git_root.is_some() {
             tamper::reveal_new_suppressions(&old, &content)
         } else {
             content
@@ -2028,19 +2038,26 @@ fn check_backend_exposure(
             &supabase_ctx.exposed_schemas,
         ));
         if exposure::is_sql_migration_path(&ch.rel_path) {
-            if matches!(ch.status, FileStatus::Added) {
-                findings.extend(exposure::scan_destructive_sql_migrations(
+            let newly_introduced = matches!(ch.status, FileStatus::Added)
+                || ch
+                    .old_git_path
+                    .as_deref()
+                    .is_some_and(|old_path| !exposure::is_sql_migration_path(old_path));
+            if newly_introduced {
+                findings.extend(exposure::scan_destructive_sql_migrations_diff(
                     &ch.rel_path,
+                    None,
                     &revealed,
                     None,
                 ));
-            } else if let Some(added_lines) = added_map
-                .as_ref()
-                .and_then(|m| m.get(&ch.git_path).or_else(|| m.get(&ch.rel_path)))
-                .filter(|lines| !lines.is_empty())
-            {
-                findings.extend(exposure::scan_destructive_sql_migrations(
+            } else {
+                let added_lines = added_map
+                    .as_ref()
+                    .and_then(|m| m.get(&ch.git_path).or_else(|| m.get(&ch.rel_path)))
+                    .unwrap_or(&empty_added);
+                findings.extend(exposure::scan_destructive_sql_migrations_diff(
                     &ch.rel_path,
+                    Some(&old),
                     &revealed,
                     Some(added_lines),
                 ));
