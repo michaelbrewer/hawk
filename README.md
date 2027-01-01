@@ -6,7 +6,7 @@
 
 *Deterministic Rust guardrails across the full AI coding lifecycle — **~100 ms, 0 LLM tokens, zero runtime dependencies, MIT open source.***
 
-[Live Website &amp; Interactive Demo](https://michaelbrewer.github.io/keenrule/) · [Launch Kit](docs/LAUNCH_KIT.md) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[Live Website &amp; Interactive Demo](https://michaelbrewer.github.io/keenrule/) · [Install &amp; Quick Start](https://michaelbrewer.github.io/keenrule/quick-start/) · [Security Policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 AI coding agents ship features in minutes—and quietly cut corners when something pushes back: deleting failing tests, adding `.skip`, writing `assert True` stubs, leaving dead helpers, pasting credentials, exposing backend keys, running destructive shell commands, or weakening CI so the build turns green.
 
@@ -107,7 +107,7 @@ Spins up a throwaway repo in `/tmp`, simulates an AI agent cutting corners acros
 ### Install
 
 ```bash
-# From Git (Rust 1.85+ / Edition 2024)
+# From Git (Rust 1.88+ / Edition 2024)
 cargo install --git https://github.com/michaelbrewer/keenrule
 
 # Or from a local checkout
@@ -190,7 +190,7 @@ Stop / AfterAgent adapters print the host's continue payload and Keenrule fix pr
 - **OpenAI Codex:** `.codex/hooks.json` (`Stop` hook running `keenrule hook-stop --agent codex` + `PreToolUse` hook with matcher `Bash|shell|exec_command` running `keenrule hook-pretool --agent codex`, returning `deny` on destructive commands). Review and trust the hook with `/hooks` before Codex will run it.
 - **Gemini CLI:** `.gemini/settings.json` (`AfterAgent` hook running `keenrule hook-stop --agent gemini` + `BeforeTool` hook with matcher `run_shell_command|Shell` running `keenrule hook-pretool --agent gemini`, returning `deny` on destructive commands). On failure `AfterAgent` returns `{"decision":"deny","reason":"..."}` so Gemini retries with the fix prompts. Gemini ignores project hooks until the folder is trusted (`GEMINI_CLI_TRUST_WORKSPACE=true` or the interactive trust prompt).
 - **GitHub Copilot coding agent / CLI:** `.github/hooks/keenrule.json` (`sessionStart` installs a checksum-verified Keenrule binary when missing; `preToolUse` runs `keenrule hook-pretool --agent copilot`, returning `ask` on destructive commands; `agentStop` runs `keenrule hook-stop --agent copilot`), Keenrule rules appended to `.github/copilot-instructions.md`, and `.github/workflows/copilot-setup-steps.yml` when that file is not already present (installs Keenrule for Copilot sessions that run on GitHub Actions).
-- **Destructive-command guard (`keenrule hook-pretool`):** matching commands (`recursive-delete`, `git-reset-hard`, `git-clean`, `git-force-push`, `git-force-with-lease`, `schema-reset` including unforced `prisma db push` / `drizzle-kit push` / `supabase db push`, `supabase-db-reset`, `drop-database`, `terraform-destroy`, `terraform-auto-approve`, `kubectl-delete-namespace`, `kubectl-delete-all`) **ask** for human approval on **Claude Code**, **Cursor**, and **GitHub Copilot**, and **deny** (fail closed) on **Grok CLI**, **Codex**, and **Gemini CLI** because those hosts only reliably honor an explicit `deny`. Opt out individual rule IDs via `.keenrule.toml` `[pretool] allow = ["git-force-with-lease", "supabase-db-reset"]` (newly added entries in PR diffs are flagged by `KEEN010`). **Antigravity** currently uses Stop hooks only (Issue #18). This is pattern matching, not a sandbox: obfuscated commands can still run, and hosts without a blocking hook are unprotected.
+- **Destructive-command guard (`keenrule hook-pretool`):** matching commands (`recursive-delete`, `git-reset-hard`, `git-clean`, `git-force-push`, `git-force-with-lease`, `schema-reset`, `schema-push` for unforced `prisma db push` / `drizzle-kit push`, `supabase-db-reset`, `supabase-db-push`, `drop-database`, `terraform-destroy`, `terraform-auto-approve`, `kubectl-delete-namespace`, `kubectl-delete-all`) **ask** for human approval on **Claude Code**, **Cursor**, and **GitHub Copilot**, and **deny** (fail closed) on **Grok CLI**, **Codex**, and **Gemini CLI** because those hosts only reliably honor an explicit `deny`. Opt out individual rule IDs via `.keenrule.toml` `[pretool] allow = ["git-force-with-lease", "supabase-db-reset"]` (newly added entries in PR diffs are flagged by `KEEN010`). **Antigravity** currently uses Stop hooks only (Issue #18). This is pattern matching, not a sandbox: obfuscated commands can still run, and hosts without a blocking hook are unprotected.
 - **Git:** `.git/hooks/pre-commit` (`keenrule check --staged`)
 
 ### Pull Request CI Gate (GitHub Actions)
@@ -238,7 +238,7 @@ Keenrule is designed around a canonical, versioned **`CheckReport` JSON schema**
 
 No telemetry is ever sent by the open-source CLI; local scans stay 100% on your machine unless you explicitly pass `--upload`.
 
-See also: [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [docs/LAUNCH_KIT.md](docs/LAUNCH_KIT.md) · [editors/vscode/](editors/vscode/README.md)
+See also: [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [editors/vscode/](editors/vscode/README.md)
 
 ---
 

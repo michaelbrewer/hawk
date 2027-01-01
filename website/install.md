@@ -5,19 +5,19 @@ description: Install the Keenrule CLI from GitHub Releases, Homebrew, or source,
 
 # Install
 
-Keenrule ships as a single native Rust binary for macOS, Linux, and Windows. Target release: **v0.6.0**.
+Keenrule ships as a single native Rust binary for macOS, Linux, and Windows. Current release: **v0.6.0**.
 
 ## From GitHub Releases
 
-Prebuilt archives and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/michaelbrewer/keenrule/releases) once a `keenrule` release tag (starting with `v0.6.0`) is tagged. Verify the checksum before putting `keenrule` on `PATH`. The archives are `mise`-compatible.
+Prebuilt archives and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/michaelbrewer/keenrule/releases). Verify the checksum before putting `keenrule` on `PATH`. The archives are `mise`-compatible.
 
 Linux x86_64 example:
 
 ```bash
 curl -fsSL -o keenrule-x86_64-unknown-linux-gnu.tar.gz \
-  https://github.com/michaelbrewer/keenrule/releases/latest/download/keenrule-x86_64-unknown-linux-gnu.tar.gz
+  https://github.com/michaelbrewer/keenrule/releases/download/v0.6.0/keenrule-x86_64-unknown-linux-gnu.tar.gz
 curl -fsSL -o SHA256SUMS.txt \
-  https://github.com/michaelbrewer/keenrule/releases/latest/download/SHA256SUMS.txt
+  https://github.com/michaelbrewer/keenrule/releases/download/v0.6.0/SHA256SUMS.txt
 grep ' keenrule-x86_64-unknown-linux-gnu.tar.gz$' SHA256SUMS.txt | sha256sum -c -
 tar -xzf keenrule-x86_64-unknown-linux-gnu.tar.gz
 install -m 755 keenrule "$HOME/.local/bin/keenrule"
@@ -28,7 +28,7 @@ Use the matching archive for your OS and CPU: `keenrule-aarch64-apple-darwin.tar
 
 ## From source
 
-Requires Rust 1.85+ / Edition 2024.
+Requires Rust 1.88+ / Edition 2024.
 
 ```bash
 git clone https://github.com/michaelbrewer/keenrule.git
@@ -45,7 +45,7 @@ cargo install --git https://github.com/michaelbrewer/keenrule
 
 ## Homebrew
 
-The formula template in [`packaging/homebrew/keenrule.rb`](https://github.com/michaelbrewer/keenrule/blob/main/packaging/homebrew/keenrule.rb) pins `SHA256SUMS.txt` hashes once the `v0.6.0` Keenrule release is tagged.
+The formula in [`packaging/homebrew/keenrule.rb`](https://github.com/michaelbrewer/keenrule/blob/main/packaging/homebrew/keenrule.rb) pins the v0.6.0 release archives and `SHA256SUMS.txt` hashes.
 
 ## Upgrading from pre-0.6.0 installs
 

@@ -42,7 +42,7 @@ See [CHANGELOG.md](CHANGELOG.md) for shipped release details, [CONTRIBUTING.md](
 - **Claude containment & infra pre-tool guards:** opt-in `keenrule hooks install --harden-claude`, `KEEN012` checks for removed top-level `permissions.deny` and disabled/weakened `sandbox` (including deleted/renamed-away configs), and `terraform-destroy`, `terraform-auto-approve`, `kubectl-delete-namespace`, and `kubectl-delete-all` pre-tool rules.
 - **IaC, CI & SQL migration safety:** tracked `*.tfstate*` detection (`KEEN007`), 4-dialect CI `terraform`/`tofu apply -auto-approve` checks (`KEEN008`), `checkov` detection on Kubernetes/Docker repos, and diff-scoped destructive SQL migration DDL warnings (`KEEN011`) with shared lazy `git::added_line_map` caching.
 
-## In Progress (`v0.6`)
+## Shipped (`v0.6`)
 
 - **Unified Keenrule packaging, Origami Minimal identity, and 4-lifecycle Zensical site:** 1:1 parity across `crates.io`, binary, `.keenrule.toml`, `KEENRULE_*` env vars, and fixed-width `KEEN001`–`KEEN025` SARIF rule codes ([ADR 0010](docs/adr/0010-keenrule-brand-and-identifier-unification.md)), paired with Logo 3 (Origami Minimal) and the interactive 4-stage Stealth Console landing site.
 

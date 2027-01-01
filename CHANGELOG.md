@@ -6,10 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Changed (Breaking — `v0.6.0` Unified Brand & Packaging)
-- **Unified Keenrule identifier & packaging contract ([ADR 0010](docs/adr/0010-keenrule-brand-and-identifier-unification.md)):** 1:1 parity across `crates.io` (`keenrule`), binary (`keenrule`), config (`.keenrule.toml`), baseline (`.keenrule-baseline.json`), cache (`.keenrule/cache.json`), env vars (`KEENRULE_API_KEY`, `KEENRULE_NO_CACHE`, `KEENRULE_TRUST_PLUGINS`), inline suppressions (`keenrule:ignore`), MCP tools (`keenrule_check`, `keenrule_languages`, `keenrule_review_prompt`), VS Code extension (`keenrule-lsp` / `keenrule.*`), and fixed-width 7-char SARIF-safe rule codes (`KEEN001`–`KEEN018`, `KEEN020`–`KEEN025`, `KEEN_PLUGIN`).
+## [0.6.0] - 2026-12-31
+
+### Changed (Breaking)
+- **Unified Keenrule identifier & packaging contract ([ADR 0010](docs/adr/0010-keenrule-brand-and-identifier-unification.md)):** 1:1 parity across `crates.io` (`keenrule`), binary (`keenrule`), config (`.keenrule.toml`), baseline (`.keenrule-baseline.json`), cache (`.keenrule/cache.json`), env vars (`KEENRULE_API_KEY`, `KEENRULE_NO_CACHE`, `KEENRULE_TRUST_PLUGINS`), inline suppressions (`keenrule:ignore`), MCP tools (`keenrule_check`, `keenrule_languages`, `keenrule_review_prompt`), VS Code extension (`keenrule-lsp` / `keenrule.*`), and fixed-width 7-char SARIF-safe rule codes (`KEEN001`–`KEEN018`, `KEEN020`–`KEEN025`, `KEEN_PLUGIN`) (#36).
   - **Upgrading from pre-0.6.0 installs:** Remove prior pre-release config/baseline files and hook entries (`.git/hooks/pre-commit`, `.agents/hooks.json`, `.claude/settings.json`, `.cursor/hooks.json`, `.codex/hooks.json`, `.gemini/settings.json`, `.grok/hooks/`, `.github/hooks/`), then run `keenrule init --detect && keenrule hooks install --target all`.
-- **Logo 3 (Origami Minimal) & upgraded Zensical site:** added hand-crafted vector SVG mark/favicon, `1280×640` hero social preview, Obsidian/Cyan/Burnt-Orange palette, and interactive 4-stage lifecycle Stealth Console (`Live Build`, `Onboard`, `PR Gate`, `Pre-Release`).
+- **Logo 3 (Origami Minimal) & upgraded Zensical site:** added hand-crafted vector SVG mark/favicon, `1280×640` hero social preview, Obsidian/Cyan/Burnt-Orange palette, and interactive 4-stage lifecycle Stealth Console (`Live Build`, `Onboard`, `PR Gate`, `Pre-Release`) (#36).
+
+### Fixed
+- **MSRV & Docker build:** bumped `Dockerfile` builder image to `rust:1.88-slim`, declared `rust-version = "1.88"` in `Cargo.toml`, updated install docs to Rust 1.88+, and ignored `.env*` in `.gitignore`.
 
 ## [0.5.0] - 2026-12-31
 
