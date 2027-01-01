@@ -70,18 +70,18 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
     let bytes = src.as_bytes();
     let len = bytes.len();
     let mut out = Vec::with_capacity(len);
-    let mut pending_heredoc: Option<(usize, usize)> = None;
+    let mut pending_heredoc: Option<HeredocSpan> = None;
     let mut i = 0;
 
     while i < len {
-        if let Some((nl, hd_end)) = pending_heredoc
-            && i >= nl
+        if let Some(hd) = pending_heredoc
+            && i >= hd.nl
         {
-            if i == nl {
+            if i == hd.nl {
                 out.push(b'\n');
                 i += 1;
             }
-            while i < hd_end {
+            while i < hd.end {
                 out.push(if bytes[i] == b'\n' {
                     b'\n'
                 } else if blank_strings {
@@ -158,17 +158,17 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
             && pending_heredoc.is_none()
             && b == b'<'
             && next == b'<'
-            && let Some((tok_end, nl, hd_end)) = parse_heredoc(bytes, i)
+            && let Some(hd) = parse_heredoc(bytes, i)
         {
             if blank_strings {
                 out.push(b'<');
                 out.push(b'<');
-                out.resize(out.len() + (tok_end - i - 2), b' ');
+                out.resize(out.len() + (hd.tok_end - i - 2), b' ');
             } else {
-                out.extend_from_slice(&bytes[i..tok_end]);
+                out.extend_from_slice(&bytes[i..hd.tok_end]);
             }
-            pending_heredoc = Some((nl, hd_end));
-            i = tok_end;
+            pending_heredoc = Some(hd);
+            i = hd.tok_end;
             continue;
         }
 
@@ -519,9 +519,7 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
                     };
                     let mut ctx = InterpCtx {
                         bytes,
-                        style,
                         blank_strings,
-                        pending_heredoc: &mut pending_heredoc,
                         out: &mut out,
                     };
                     i = emit_dollar_interp(&mut ctx, i, open, close, 16);
@@ -661,7 +659,7 @@ pub fn extract_tests_with_helpers(
 
         let inline_swift_after_ann = lang.id == "swift"
             && annotation_paren_depth > 0
-            && extract_swift_func_name(trimmed, annotation_paren_depth).is_some();
+            && extract_swift_func_name(line.trim(), annotation_paren_depth).is_some();
         if (is_annotation_line(trimmed) || annotation_paren_depth > 0) && !inline_swift_after_ann {
             pending_annotations.push(line.trim().to_string());
             annotation_paren_depth =
@@ -710,9 +708,14 @@ pub fn extract_tests_with_helpers(
                     break;
                 }
             }
-            // Fallback for Kotlin/Java/C# signature spanning multiple lines or unusual return type
+            // Fallback for Swift/Kotlin/Java/C# signature spanning multiple lines or unusual return type
+            let fallback_src = if lang.id == "swift" || lang.id == "kotlin" {
+                line.trim()
+            } else {
+                trimmed
+            };
             if matched_name.is_none()
-                && let Some(name) = extract_fn_name_fallback(trimmed, &lang.id)
+                && let Some(name) = extract_fn_name_fallback(fallback_src, &lang.id)
             {
                 matched_name = Some(name);
             }
@@ -1650,18 +1653,23 @@ fn python_fstring_at(bytes: &[u8], quote_idx: usize) -> bool {
     true
 }
 
+#[derive(Clone, Copy)]
+struct HeredocSpan {
+    tok_end: usize,
+    nl: usize,
+    end: usize,
+}
+
 struct InterpCtx<'a> {
     bytes: &'a [u8],
-    style: CommentStyle,
     blank_strings: bool,
-    pending_heredoc: &'a mut Option<(usize, usize)>,
     out: &'a mut Vec<u8>,
 }
 
-/// Parses a shell/Ruby heredoc introducer at `start` (`<<[-]['|"|\][A-Za-z_][A-Za-z0-9_]*['|"]`)
-/// and returns `(token_end, header_newline, heredoc_end)` only when a matching closing delimiter
-/// line exists later in `bytes`.
-fn parse_heredoc(bytes: &[u8], start: usize) -> Option<(usize, usize, usize)> {
+/// Parses a shell heredoc introducer at `start` (`<<[-][ ]['|"|\][A-Za-z_][A-Za-z0-9_]*['|"]`)
+/// and returns a `HeredocSpan` only when preceded by a shell token boundary and matched by a
+/// closing delimiter line later in `bytes`.
+fn parse_heredoc(bytes: &[u8], start: usize) -> Option<HeredocSpan> {
     let len = bytes.len();
     if start + 2 >= len || bytes[start] != b'<' || bytes[start + 1] != b'<' {
         return None;
@@ -1669,9 +1677,21 @@ fn parse_heredoc(bytes: &[u8], start: usize) -> Option<(usize, usize, usize)> {
     if (start > 0 && bytes[start - 1] == b'<') || bytes[start + 2] == b'<' {
         return None;
     }
+    // Require a shell redirection boundary before `<<` (prevents Ruby `arr<<"end"` and Python `1<<mask`).
+    let before_ok = start == 0
+        || matches!(
+            bytes[start - 1],
+            b' ' | b'\t' | b';' | b'|' | b'&' | b'(' | b'\n'
+        );
+    if !before_ok {
+        return None;
+    }
     let mut j = start + 2;
     let strip_tabs = bytes[j] == b'-';
     if strip_tabs {
+        j += 1;
+    }
+    while j < len && matches!(bytes[j], b' ' | b'\t') {
         j += 1;
     }
     if j >= len {
@@ -1698,6 +1718,10 @@ fn parse_heredoc(bytes: &[u8], start: usize) -> Option<(usize, usize, usize)> {
         j += 1;
     }
     let delim = &bytes[delim_start..j];
+    // Never treat Ruby's `end` keyword as a shell heredoc delimiter.
+    if delim == b"end" {
+        return None;
+    }
     if let Some(q) = quote {
         if j >= len || bytes[j] != q {
             return None;
@@ -1714,8 +1738,8 @@ fn parse_heredoc(bytes: &[u8], start: usize) -> Option<(usize, usize, usize)> {
         return None;
     }
     let nl = bytes[tok_end..].iter().position(|&c| c == b'\n')? + tok_end;
-    let heredoc_end = find_heredoc_end(bytes, nl + 1, delim, strip_tabs)?;
-    Some((tok_end, nl, heredoc_end))
+    let end = find_heredoc_end(bytes, nl + 1, delim, strip_tabs)?;
+    Some(HeredocSpan { tok_end, nl, end })
 }
 
 fn find_heredoc_end(bytes: &[u8], mut pos: usize, delim: &[u8], strip_tabs: bool) -> Option<usize> {
@@ -1761,22 +1785,6 @@ fn emit_dollar_interp(
             ctx.out.push(ec);
             ctx.out.push(bytes[i + 1]);
             i += 2;
-        } else if ctx.style == CommentStyle::Hash
-            && ctx.pending_heredoc.is_none()
-            && ec == b'<'
-            && i + 1 < len
-            && bytes[i + 1] == b'<'
-            && let Some((tok_end, nl, hd_end)) = parse_heredoc(bytes, i)
-        {
-            if ctx.blank_strings {
-                ctx.out.push(b'<');
-                ctx.out.push(b'<');
-                ctx.out.resize(ctx.out.len() + (tok_end - i - 2), b' ');
-            } else {
-                ctx.out.extend_from_slice(&bytes[i..tok_end]);
-            }
-            *ctx.pending_heredoc = Some((nl, hd_end));
-            i = tok_end;
         } else if ec == open {
             depth += 1;
             ctx.out.push(ec);
@@ -2234,5 +2242,38 @@ echo "\$(escaped_call)"
         let mut counts = HashMap::new();
         count_identifiers(&stripped, &mut counts);
         assert_eq!(counts.get("Write-SamplerError").copied(), Some(2));
+    }
+
+    #[test]
+    fn code_review_edge_cases_swift_backtick_spaced_heredoc_and_ruby_unspaced() {
+        let cfg = crate::config::Config::default();
+        let reg = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let swift = reg
+            .for_path(std::path::Path::new("Tests/BacktickTests.swift"))
+            .unwrap();
+        let swift_src = "@Test func `handles backtick names`() {\n    #expect(1 == 1)\n}\n";
+        let tests = extract_tests(swift_src, swift);
+        assert_eq!(tests.len(), 1);
+        assert_eq!(tests[0].name, "handles backtick names");
+
+        // Spaced Bash heredoc works, while unspaced Ruby `arr<<"end"` and Python `1<<mask` do not blank code.
+        let bash = "cat << 'SQL'\n\\`ignored\\`\nSQL\nkept_call\n";
+        let bash_s = strip_comments_and_strings(bash, CommentStyle::Hash);
+        let mut bc = HashMap::new();
+        count_identifiers(&bash_s, &mut bc);
+        assert_eq!(bc.get("kept_call").copied(), Some(1));
+        assert_eq!(bc.get("ignored").copied(), None);
+
+        let rb = "def f(arr)\n  arr<<\"end\"\n  kept_rb\nend\n";
+        let rb_s = strip_comments_and_strings(rb, CommentStyle::Hash);
+        let mut rc = HashMap::new();
+        count_identifiers(&rb_s, &mut rc);
+        assert_eq!(rc.get("kept_rb").copied(), Some(1));
+
+        let py = "def f(mask):\n    v = 1<<mask\n    kept_py(v)\n    \"\"\"\nmask\n    \"\"\"\n";
+        let py_s = strip_comments_and_strings(py, CommentStyle::Hash);
+        let mut pc = HashMap::new();
+        count_identifiers(&py_s, &mut pc);
+        assert_eq!(pc.get("kept_py").copied(), Some(1));
     }
 }

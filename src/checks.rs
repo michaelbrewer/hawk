@@ -856,15 +856,20 @@ fn is_k6_load_script(rel_path: &str, content: &str) -> bool {
 
 fn is_homebrew_manifest(rel_path: &str, content: &str) -> bool {
     let lower = rel_path.replace('\\', "/").to_ascii_lowercase();
+    let lower = lower.trim_start_matches("./");
     if !lower.ends_with(".rb") {
         return false;
     }
-    let in_homebrew_dir = lower.starts_with("casks/")
-        || lower.contains("/casks/")
-        || lower.starts_with("formula/")
-        || lower.contains("/formula/")
-        || lower.starts_with("homebrew/")
-        || lower.contains("/homebrew/");
+    let parts: Vec<&str> = lower.split('/').collect();
+    // Never treat Ruby code under application/library source trees as Homebrew packaging.
+    if parts
+        .iter()
+        .any(|seg| matches!(*seg, "lib" | "app" | "src"))
+    {
+        return false;
+    }
+    let in_homebrew_dir = parts.len() >= 2
+        && matches!(parts[parts.len() - 2], "casks" | "formula" | "homebrew");
     if !in_homebrew_dir {
         return false;
     }
@@ -2819,6 +2824,7 @@ mod tests {
         assert!(is_homebrew_manifest("tap\\Casks\\elsewhen.rb", cask_double));
 
         assert!(!is_homebrew_manifest("lib/app.rb", ruby_app));
+        assert!(!is_homebrew_manifest("lib/formula/tax.rb", formula));
         assert!(!is_homebrew_manifest("app/models/cask.rb", cask_double));
         assert!(!is_homebrew_manifest("src/formula/calc.rb", ruby_app));
         assert!(!is_homebrew_manifest("Casks/helper.rb", ruby_app));

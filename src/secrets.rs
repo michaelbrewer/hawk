@@ -799,14 +799,6 @@ fn is_placeholder_pem_block<S: AsRef<str>>(
         return false;
     };
     let unescaped = unescape_pem_body(&raw_body);
-    let lower = unescaped.to_ascii_lowercase();
-    let has_angle = unescaped
-        .find('<')
-        .is_some_and(|open| unescaped[open + 1..].contains('>'));
-    if has_angle || PEM_PLACEHOLDERS.iter().any(|p| lower.contains(p)) {
-        return true;
-    }
-
     let mut base64_chars = 0usize;
     let mut non_ws_chars = 0usize;
     let mut all_dummy_chars = true;
@@ -827,16 +819,23 @@ fn is_placeholder_pem_block<S: AsRef<str>>(
         }
     }
 
-    base64_chars < 24 || (non_ws_chars > 0 && all_dummy_chars)
-}
+    if base64_chars < 24 || (non_ws_chars > 0 && all_dummy_chars) {
+        return true;
+    }
 
-fn is_placeholder_pem_body(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    lower.contains("placeholder=")
-        || lower.contains("\\nabc\\n")
-        || lower.contains("\\nkey\\n")
-        || lower.contains("\\nprivate-key\\n")
-        || lower.contains("-----begin private key-----\\n...")
+    // Avoid false-skipping real long base64 keys on accidental 4-char substrings like "fake":
+    // only check placeholder words when angle brackets appear, non-base64 text exists, or
+    // the body is shorter than a full 64-char PEM line.
+    let lower = unescaped.to_ascii_lowercase();
+    let has_angle = unescaped
+        .find('<')
+        .is_some_and(|open| unescaped[open + 1..].contains('>'));
+    if has_angle {
+        return true;
+    }
+    let has_non_base64 = non_ws_chars > base64_chars;
+    (has_non_base64 || base64_chars < 64)
+        && (has_placeholder(&lower) || PEM_PLACEHOLDERS.iter().any(|p| lower.contains(p)))
 }
 
 struct ScanContext<'a> {
@@ -895,7 +894,6 @@ fn scan_secret_line<S: AsRef<str>>(
                     || line.contains("format!(")
                     || line.contains("btoa(")
                     || is_placeholder_private_key_line(line)
-                    || is_placeholder_pem_body(line)
                     || is_placeholder_pem_block(line, m.end(), next_lines))
             {
                 continue;
@@ -1760,9 +1758,9 @@ mod tests {
         assert_eq!(single_findings.len(), 1, "{single_findings:?}");
         assert_eq!(single_findings[0].symbol.as_deref(), Some("private-key"));
 
-        // Real multi-line RSA private key must still be caught.
+        // Real multi-line RSA private key must still be caught, even when base64 happens to contain "fake".
         let real_multiline = format!(
-            "{begin_rsa}\n{real_b64}\nMIIEowIBAAKCAQEAz9x8c7v6b5n4m3k2j1h0p9q8r7s6t5u4\n{end_rsa}"
+            "{begin_rsa}\n{real_b64}\nMIIEowIBAAKCAQEAz9x8c7v6b5n4fake2j1h0p9q8r7s6t5u4\n{end_rsa}"
         );
         let multi_findings = scan_secrets("deploy/key.pem", &real_multiline, None);
         assert_eq!(multi_findings.len(), 1, "{multi_findings:?}");

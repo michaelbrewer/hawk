@@ -41,7 +41,12 @@ pub fn scan_python_quality(
         staged,
         changed_files,
     ));
-    findings.extend(scan_weakened_tool_config(git_root, base_ref, changed_files));
+    findings.extend(scan_weakened_tool_config(
+        git_root,
+        base_ref,
+        staged,
+        changed_files,
+    ));
 
     if py_changed.is_empty() {
         return findings;
@@ -553,6 +558,7 @@ fn scan_new_suppressions(
 fn scan_weakened_tool_config(
     git_root: &Path,
     base_ref: &str,
+    staged: bool,
     changed_files: &[String],
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
@@ -574,7 +580,11 @@ fn scan_weakened_tool_config(
             continue;
         }
         let base = git::file_at_ref(git_root, base_ref, file).unwrap_or_default();
-        let head = fs::read_to_string(git_root.join(file)).unwrap_or_default();
+        let head = if staged {
+            git::file_at_ref(git_root, "", file).unwrap_or_default()
+        } else {
+            fs::read_to_string(git_root.join(file)).unwrap_or_default()
+        };
         findings.extend(diff_tool_config(file, &base, &head));
     }
     findings
@@ -591,11 +601,7 @@ fn diff_tool_config(file: &str, base: &str, head: &str) -> Vec<Finding> {
     let head_ruff = ruff_ignore_lines(head);
     let base_ruff = ruff_ignore_lines(base);
     if head_ruff.len() > base_ruff.len() {
-        let line = head_ruff
-            .iter()
-            .find(|(_, l)| !base_ruff.iter().any(|(_, b)| b == l))
-            .or_else(|| head_ruff.last())
-            .map(|(n, _)| *n);
+        let line = first_new_or_last_line(&base_ruff, &head_ruff);
         findings.push(Finding {
             code: CODE_SILENCED.to_string(),
             check: CHECK_SILENCED.to_string(),
@@ -610,13 +616,23 @@ fn diff_tool_config(file: &str, base: &str, head: &str) -> Vec<Finding> {
     }
     for (needle, label) in checks {
         if count_occ(head, needle) > count_occ(base, needle) {
+            let base_hits: Vec<(usize, &str)> = base
+                .lines()
+                .enumerate()
+                .filter_map(|(i, l)| l.contains(needle).then_some((i + 1, l)))
+                .collect();
+            let head_hits: Vec<(usize, &str)> = head
+                .lines()
+                .enumerate()
+                .filter_map(|(i, l)| l.contains(needle).then_some((i + 1, l)))
+                .collect();
             findings.push(Finding {
                 code: CODE_SILENCED.to_string(),
                 check: CHECK_SILENCED.to_string(),
                 severity: Severity::Warning,
                 language: Some("python".into()),
                 file: file.to_string(),
-                line: find_added_line_containing(base, head, needle),
+                line: first_new_or_last_line(&base_hits, &head_hits),
                 symbol: Some((*needle).to_string()),
                 message: format!("'{file}' weakened tool config: {label}."),
                 fix: format!("Restore the previous `{needle}` settings in '{file}'."),
@@ -652,18 +668,11 @@ fn find_line_containing(src: &str, needle: &str) -> Option<usize> {
         .find_map(|(idx, line)| line.contains(needle).then_some(idx + 1))
 }
 
-fn find_added_line_containing(base: &str, head: &str, needle: &str) -> Option<usize> {
-    let mut last = None;
-    for (idx, line) in head.lines().enumerate() {
-        if line.contains(needle) {
-            let line_no = idx + 1;
-            if !base.lines().any(|b| b == line) {
-                return Some(line_no);
-            }
-            last = Some(line_no);
-        }
-    }
-    last
+fn first_new_or_last_line(base: &[(usize, &str)], head: &[(usize, &str)]) -> Option<usize> {
+    head.iter()
+        .find(|(_, l)| !base.iter().any(|(_, b)| b == l))
+        .or_else(|| head.last())
+        .map(|(n, _)| *n)
 }
 
 fn ruff_ignore_lines(src: &str) -> Vec<(usize, &str)> {
@@ -754,6 +763,19 @@ mod tests {
         assert_eq!(findings[1].code, CODE_SILENCED);
         assert_eq!(findings[1].symbol.as_deref(), Some("# type: ignore"));
         assert_eq!(findings[1].line, Some(7));
+
+        // Verify scan_weakened_tool_config reads the git index when staged=true even if working tree reverted.
+        fs::write(tmp.join("pyproject.toml"), "[tool.mypy]\nstrict = true\n").unwrap();
+        git(&["add", "pyproject.toml"]);
+        git(&["commit", "-q", "-m", "add pyproject"]);
+        fs::write(tmp.join("pyproject.toml"), "[tool.mypy]\nstrict = false\n").unwrap();
+        git(&["add", "pyproject.toml"]);
+        fs::write(tmp.join("pyproject.toml"), "[tool.mypy]\nstrict = true\n").unwrap();
+        let staged_hits =
+            scan_weakened_tool_config(&tmp, "HEAD", true, &["pyproject.toml".to_string()]);
+        assert_eq!(staged_hits.len(), 1);
+        assert_eq!(staged_hits[0].symbol.as_deref(), Some("mypy-strict"));
+        assert_eq!(staged_hits[0].line, Some(1));
 
         let _ = fs::remove_dir_all(&tmp);
     }
