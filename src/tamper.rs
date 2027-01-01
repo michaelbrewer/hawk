@@ -2457,4 +2457,36 @@ mod tests {
             Some(&RuleLevel::Error)
         );
     }
+
+    #[test]
+    fn hawk010_flags_newly_added_infra_pretool_allow_entries() {
+        let base = Config::default();
+        let current = cfg_from(
+            "[pretool]\nallow = [\"terraform-destroy\", \"terraform-auto-approve\", \"kubectl-delete-namespace\", \"kubectl-delete-all\"]\n",
+        );
+        let findings = diff_config(&base, &current, ".hawk.toml");
+        for kind in [
+            "terraform-destroy",
+            "terraform-auto-approve",
+            "kubectl-delete-namespace",
+            "kubectl-delete-all",
+        ] {
+            let expected_sym = format!("pretool-allow-added:{kind}");
+            assert!(
+                findings.iter().any(|f| {
+                    f.code == RULE_CODE
+                        && f.severity == Severity::Error
+                        && f.symbol.as_deref() == Some(expected_sym.as_str())
+                }),
+                "missing `{expected_sym}` in {findings:?}"
+            );
+        }
+        assert!(
+            enforcement_config(&base, &current)
+                .pretool
+                .allow
+                .is_empty(),
+            "uncommitted infra [pretool].allow entries must be stripped by enforcement_config"
+        );
+    }
 }

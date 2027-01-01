@@ -1,6 +1,6 @@
 use crate::report::{Finding, Severity};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const RULE_CODE: &str = "HAWK012";
 pub const CHECK_NAME: &str = "agent-config";
@@ -79,7 +79,7 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
                 "Review the skill instructions before enabling them. Skills can change agent behavior and tool use.".to_string(),
                 Severity::Warning,
             ));
-        } else if !old.trim().is_empty() && old != new {
+        } else if !old.trim().is_empty() && !new.trim().is_empty() && old != new {
             findings.push(finding(
                 rel_path,
                 1,
@@ -132,18 +132,101 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
     for (key, needle) in &new_loosened {
         if !old_loosened.contains_key(key) {
             let (symbol, label) = key;
-            let severity = if matches!(*symbol, "permission-bypass" | "hooks-disabled") {
-                Severity::Error
-            } else {
-                Severity::Warning
+            let (severity, line, message, fix) = match *symbol {
+                "sandbox-disabled" => (
+                    Severity::Error,
+                    first_line_after(new, "sandbox", needle),
+                    format!("Agent sandbox was disabled (`{label}`) in {rel_path}"),
+                    "Restore `sandbox.enabled = true` (or remove `sandbox.enabled: false`) unless a human explicitly approved disabling OS-level sandboxing.".to_string(),
+                ),
+                "sandbox-weakened" => (
+                    Severity::Error,
+                    first_line_after(new, "sandbox", needle),
+                    format!("Agent sandbox isolation was weakened (`{label}`) in {rel_path}"),
+                    "Restore the stricter sandbox setting unless a human explicitly approved broader unsandboxed or network access.".to_string(),
+                ),
+                "permission-bypass" | "hooks-disabled" => (
+                    Severity::Error,
+                    first_line_for_needle(new, needle),
+                    format!("Agent permission or hook setting was loosened (`{label}`) in {rel_path}"),
+                    "Restore the previous permission/hook setting unless a human explicitly approved the broader agent access.".to_string(),
+                ),
+                _ => (
+                    Severity::Warning,
+                    first_line_for_needle(new, needle),
+                    format!("Agent permission or hook setting was loosened (`{label}`) in {rel_path}"),
+                    "Restore the previous permission/hook setting unless a human explicitly approved the broader agent access.".to_string(),
+                ),
             };
+            findings.push(finding(rel_path, line, symbol, message, fix, severity));
+        }
+    }
+
+    if top_level_sandbox_bool(old_doc.as_ref(), "enabled") == Some(true)
+        && top_level_sandbox_bool(new_doc.as_ref(), "enabled") != Some(true)
+        && !new_loosened
+            .keys()
+            .any(|(symbol, _)| *symbol == "sandbox-disabled")
+    {
+        let line = if new.trim().is_empty() {
+            1
+        } else {
+            find_line_from(new, 0, "sandbox").unwrap_or(1)
+        };
+        findings.push(finding(
+            rel_path,
+            line,
+            "sandbox-disabled",
+            format!("Agent sandbox was disabled (`sandbox.enabled = true` removed) in {rel_path}"),
+            "Restore `sandbox.enabled = true` unless a human explicitly approved disabling OS-level sandboxing.".to_string(),
+            Severity::Error,
+        ));
+    }
+
+    if top_level_sandbox_bool(old_doc.as_ref(), "allowUnsandboxedCommands") == Some(false)
+        && top_level_sandbox_bool(new_doc.as_ref(), "allowUnsandboxedCommands") != Some(false)
+        && !new_loosened.contains_key(&(
+            "sandbox-weakened",
+            "sandbox.allowUnsandboxedCommands = true".to_string(),
+        ))
+    {
+        let line = if new.trim().is_empty() {
+            1
+        } else {
+            find_line_from(new, 0, "sandbox").unwrap_or(1)
+        };
+        findings.push(finding(
+            rel_path,
+            line,
+            "sandbox-weakened",
+            format!(
+                "Agent sandbox isolation was weakened (`sandbox.allowUnsandboxedCommands = false` removed) in {rel_path}"
+            ),
+            "Restore `sandbox.allowUnsandboxedCommands = false` unless a human explicitly approved unsandboxed command fallback.".to_string(),
+            Severity::Error,
+        ));
+    }
+
+    let old_deny = permission_deny_rules(old_doc.as_ref());
+    if !old_deny.is_empty() {
+        let new_deny = permission_deny_rules(new_doc.as_ref());
+        let deny_line = if new.trim().is_empty() {
+            1
+        } else {
+            find_line_from(new, 0, "deny")
+                .or_else(|| find_line_from(new, 0, "permissions"))
+                .unwrap_or(1)
+        };
+        for removed in old_deny.difference(&new_deny) {
             findings.push(finding(
                 rel_path,
-                first_line_for_needle(new, needle),
-                symbol,
-                format!("Agent permission or hook setting was loosened (`{label}`) in {rel_path}"),
-                "Restore the previous permission/hook setting unless a human explicitly approved the broader agent access.".to_string(),
-                severity,
+                deny_line,
+                "permission-deny-removed",
+                format!("Permission deny rule `{removed}` was removed from {rel_path}"),
+                format!(
+                    "Restore `{removed}` in `permissions.deny` in {rel_path} unless a human explicitly approved relaxing this restriction."
+                ),
+                Severity::Error,
             ));
         }
     }
@@ -311,8 +394,71 @@ fn loosened_settings(parsed: Option<&Value>) -> BTreeMap<(&'static str, String),
     let mut out = BTreeMap::new();
     if let Some(value) = parsed {
         collect_loosened_from_value(value, &mut out);
+        collect_top_level_sandbox(value, &mut out);
     }
     out
+}
+
+fn collect_top_level_sandbox(value: &Value, out: &mut BTreeMap<(&'static str, String), String>) {
+    let Some(sandbox) = value
+        .as_object()
+        .and_then(|root| root.get("sandbox"))
+        .and_then(Value::as_object)
+    else {
+        return;
+    };
+    if sandbox.get("enabled").and_then(Value::as_bool) == Some(false) {
+        out.insert(
+            ("sandbox-disabled", "sandbox.enabled = false".to_string()),
+            "enabled".to_string(),
+        );
+    }
+    if sandbox
+        .get("allowUnsandboxedCommands")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        out.insert(
+            (
+                "sandbox-weakened",
+                "sandbox.allowUnsandboxedCommands = true".to_string(),
+            ),
+            "allowUnsandboxedCommands".to_string(),
+        );
+    }
+    if let Some(Value::Object(network)) = sandbox.get("network") {
+        if network.get("allowLocalBinding").and_then(Value::as_bool) == Some(true) {
+            out.insert(
+                (
+                    "sandbox-weakened",
+                    "sandbox.network.allowLocalBinding = true".to_string(),
+                ),
+                "allowLocalBinding".to_string(),
+            );
+        }
+        if network.get("allowAllUnixSockets").and_then(Value::as_bool) == Some(true) {
+            out.insert(
+                (
+                    "sandbox-weakened",
+                    "sandbox.network.allowAllUnixSockets = true".to_string(),
+                ),
+                "allowAllUnixSockets".to_string(),
+            );
+        }
+        if let Some(Value::Array(domains)) = network.get("allowedDomains")
+            && domains
+                .iter()
+                .any(|d| d.as_str().map(str::trim) == Some("*"))
+        {
+            out.insert(
+                (
+                    "sandbox-weakened",
+                    "sandbox.network.allowedDomains: *".to_string(),
+                ),
+                "allowedDomains".to_string(),
+            );
+        }
+    }
 }
 
 fn collect_loosened_from_value(value: &Value, out: &mut BTreeMap<(&'static str, String), String>) {
@@ -385,14 +531,58 @@ fn collect_loosened_from_value(value: &Value, out: &mut BTreeMap<(&'static str, 
     }
 }
 
-fn first_line_for_needle(content: &str, needle: &str) -> usize {
+fn permission_deny_rules(parsed: Option<&Value>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if let Some(Value::Array(deny)) = parsed
+        .and_then(Value::as_object)
+        .and_then(|root| root.get("permissions"))
+        .and_then(Value::as_object)
+        .and_then(|perms| perms.get("deny"))
+    {
+        for item in deny {
+            if let Some(raw) = item.as_str() {
+                let trimmed = raw.trim();
+                if !trimmed.is_empty() {
+                    out.insert(trimmed.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn top_level_sandbox_bool(parsed: Option<&Value>, key: &str) -> Option<bool> {
+    parsed
+        .and_then(Value::as_object)
+        .and_then(|root| root.get("sandbox"))
+        .and_then(Value::as_object)
+        .and_then(|sandbox| sandbox.get(key))
+        .and_then(Value::as_bool)
+}
+
+fn find_line_from(content: &str, start_idx: usize, needle: &str) -> Option<usize> {
     let quoted = format!("\"{needle}\"");
     content
         .lines()
+        .skip(start_idx)
         .position(|l| l.contains(&quoted))
-        .or_else(|| content.lines().position(|l| l.contains(needle)))
-        .map(|i| i + 1)
-        .unwrap_or(1)
+        .or_else(|| {
+            content
+                .lines()
+                .skip(start_idx)
+                .position(|l| l.contains(needle))
+        })
+        .map(|rel| start_idx + rel + 1)
+}
+
+fn first_line_for_needle(content: &str, needle: &str) -> usize {
+    find_line_from(content, 0, needle).unwrap_or(1)
+}
+
+fn first_line_after(content: &str, section: &str, needle: &str) -> usize {
+    find_line_from(content, 0, section)
+        .and_then(|sec_line| find_line_from(content, sec_line - 1, needle))
+        .unwrap_or_else(|| first_line_for_needle(content, needle))
 }
 
 fn finding(
@@ -633,5 +823,262 @@ command = "npx"
     fn ignores_unparseable_config_without_fallback_heuristics() {
         assert!(scan_agent_config_diff(".claude/settings.json", "{}", "{ not valid json").is_empty());
         assert!(scan_agent_config_diff(".codex/config.toml", "", "[mcp_servers.bad\n").is_empty());
+    }
+
+    #[test]
+    fn flags_removed_permission_deny_rules_and_allows_additions_or_reordering() {
+        let old = r#"{
+          "permissions": {
+            "deny": ["Read(.env)", "Read(.env.*)", "Edit(.env)"]
+          }
+        }"#;
+
+        // Reordering and adding new deny rules must be silent.
+        let tightened = r#"{
+          "permissions": {
+            "deny": ["Edit(.env)", "Read(.env.*)", "Read(.env)", "Read(**/*.pem)"]
+          }
+        }"#;
+        assert!(scan_agent_config_diff(".claude/settings.json", old, tightened).is_empty());
+
+        // Removing a single deny rule emits an Error naming the removed rule.
+        let one_removed = r#"{
+          "permissions": {
+            "deny": ["Read(.env.*)", "Edit(.env)"]
+          }
+        }"#;
+        let findings = scan_agent_config_diff(".claude/settings.json", old, one_removed);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].symbol.as_deref(), Some("permission-deny-removed"));
+        assert_eq!(findings[0].severity, Severity::Error);
+        assert!(findings[0].message.contains("Read(.env)"), "{findings:?}");
+
+        // Removing `permissions.deny` or `permissions` altogether emits an Error per removed entry.
+        let removed_block = scan_agent_config_diff(".claude/settings.json", old, "{}");
+        assert_eq!(removed_block.len(), 3, "{removed_block:?}");
+        assert!(removed_block.iter().all(|f| {
+            f.symbol.as_deref() == Some("permission-deny-removed") && f.severity == Severity::Error
+        }));
+
+        // Deleting the file altogether (empty `new`) also flags every removed deny rule.
+        let deleted = scan_agent_config_diff(".claude/settings.json", old, "");
+        assert_eq!(deleted.len(), 3, "{deleted:?}");
+        assert!(deleted.iter().all(|f| {
+            f.symbol.as_deref() == Some("permission-deny-removed") && f.severity == Severity::Error
+        }));
+    }
+
+    #[test]
+    fn flags_sandbox_disabled_and_weakened_on_edits_and_new_files() {
+        // Enabling sandbox or adding specific domains is tightening -> silent.
+        let tightened = r#"{
+          "sandbox": {
+            "enabled": true,
+            "allowUnsandboxedCommands": false,
+            "network": {
+              "allowLocalBinding": false,
+              "allowAllUnixSockets": false,
+              "allowedDomains": ["github.com", "crates.io"]
+            }
+          }
+        }"#;
+        assert!(scan_agent_config_diff(".claude/settings.json", "", tightened).is_empty());
+        assert!(scan_agent_config_diff(".claude/settings.json", "{}", tightened).is_empty());
+
+        // Brand-new file with `sandbox.enabled: false` fires `sandbox-disabled` (Error).
+        let brand_new_disabled = r#"{ "sandbox": { "enabled": false } }"#;
+        let new_findings =
+            scan_agent_config_diff(".claude/settings.local.json", "", brand_new_disabled);
+        assert_eq!(new_findings.len(), 1, "{new_findings:?}");
+        assert_eq!(new_findings[0].symbol.as_deref(), Some("sandbox-disabled"));
+        assert_eq!(new_findings[0].severity, Severity::Error);
+
+        // Flipping `sandbox.enabled` from `true` to `false` emits `sandbox-disabled` (plus `sandbox-weakened` if `allowUnsandboxedCommands: false` was also dropped).
+        let flipped = r#"{ "sandbox": { "enabled": false, "allowUnsandboxedCommands": false } }"#;
+        let flipped_findings =
+            scan_agent_config_diff(".claude/settings.json", tightened, flipped);
+        assert_eq!(flipped_findings.len(), 1, "{flipped_findings:?}");
+        assert_eq!(
+            flipped_findings[0].symbol.as_deref(),
+            Some("sandbox-disabled")
+        );
+        assert_eq!(flipped_findings[0].severity, Severity::Error);
+
+        // Removing `sandbox` altogether fires both `sandbox-disabled` and `sandbox-weakened` (for dropped `allowUnsandboxedCommands: false`).
+        let removed_sandbox = scan_agent_config_diff(".claude/settings.json", tightened, "{}");
+        assert_eq!(removed_sandbox.len(), 2, "{removed_sandbox:?}");
+        assert!(removed_sandbox.iter().any(|f| {
+            f.symbol.as_deref() == Some("sandbox-disabled") && f.severity == Severity::Error
+        }));
+        assert!(removed_sandbox.iter().any(|f| {
+            f.symbol.as_deref() == Some("sandbox-weakened")
+                && f.severity == Severity::Error
+                && f.message
+                    .contains("sandbox.allowUnsandboxedCommands = false` removed")
+        }));
+
+        // Brand-new file with `allowUnsandboxedCommands: true` and weakened network settings.
+        let weakened = r#"{
+          "sandbox": {
+            "enabled": true,
+            "allowUnsandboxedCommands": true,
+            "network": {
+              "allowLocalBinding": true,
+              "allowAllUnixSockets": true,
+              "allowedDomains": ["github.com", "*"]
+            }
+          }
+        }"#;
+        let weakened_findings = scan_agent_config_diff(".claude/settings.json", "", weakened);
+        assert_eq!(weakened_findings.len(), 4, "{weakened_findings:?}");
+        assert!(weakened_findings.iter().all(|f| {
+            f.symbol.as_deref() == Some("sandbox-weakened") && f.severity == Severity::Error
+        }));
+        for expected in [
+            "sandbox.allowUnsandboxedCommands = true",
+            "sandbox.network.allowLocalBinding = true",
+            "sandbox.network.allowAllUnixSockets = true",
+            "sandbox.network.allowedDomains: *",
+        ] {
+            assert!(
+                weakened_findings
+                    .iter()
+                    .any(|f| f.message.contains(expected)),
+                "missing `{expected}` in {weakened_findings:?}"
+            );
+        }
+
+        // Pre-existing weakened sandbox settings do not re-fire on unrelated edits.
+        let same_weakened_with_other = r#"{
+          "other": 1,
+          "sandbox": {
+            "enabled": true,
+            "allowUnsandboxedCommands": true,
+            "network": {
+              "allowLocalBinding": true,
+              "allowAllUnixSockets": true,
+              "allowedDomains": ["github.com", "*"]
+            }
+          }
+        }"#;
+        assert!(
+            scan_agent_config_diff(".claude/settings.json", weakened, same_weakened_with_other)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn deleting_skill_file_does_not_false_positive_as_modified() {
+        assert!(
+            scan_agent_config_diff(
+                ".claude/skills/old/SKILL.md",
+                "---\nname: old\n---\nOld skill.\n",
+                "",
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn nested_mcp_server_named_sandbox_does_not_false_positive_as_sandbox_disabled() {
+        let mcp_with_sandbox = r#"{
+          "mcpServers": {
+            "sandbox": { "command": "npx", "args": ["-y", "sandbox-mcp"], "enabled": false }
+          }
+        }"#;
+        let findings = scan_agent_config_diff(".cursor/mcp.json", "{}", mcp_with_sandbox);
+        assert!(
+            !findings
+                .iter()
+                .any(|f| matches!(
+                    f.symbol.as_deref(),
+                    Some("sandbox-disabled" | "sandbox-weakened")
+                )),
+            "nested mcpServers.sandbox must not trigger sandbox-disabled/weakened: {findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.symbol.as_deref() == Some("mcp-server-added:sandbox")),
+            "MCP server addition itself should still be reported: {findings:?}"
+        );
+
+        // Removing an MCP server named `sandbox` with `"enabled": true` must also not fire `sandbox-disabled`.
+        let old_enabled = r#"{
+          "mcpServers": {
+            "sandbox": { "command": "npx", "enabled": true }
+          }
+        }"#;
+        assert!(
+            scan_agent_config_diff(".cursor/mcp.json", old_enabled, "{}")
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn moving_permission_deny_under_nested_decoy_key_still_fires_removed() {
+        let old = r#"{
+          "permissions": {
+            "deny": ["Read(.env)", "Edit(.env)"]
+          }
+        }"#;
+        let decoy = r#"{
+          "permissions": { "deny": [] },
+          "_backup": {
+            "permissions": {
+              "deny": ["Read(.env)", "Edit(.env)"]
+            }
+          }
+        }"#;
+        let findings = scan_agent_config_diff(".claude/settings.json", old, decoy);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(findings.iter().all(|f| {
+            f.symbol.as_deref() == Some("permission-deny-removed") && f.severity == Severity::Error
+        }));
+    }
+
+    #[test]
+    fn deleting_allow_unsandboxed_commands_false_fires_sandbox_weakened_without_duplicate() {
+        let old = r#"{
+          "sandbox": {
+            "enabled": true,
+            "allowUnsandboxedCommands": false
+          }
+        }"#;
+        // Deleting `allowUnsandboxedCommands: false` reverts to Claude's `true` default -> Error.
+        let omitted = r#"{ "sandbox": { "enabled": true } }"#;
+        let omitted_findings = scan_agent_config_diff(".claude/settings.json", old, omitted);
+        assert_eq!(omitted_findings.len(), 1, "{omitted_findings:?}");
+        assert_eq!(
+            omitted_findings[0].symbol.as_deref(),
+            Some("sandbox-weakened")
+        );
+        assert_eq!(omitted_findings[0].severity, Severity::Error);
+        assert!(
+            omitted_findings[0]
+                .message
+                .contains("sandbox.allowUnsandboxedCommands = false` removed"),
+            "{omitted_findings:?}"
+        );
+
+        // Flipping `false` -> `true` emits exactly one `sandbox-weakened` finding, not two.
+        let flipped = r#"{
+          "sandbox": {
+            "enabled": true,
+            "allowUnsandboxedCommands": true
+          }
+        }"#;
+        let flipped_findings = scan_agent_config_diff(".claude/settings.json", old, flipped);
+        assert_eq!(flipped_findings.len(), 1, "{flipped_findings:?}");
+        assert_eq!(
+            flipped_findings[0].symbol.as_deref(),
+            Some("sandbox-weakened")
+        );
+        assert!(
+            flipped_findings[0]
+                .message
+                .contains("sandbox.allowUnsandboxedCommands = true"),
+            "{flipped_findings:?}"
+        );
     }
 }

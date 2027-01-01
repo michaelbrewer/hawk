@@ -311,6 +311,10 @@ enum HooksAction {
         /// Which agent/tool hook to install
         #[arg(long, value_enum, default_value_t = CliHookTarget::All)]
         target: CliHookTarget,
+
+        /// Merge baseline `permissions.deny` rules (`.env*`, private keys, `.tfstate*`) into `.claude/settings.json` when target is `claude` or `all`
+        #[arg(long)]
+        harden_claude: bool,
     },
 }
 
@@ -502,9 +506,14 @@ fn main() -> ExitCode {
         }
 
         Commands::Hooks { action } => match action {
-            HooksAction::Install { path, target } => {
+            HooksAction::Install {
+                path,
+                target,
+                harden_claude,
+            } => {
                 let root = fs::canonicalize(&path).unwrap_or(path);
-                match hooks::install_hooks(&root, target.into()) {
+                let opts = hooks::InstallOptions { harden_claude };
+                match hooks::install_hooks_with_options(&root, target.into(), opts) {
                     Ok(written) => {
                         println!("Installed {} hook/rule file(s):", written.len());
                         for p in written {
