@@ -1007,6 +1007,69 @@ fn init_detect_generates_valid_tailored_config() {
 }
 
 #[test]
+fn init_detect_dry_run_and_agents_md() {
+    let repo = TempRepo::new("init_dry_run_agents_md");
+    repo.write("src/lib.rs", "pub fn ok() {}\n");
+    repo.write("AGENTS.md", "# Existing Rules\n\nKeep tests deterministic.\n");
+
+    let cfg_path = repo.dir.join(".hawk.toml");
+    let agents_path = repo.dir.join("AGENTS.md");
+
+    let dry_out = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .args(["init", "--detect", "--dry-run", "--agents-md"])
+        .arg(&cfg_path)
+        .output()
+        .expect("failed to run hawk init --detect --dry-run --agents-md");
+    assert!(
+        dry_out.status.success(),
+        "hawk init --detect --dry-run --agents-md failed: {}",
+        String::from_utf8_lossy(&dry_out.stderr)
+    );
+    let dry_stdout = String::from_utf8_lossy(&dry_out.stdout);
+    assert!(dry_stdout.contains("[checks]"));
+    assert!(dry_stdout.contains("create"));
+    assert!(dry_stdout.contains("append"));
+    assert!(dry_stdout.contains("<!-- hawk-guardrail:start -->"));
+    assert!(!cfg_path.exists(), "dry-run must not create .hawk.toml");
+    assert_eq!(
+        fs::read_to_string(&agents_path).expect("read AGENTS.md"),
+        "# Existing Rules\n\nKeep tests deterministic.\n"
+    );
+
+    let plain_dry_out = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .args(["init", "--dry-run", "--agents-md"])
+        .arg(&cfg_path)
+        .output()
+        .expect("failed to run hawk init --dry-run --agents-md");
+    assert!(
+        plain_dry_out.status.success(),
+        "hawk init --dry-run --agents-md failed: {}",
+        String::from_utf8_lossy(&plain_dry_out.stderr)
+    );
+    let plain_dry_stdout = String::from_utf8_lossy(&plain_dry_out.stdout);
+    assert!(plain_dry_stdout.contains("[checks]"));
+    assert!(plain_dry_stdout.contains("<!-- hawk-guardrail:start -->"));
+    assert!(!cfg_path.exists(), "plain dry-run must not create .hawk.toml");
+
+    let apply_out = Command::new(env!("CARGO_BIN_EXE_hawk"))
+        .args(["init", "--detect", "--agents-md"])
+        .arg(&cfg_path)
+        .output()
+        .expect("failed to run hawk init --detect --agents-md");
+    assert!(
+        apply_out.status.success(),
+        "hawk init --detect --agents-md failed: {}",
+        String::from_utf8_lossy(&apply_out.stderr)
+    );
+    assert!(cfg_path.exists());
+    let updated_agents = fs::read_to_string(&agents_path).expect("read updated AGENTS.md");
+    assert!(updated_agents.starts_with("# Existing Rules\n\nKeep tests deterministic.\n"));
+    assert!(updated_agents.contains("<!-- hawk-guardrail:start -->"));
+    assert!(updated_agents.contains("<!-- hawk-guardrail:end -->"));
+    assert!(updated_agents.contains("hawk check"));
+}
+
+#[test]
 fn fix_pin_actions_dry_run_skips_already_pinned_workflows() {
     let repo = TempRepo::new("fix_pinned");
     repo.write(

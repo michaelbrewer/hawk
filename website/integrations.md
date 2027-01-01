@@ -9,6 +9,8 @@ Run `hawk hooks install --target all`, or pick `antigravity`, `claude`, `cursor`
 
 Stop / AfterAgent adapters print the host continue payload and Hawk fix prompts when findings remain. They fail open if `hawk check` itself cannot run, and they honor each host's loop guard.
 
+For cross-agent repository guidance in `AGENTS.md`, opt in with `hawk init --agents-md` (or choose it in `hawk init --interactive`, previewing first with `--dry-run`). Hawk merges a delimited `<!-- hawk-guardrail:start -->` block without overwriting existing instructions.
+
 ## Agent and Git hooks
 
 - **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`. On failure the adapter returns `{"decision":"continue","reason":"..."}`. Currently uses `Stop` hooks only (destructive-command pre-tool guard tracked in Issue #18).

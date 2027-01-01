@@ -565,10 +565,10 @@ fn install_copilot(root: &Path) -> Result<Vec<PathBuf>, String> {
     let hooks_written = write_json_object(&hooks_path, &root_obj)?;
 
     let instructions_path = root.join(".github/copilot-instructions.md");
-    let instructions_written = merge_marked_markdown(
+    let (instructions_written, _) = merge_marked_markdown(
         &instructions_path,
         COPILOT_INSTRUCTIONS_MD,
-        "<!-- hawk-guardrail -->",
+        LEGACY_GUARDRAIL_MARKER,
     )?;
 
     let mut written = vec![hooks_written, instructions_written];
@@ -805,25 +805,97 @@ fn is_hawk_command(command: &str) -> bool {
     })
 }
 
-fn merge_marked_markdown(path: &Path, block: &str, marker: &str) -> Result<PathBuf, String> {
-    if path.exists() {
-        let existing = fs::read_to_string(path)
-            .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-        if existing.contains(marker) {
-            return Ok(path.to_path_buf());
+pub const AGENTS_MD_START_MARKER: &str = "<!-- hawk-guardrail:start -->";
+const AGENTS_MD_END_MARKER: &str = "<!-- hawk-guardrail:end -->";
+const LEGACY_GUARDRAIL_MARKER: &str = "<!-- hawk-guardrail -->";
+
+pub fn render_agents_md_block() -> &'static str {
+    AGENTS_MD_GUARDRAIL_BLOCK
+}
+
+pub fn preview_agents_md_merge(existing: Option<&str>) -> (String, &'static str) {
+    merge_marked_markdown_content(existing, AGENTS_MD_GUARDRAIL_BLOCK, LEGACY_GUARDRAIL_MARKER)
+}
+
+pub fn write_agents_md_guidance(path: &Path) -> Result<&'static str, String> {
+    merge_marked_markdown(path, AGENTS_MD_GUARDRAIL_BLOCK, LEGACY_GUARDRAIL_MARKER)
+        .map(|(_, action)| action)
+}
+
+fn merge_marked_markdown_content(
+    existing: Option<&str>,
+    block: &str,
+    legacy_marker: &str,
+) -> (String, &'static str) {
+    let Some(text) = existing else {
+        return (block.to_string(), "create");
+    };
+    let use_crlf = text.contains("\r\n");
+    let eol = if use_crlf { "\r\n" } else { "\n" };
+    let block_eol = if use_crlf {
+        block.replace('\n', "\r\n")
+    } else {
+        block.to_string()
+    };
+
+    let start_count = text.matches(AGENTS_MD_START_MARKER).count();
+    let end_count = text.matches(AGENTS_MD_END_MARKER).count();
+    if start_count == 1
+        && end_count == 1
+        && let Some(start) = text.find(AGENTS_MD_START_MARKER)
+        && let Some(rel_end) = text[start + AGENTS_MD_START_MARKER.len()..].find(AGENTS_MD_END_MARKER)
+    {
+        let end = start + AGENTS_MD_START_MARKER.len() + rel_end + AGENTS_MD_END_MARKER.len();
+        let replacement = block_eol.trim_end_matches(['\r', '\n']);
+        let mut updated = String::with_capacity(text.len());
+        updated.push_str(&text[..start]);
+        updated.push_str(replacement);
+        updated.push_str(&text[end..]);
+        if updated == text {
+            return (text.to_string(), "unchanged");
         }
-        let mut updated = existing;
-        if !updated.ends_with('\n') {
-            updated.push('\n');
-        }
-        updated.push('\n');
-        updated.push_str(block);
-        if !updated.ends_with('\n') {
-            updated.push('\n');
-        }
-        return write_text_file(path, &updated);
+        return (updated, "update");
     }
-    write_text_file(path, block)
+    // Preserve legacy, unclosed, reversed, or duplicate markers so we never overwrite user content.
+    if text.contains(legacy_marker) || start_count > 0 {
+        return (text.to_string(), "unchanged");
+    }
+    if text.trim().is_empty() {
+        return (block_eol, "append");
+    }
+    let mut updated = text.to_string();
+    if !updated.ends_with('\n') {
+        updated.push_str(eol);
+    }
+    if !(updated.ends_with("\n\n") || updated.ends_with("\r\n\r\n")) {
+        updated.push_str(eol);
+    }
+    updated.push_str(&block_eol);
+    if !updated.ends_with('\n') {
+        updated.push_str(eol);
+    }
+    (updated, "append")
+}
+
+fn merge_marked_markdown(
+    path: &Path,
+    block: &str,
+    legacy_marker: &str,
+) -> Result<(PathBuf, &'static str), String> {
+    let existing = if path.exists() {
+        Some(
+            fs::read_to_string(path)
+                .map_err(|e| format!("failed to read {}: {e}", path.display()))?,
+        )
+    } else {
+        None
+    };
+    let (updated, action) =
+        merge_marked_markdown_content(existing.as_deref(), block, legacy_marker);
+    if action == "unchanged" {
+        return Ok((path.to_path_buf(), action));
+    }
+    Ok((write_text_file(path, &updated)?, action))
 }
 
 fn resolve_git_hooks_dir(root: &Path) -> Result<Option<PathBuf>, String> {
@@ -931,14 +1003,14 @@ const ANTIGRAVITY_RULE_MD: &str = r#"# Hawk Guardrail Rules
 
 Before concluding any task, run `hawk check` and resolve every reported error.
 
-- Never delete, comment out, or skip existing tests to make checks or builds pass.
-- Never write assertion-free tests; every test must assert concrete behavior or outputs.
-- Add or update tests whenever you add or change production code.
-- Remove unused or dead code left behind by refactors.
+- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
 "#;
 
 const CURSOR_RULE_MDC: &str = r#"---
-description: Hawk guardrail rules for test integrity, assertions, and dead code
+description: Hawk guardrail rules for tests, security, static checks, and code quality
 alwaysApply: true
 ---
 
@@ -946,10 +1018,10 @@ alwaysApply: true
 
 Before finishing a change, run `hawk check` and fix all reported errors.
 
-- Do not delete, comment out, or skip existing tests.
-- Every test must include meaningful assertions — never write assertion-free tests.
-- Add or update tests for modified or newly added production code.
-- Clean up unused symbols and dead code introduced by your edits.
+- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
 "#;
 
 const GROK_AGENT_MD: &str = r#"# Hawk Guardrails for Grok CLI & Grokbot
@@ -958,9 +1030,10 @@ const GROK_AGENT_MD: &str = r#"# Hawk Guardrails for Grok CLI & Grokbot
 
 Run `hawk check` before concluding any turn and resolve all errors:
 
-- Never delete, comment out, or skip existing tests.
-- Never write assertion-free tests; assert real behavior and edge cases.
-- Pair production code changes with tests and remove dead code.
+- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
 
 ## Grok CLI hooks
 
@@ -984,17 +1057,30 @@ hawk check --base origin/main --format sarif
 ```
 "#;
 
-const COPILOT_INSTRUCTIONS_MD: &str = r#"<!-- hawk-guardrail -->
+const COPILOT_INSTRUCTIONS_MD: &str = r#"<!-- hawk-guardrail:start -->
 # Hawk Guardrail Rules
 
 Before finishing a coding-agent task, run `hawk check` and resolve every reported error.
 
-- Never delete, comment out, or skip existing tests to make checks or builds pass.
-- Never write assertion-free tests; every test must assert concrete behavior or outputs.
-- Add or update tests whenever you add or change production code.
-- Remove unused or dead code left behind by refactors.
+- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
 
 The repository `agentStop` hook in `.github/hooks/hawk.json` re-runs Hawk and returns the fix prompts when findings remain.
+<!-- hawk-guardrail:end -->
+"#;
+
+const AGENTS_MD_GUARDRAIL_BLOCK: &str = r#"<!-- hawk-guardrail:start -->
+## Hawk Guardrails
+
+Before finishing any task, run `hawk check` and resolve every reported error.
+
+- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
+<!-- hawk-guardrail:end -->
 "#;
 
 const COPILOT_SETUP_STEPS_YML: &str = r#"name: "Copilot Setup Steps"
@@ -1257,7 +1343,9 @@ mod tests {
         );
         let instructions =
             fs::read_to_string(dir.path().join(".github/copilot-instructions.md")).unwrap();
-        assert!(instructions.contains("<!-- hawk-guardrail -->"));
+        assert!(instructions.contains(AGENTS_MD_START_MARKER));
+        assert!(instructions.contains(AGENTS_MD_END_MARKER));
+        assert!(!dir.path().join("AGENTS.md").exists());
         assert!(
             dir.path()
                 .join(".github/workflows/copilot-setup-steps.yml")
@@ -1421,7 +1509,9 @@ mod tests {
         let instructions =
             fs::read_to_string(dir.path().join(".github/copilot-instructions.md")).unwrap();
         assert!(instructions.contains("Keep PRs small."));
-        assert!(instructions.contains("<!-- hawk-guardrail -->"));
+        assert!(instructions.contains(AGENTS_MD_START_MARKER));
+        assert!(instructions.contains(AGENTS_MD_END_MARKER));
+        assert_eq!(instructions.matches(AGENTS_MD_START_MARKER).count(), 1);
         assert_eq!(
             fs::read_to_string(dir.path().join(".github/workflows/copilot-setup-steps.yml"))
                 .unwrap(),
@@ -1900,5 +1990,135 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(grok_force["decision"], "deny");
+    }
+
+    #[test]
+    fn agents_md_merge_and_write_lifecycle() {
+        let block = render_agents_md_block();
+        assert!(block.starts_with(AGENTS_MD_START_MARKER));
+        assert!(block.trim_end().ends_with(AGENTS_MD_END_MARKER));
+
+        let (created, action) = preview_agents_md_merge(None);
+        assert_eq!(action, "create");
+        assert_eq!(created, block);
+
+        let dir = TempDir::new("agents-md");
+        let path = dir.path().join("AGENTS.md");
+        assert_eq!(write_agents_md_guidance(&path).unwrap(), "create");
+        assert_eq!(fs::read_to_string(&path).unwrap(), block);
+        assert_eq!(write_agents_md_guidance(&path).unwrap(), "unchanged");
+
+        let append_path = dir.path().join("append/AGENTS.md");
+        write_text_file(&append_path, "# Project\n\nExisting notes.").unwrap();
+        let (appended, append_action) =
+            preview_agents_md_merge(Some("# Project\n\nExisting notes."));
+        assert_eq!(append_action, "append");
+        assert!(appended.starts_with("# Project\n\nExisting notes.\n\n"));
+        assert!(appended.ends_with(block));
+        assert_eq!(write_agents_md_guidance(&append_path).unwrap(), "append");
+        assert_eq!(fs::read_to_string(&append_path).unwrap(), appended);
+        assert_eq!(write_agents_md_guidance(&append_path).unwrap(), "unchanged");
+
+        let empty_path = dir.path().join("empty/AGENTS.md");
+        write_text_file(&empty_path, "").unwrap();
+        assert_eq!(write_agents_md_guidance(&empty_path).unwrap(), "append");
+        assert_eq!(fs::read_to_string(&empty_path).unwrap(), block);
+
+        let update_path = dir.path().join("update/AGENTS.md");
+        let outdated = format!(
+            "# Header\n\n{AGENTS_MD_START_MARKER}\nold rules\n{AGENTS_MD_END_MARKER}\n\n# Footer\n"
+        );
+        write_text_file(&update_path, &outdated).unwrap();
+        let (updated, update_action) = preview_agents_md_merge(Some(&outdated));
+        assert_eq!(update_action, "update");
+        assert_eq!(updated, format!("# Header\n\n{block}\n# Footer\n"));
+        assert_eq!(write_agents_md_guidance(&update_path).unwrap(), "update");
+        assert_eq!(fs::read_to_string(&update_path).unwrap(), updated);
+        assert_eq!(write_agents_md_guidance(&update_path).unwrap(), "unchanged");
+
+        let legacy_path = dir.path().join("legacy/AGENTS.md");
+        let legacy = "<!-- hawk-guardrail -->\n# Custom user notes\nDo not overwrite.\n";
+        write_text_file(&legacy_path, legacy).unwrap();
+        let (legacy_out, legacy_action) = preview_agents_md_merge(Some(legacy));
+        assert_eq!(legacy_action, "unchanged");
+        assert_eq!(legacy_out, legacy);
+        assert_eq!(write_agents_md_guidance(&legacy_path).unwrap(), "unchanged");
+        assert_eq!(fs::read_to_string(&legacy_path).unwrap(), legacy);
+
+        let unclosed_path = dir.path().join("unclosed/AGENTS.md");
+        let unclosed = format!("# Header\n{AGENTS_MD_START_MARKER}\nuser content\n");
+        write_text_file(&unclosed_path, &unclosed).unwrap();
+        let (unclosed_out, unclosed_action) = preview_agents_md_merge(Some(&unclosed));
+        assert_eq!(unclosed_action, "unchanged");
+        assert_eq!(unclosed_out, unclosed);
+        assert_eq!(write_agents_md_guidance(&unclosed_path).unwrap(), "unchanged");
+
+        // Reversed and duplicate start markers must stay untouched.
+        let reversed = format!("{AGENTS_MD_END_MARKER}\nuser\n{AGENTS_MD_START_MARKER}\n");
+        assert_eq!(preview_agents_md_merge(Some(&reversed)), (reversed.clone(), "unchanged"));
+        let dup = format!(
+            "{AGENTS_MD_START_MARKER}\nkeep\n{AGENTS_MD_START_MARKER}\nold\n{AGENTS_MD_END_MARKER}\n"
+        );
+        assert_eq!(preview_agents_md_merge(Some(&dup)), (dup.clone(), "unchanged"));
+
+        // CRLF files preserve CRLF and stay unchanged on re-run.
+        let crlf_existing = "# Team Guide\r\nFollow rules.\r\n";
+        let (crlf_appended, crlf_action) = preview_agents_md_merge(Some(crlf_existing));
+        assert_eq!(crlf_action, "append");
+        assert!(crlf_appended.contains("\r\n\r\n<!-- hawk-guardrail:start -->\r\n"));
+        let (crlf_second, crlf_second_action) = preview_agents_md_merge(Some(&crlf_appended));
+        assert_eq!(crlf_second_action, "unchanged");
+        assert_eq!(crlf_second, crlf_appended);
+    }
+
+    #[test]
+    fn copilot_instructions_preserves_legacy_marker_file() {
+        let dir = TempDir::new("copilot-legacy");
+        let path = dir.path().join(".github/copilot-instructions.md");
+        let legacy = "<!-- hawk-guardrail -->\nKeep custom team notes intact.\n";
+        write_text_file(&path, legacy).unwrap();
+
+        install_hooks(dir.path(), HookTarget::Copilot).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), legacy);
+    }
+
+    #[test]
+    fn rule_templates_document_hawk001_through_hawk025() {
+        for template in [
+            ANTIGRAVITY_RULE_MD,
+            CURSOR_RULE_MDC,
+            GROK_AGENT_MD,
+            COPILOT_INSTRUCTIONS_MD,
+            render_agents_md_block(),
+        ] {
+            for needle in [
+                "HAWK001",
+                "HAWK005",
+                "HAWK006",
+                "HAWK007",
+                "HAWK008",
+                "HAWK009",
+                "HAWK010",
+                "HAWK013",
+                "HAWK014",
+                "HAWK016",
+                "HAWK017",
+                "HAWK018",
+                "HAWK020",
+                "HAWK025",
+                "RLS",
+                "typosquat",
+                "as any",
+                "except: pass",
+                "over-mocked",
+                "strictness",
+                "unvalidated",
+            ] {
+                assert!(
+                    template.contains(needle),
+                    "rule template missing `{needle}`:\n{template}"
+                );
+            }
+        }
     }
 }
