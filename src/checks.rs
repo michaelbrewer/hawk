@@ -455,19 +455,20 @@ pub fn run_checks(
 
     // 9. HAWK020–HAWK025: AI-slop checks on newly added lines (or the whole tree with --all).
     if run_type_escape || run_swallowed || run_over_mocking || run_unvalidated || run_strictness {
-        let change_rows: Vec<(String, String, bool)> = changes
+        let change_rows: Vec<slop::SlopChange> = changes
             .iter()
-            .map(|ch| {
-                (
-                    ch.rel_path.clone(),
-                    ch.git_path.clone(),
-                    matches!(ch.status, FileStatus::Deleted),
-                )
+            .map(|ch| slop::SlopChange {
+                rel_path: ch.rel_path.clone(),
+                git_path: ch.git_path.clone(),
+                status: ch.status.clone(),
             })
             .collect();
-        let repo_rows: Vec<(String, &LanguageSpec, bool)> = repo_files
+        let repo_rows: Vec<slop::SlopRepoFile<'_>> = repo_files
             .iter()
-            .map(|rf| (rf.rel_path.clone(), rf.lang, rf.is_test))
+            .map(|rf| slop::SlopRepoFile {
+                rel_path: rf.rel_path.clone(),
+                lang: rf.lang,
+            })
             .collect();
         let slop_files = slop::collect_slop_files(slop::CollectCtx {
             root: &opts.root,
@@ -508,12 +509,19 @@ pub fn run_checks(
         && in_git_repo
         && let Some(ref gr) = git_root
     {
+        let scoped_changes: Vec<FileChange> = changes
+            .iter()
+            .map(|ch| FileChange {
+                path: ch.git_path.clone(),
+                status: ch.status.clone(),
+            })
+            .collect();
         findings.extend(strictness::scan(
             &opts.root,
             gr,
             &opts.base_ref,
             opts.staged,
-            &raw_changes,
+            &scoped_changes,
         ));
     }
 
@@ -523,10 +531,12 @@ pub fn run_checks(
         && let Some(ref gr) = git_root
     {
         findings.extend(diff_size::scan(
+            &opts.root,
             gr,
             &opts.base_ref,
             opts.staged,
             cfg.checks.max_diff_lines,
+            &cfg.ignore,
         ));
     }
 
@@ -2414,7 +2424,7 @@ fn normalize_rel(p: &Path) -> String {
         .to_string()
 }
 
-fn is_ignored(rel_path: &str, default_ignores: &[&str], user_ignores: &[String]) -> bool {
+pub(crate) fn is_ignored(rel_path: &str, default_ignores: &[&str], user_ignores: &[String]) -> bool {
     let rel = rel_path.trim_start_matches("./");
     if rel
         .split('/')

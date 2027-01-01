@@ -3,7 +3,9 @@
 //! Narrow on purpose: only TypeScript assertions on `JSON.parse` / `.json()`
 //! results, and only when nearby schema validation is absent.
 
+use crate::parse;
 use crate::report::{Finding, Severity};
+use crate::secrets;
 use crate::slop::{self, SlopFile};
 use regex::Regex;
 use std::sync::OnceLock;
@@ -23,7 +25,7 @@ pub fn scan_files(files: &[SlopFile<'_>]) -> Vec<Finding> {
 
 fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
     let raw_lines: Vec<&str> = file.content.lines().collect();
-    let stripped = slop::stripped_keep_strings(&file.content, file.lang);
+    let stripped = parse::strip_comments_and_strings(&file.content, file.lang.comment_style);
     let lines: Vec<&str> = stripped.lines().collect();
 
     for (idx, line) in lines.iter().enumerate() {
@@ -32,13 +34,10 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
             continue;
         }
         let raw = raw_lines.get(idx).copied().unwrap_or("");
-        if slop::hawk_ignored(raw) {
+        if secrets::has_inline_ignore(raw) {
             continue;
         }
-        if !parse_assert().is_match(line) {
-            continue;
-        }
-        if asserted_unknown_or_any(line) {
+        if !has_unvalidated_parse_assert(line) {
             continue;
         }
         if nearby_schema_validation(&lines, idx) {
@@ -61,8 +60,116 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-fn asserted_unknown_or_any(line: &str) -> bool {
-    unknown_or_any_assert().is_match(line)
+fn has_unvalidated_parse_assert(line: &str) -> bool {
+    for m in json_parse_open().find_iter(line) {
+        let Some(after_call) = close_paren_after(line.as_bytes(), m.end() - 1) else {
+            continue;
+        };
+        if assert_follows(line, m.start(), after_call) {
+            return true;
+        }
+    }
+    for m in dot_json_call().find_iter(line) {
+        if assert_follows(line, m.start(), m.end()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks if `as <Type>` (not `unknown`/`any`) follows `after_call`, allowing
+/// balanced grouping parentheses such as `(await res.json()) as User` without
+/// crossing enclosing function calls such as `schema.parse(JSON.parse(raw)) as User`.
+fn assert_follows(line: &str, expr_start: usize, after_call: usize) -> bool {
+    let bytes = line.as_bytes();
+    let mut pos = skip_ws(bytes, after_call);
+    let mut search_from = expr_start;
+    while bytes.get(pos) == Some(&b')') {
+        let Some(open) = enclosing_grouping_paren(bytes, search_from) else {
+            return false;
+        };
+        search_from = open;
+        pos = skip_ws(bytes, pos + 1);
+    }
+    let Some(caps) = leading_as_type().captures(&line[pos..]) else {
+        return false;
+    };
+    !matches!(caps.get(1).map(|m| m.as_str()), Some("unknown" | "any"))
+}
+
+fn enclosing_grouping_paren(bytes: &[u8], before: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = before;
+    while i > 0 {
+        i -= 1;
+        match bytes[i] {
+            b')' => depth += 1,
+            b'(' => {
+                if depth == 0 {
+                    return is_grouping_paren(bytes, i).then_some(i);
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_grouping_paren(bytes: &[u8], open: usize) -> bool {
+    let mut i = open;
+    while i > 0 && bytes[i - 1].is_ascii_whitespace() {
+        i -= 1;
+    }
+    if i == 0 {
+        return true;
+    }
+    let prev = bytes[i - 1];
+    if !(prev.is_ascii_alphanumeric()
+        || prev == b'_'
+        || prev == b'$'
+        || prev == b')'
+        || prev == b']')
+    {
+        return true;
+    }
+    let mut start = i;
+    while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+        start -= 1;
+    }
+    matches!(
+        &bytes[start..i],
+        b"return" | b"await" | b"yield" | b"throw" | b"typeof" | b"void"
+    )
+}
+
+fn close_paren_after(bytes: &[u8], open: usize) -> Option<usize> {
+    if bytes.get(open) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 1usize;
+    let mut i = open + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn skip_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
 }
 
 fn nearby_schema_validation(lines: &[&str], idx: usize) -> bool {
@@ -71,24 +178,26 @@ fn nearby_schema_validation(lines: &[&str], idx: usize) -> bool {
     (start..=end).any(|i| schema_re().is_match(lines[i]))
 }
 
-fn parse_assert() -> &'static Regex {
+fn json_parse_open() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?:JSON\.parse\s*\(.*\)|\.json\s*\(\s*\)\s*\)?)\s*as\s+(?:[A-Za-z_]|\{)")
-            .unwrap()
-    })
+    RE.get_or_init(|| Regex::new(r"\bJSON\.parse\s*\(").unwrap())
 }
 
-fn unknown_or_any_assert() -> &'static Regex {
+fn dot_json_call() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\bas\s+(?:unknown|any)\b").unwrap())
+    RE.get_or_init(|| Regex::new(r"\.json\s*\(\s*\)").unwrap())
+}
+
+fn leading_as_type() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^as\s+([A-Za-z_]\w*|\{)").unwrap())
 }
 
 fn schema_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"\b(?:z\.|zod|valibot|superstruct|io-ts|ajv|arktype|typia)\b|\.safeParse\s*\(|\.decode\s*\(|\.validate\s*\(|[A-Za-z_]\w*[Ss]chema\.parse\s*\(",
+            r"\b(?:z\.|zod|valibot|superstruct|io-ts|ajv|arktype|typia)\b|\.safeParse\s*\(|\.decode\s*\(|\.validate\s*\(|\b\w*[Ss]chema\.parse\s*\(",
         )
         .unwrap()
     })
@@ -146,12 +255,44 @@ mod tests {
         )]);
         assert!(validated.is_empty(), "{validated:?}");
 
+        let bare_schema = scan_files(&[file(
+            &registry,
+            "src/api.ts",
+            "const user = schema.parse(JSON.parse(raw)) as User;\n",
+        )]);
+        assert!(bare_schema.is_empty(), "{bare_schema:?}");
+
         let unknown = scan_files(&[file(
             &registry,
             "src/api.ts",
             "const rawValue = JSON.parse(raw) as unknown;\n",
         )]);
         assert!(unknown.is_empty(), "{unknown:?}");
+    }
+
+    #[test]
+    fn skips_separate_statements_and_strings() {
+        let registry = registry();
+        let separate = scan_files(&[file(
+            &registry,
+            "src/api.ts",
+            "const a = JSON.parse(raw); const b = fn(1) as string;\n",
+        )]);
+        assert!(separate.is_empty(), "{separate:?}");
+
+        let in_string = scan_files(&[file(
+            &registry,
+            "src/api.ts",
+            "const doc = \"JSON.parse(x) as User\";\n",
+        )]);
+        assert!(in_string.is_empty(), "{in_string:?}");
+
+        let zod_in_string = scan_files(&[file(
+            &registry,
+            "src/api.ts",
+            "const note = \"consider zod\";\nconst u = JSON.parse(body) as User;\n",
+        )]);
+        assert_eq!(zod_in_string.len(), 1, "{zod_in_string:?}");
     }
 
     #[test]

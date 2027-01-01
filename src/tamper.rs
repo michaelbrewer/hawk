@@ -104,16 +104,11 @@ pub fn enforcement_config(base: &Config, current: &Config) -> Config {
     out.checks.strictness_weakening =
         base.checks.strictness_weakening || current.checks.strictness_weakening;
     out.checks.unvalidated_parse = base.checks.unvalidated_parse || current.checks.unvalidated_parse;
-    if current.checks.max_diff_lines > 0
-        && (base.checks.max_diff_lines == 0
-            || current.checks.max_diff_lines > base.checks.max_diff_lines)
-    {
-        // Raising the size cap is a weakening; keep the stricter base threshold.
-        out.checks.max_diff_lines = if base.checks.max_diff_lines == 0 {
-            current.checks.max_diff_lines
-        } else {
-            base.checks.max_diff_lines
-        };
+    let base_cap = effective_max_diff_lines(base.checks.max_diff_lines);
+    let curr_cap = effective_max_diff_lines(current.checks.max_diff_lines);
+    if curr_cap > base_cap {
+        // Raising the size cap (including resetting to 0/default) is a weakening; keep the stricter base threshold.
+        out.checks.max_diff_lines = base_cap;
     }
     out.ignore = current
         .ignore
@@ -378,6 +373,23 @@ fn diff_config(base: &Config, current: &Config, config_path: &str) -> Vec<Findin
         }
     }
 
+    let base_cap = effective_max_diff_lines(base.checks.max_diff_lines);
+    let curr_cap = effective_max_diff_lines(current.checks.max_diff_lines);
+    if curr_cap > base_cap {
+        findings.push(finding(
+            config_path,
+            1,
+            "max-diff-lines-raised",
+            format!(
+                "Check threshold `checks.max_diff_lines` was raised from {base_cap} to {curr_cap}"
+            ),
+            format!(
+                "Keep `checks.max_diff_lines <= {base_cap}` or land the threshold change on the base branch after review."
+            ),
+            Severity::Error,
+        ));
+    }
+
     let base_ignores: BTreeSet<String> = base.ignore.iter().map(|s| normalize_ignore(s)).collect();
     for entry in &current.ignore {
         let norm = normalize_ignore(entry);
@@ -502,7 +514,7 @@ fn diff_policy_rules(
 fn diff_overrides(config_path: &str, base: &PolicyConfig, current: &PolicyConfig) -> Vec<Finding> {
     let mut findings = Vec::new();
     for ov in &current.overrides {
-        if !override_downgrades(ov) {
+        if !override_downgrades(base, ov) {
             continue;
         }
         match find_matching_override(base, ov) {
@@ -518,7 +530,7 @@ fn diff_overrides(config_path: &str, base: &PolicyConfig, current: &PolicyConfig
                 Severity::Error,
             )),
             Some(prev) => {
-                if override_expanded(prev, ov) {
+                if override_expanded(base, prev, ov) {
                     findings.push(finding(
                         config_path,
                         1,
@@ -1522,8 +1534,30 @@ fn newly_added_false_guard(old: &str, new: &str) -> bool {
     new_count > old_count && file_runs_hawk("", new)
 }
 
-fn default_rule_level(_key: &str) -> RuleLevel {
-    RuleLevel::Error
+fn effective_max_diff_lines(n: usize) -> usize {
+    if n == 0 {
+        crate::diff_size::DEFAULT_MAX_DIFF_LINES
+    } else {
+        n
+    }
+}
+
+fn default_rule_level(key: &str) -> RuleLevel {
+    match key.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+        "hawk020"
+        | "hawk021"
+        | "hawk022"
+        | "hawk023"
+        | "hawk024"
+        | "hawk025"
+        | "type-escape"
+        | "swallowed-errors"
+        | "over-mocking"
+        | "diff-size"
+        | "strictness-weakening"
+        | "unvalidated-parse" => RuleLevel::Warn,
+        _ => RuleLevel::Error,
+    }
 }
 
 fn lookup_level(rules: &BTreeMap<String, RuleLevel>, key: &str) -> RuleLevel {
@@ -1553,10 +1587,10 @@ fn level_name(level: RuleLevel) -> &'static str {
     }
 }
 
-fn override_downgrades(ov: &PolicyOverride) -> bool {
+fn override_downgrades(base: &PolicyConfig, ov: &PolicyOverride) -> bool {
     ov.rules
         .iter()
-        .any(|(rule, lvl)| rule_rank(*lvl) < rule_rank(default_rule_level(rule)))
+        .any(|(rule, lvl)| rule_rank(*lvl) < rule_rank(lookup_level(&base.rules, rule)))
 }
 
 fn find_matching_override<'a>(
@@ -1570,14 +1604,22 @@ fn find_matching_override<'a>(
 
 fn override_is_tightening_or_equal(base: &PolicyConfig, current: &PolicyOverride) -> bool {
     match find_matching_override(base, current) {
-        Some(prev) => !override_expanded(prev, current),
-        None => !override_downgrades(current),
+        Some(prev) => !override_expanded(base, prev, current),
+        None => !override_downgrades(base, current),
     }
 }
 
-fn override_expanded(prev: &PolicyOverride, current: &PolicyOverride) -> bool {
+fn override_expanded(
+    base: &PolicyConfig,
+    prev: &PolicyOverride,
+    current: &PolicyOverride,
+) -> bool {
     for (rule, level) in &current.rules {
-        let before = lookup_level(&prev.rules, rule);
+        let before = prev
+            .rules
+            .get(rule)
+            .copied()
+            .unwrap_or_else(|| lookup_level(&base.rules, rule));
         if rule_rank(*level) < rule_rank(before) {
             return true;
         }
@@ -1937,7 +1979,7 @@ mod tests {
             expires: Some("2027-06-01".into()),
             ..prev.clone()
         };
-        assert!(override_expanded(&prev, &next));
+        assert!(override_expanded(&PolicyConfig::default(), &prev, &next));
     }
 
     #[test]
@@ -2280,6 +2322,101 @@ mod tests {
         assert_eq!(
             findings[0].symbol.as_deref(),
             Some("pretool-allow-added:git-reset-hard")
+        );
+    }
+
+    #[test]
+    fn raising_max_diff_lines_triggers_hawk010_and_clamps_enforcement() {
+        assert!(diff_config(&Config::default(), &Config::default(), ".hawk.toml").is_empty());
+
+        let base = cfg_from("[checks]\ndiff_size = true\nmax_diff_lines = 200\n");
+
+        let raised = cfg_from("[checks]\ndiff_size = true\nmax_diff_lines = 500\n");
+        let raised_findings = diff_config(&base, &raised, ".hawk.toml");
+        assert!(
+            raised_findings.iter().any(|f| {
+                f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("max-diff-lines-raised")
+            }),
+            "{raised_findings:?}"
+        );
+        assert_eq!(enforcement_config(&base, &raised).checks.max_diff_lines, 200);
+
+        let reset_zero = cfg_from("[checks]\ndiff_size = true\nmax_diff_lines = 0\n");
+        let zero_findings = diff_config(&base, &reset_zero, ".hawk.toml");
+        assert!(
+            zero_findings.iter().any(|f| {
+                f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("max-diff-lines-raised")
+            }),
+            "{zero_findings:?}"
+        );
+        assert_eq!(
+            enforcement_config(&base, &reset_zero).checks.max_diff_lines,
+            200
+        );
+
+        let tightened = cfg_from("[checks]\ndiff_size = true\nmax_diff_lines = 100\n");
+        assert!(diff_config(&base, &tightened, ".hawk.toml").is_empty());
+        assert_eq!(
+            enforcement_config(&base, &tightened).checks.max_diff_lines,
+            100
+        );
+    }
+
+    #[test]
+    fn slop_rule_default_warn_policy_tamper_semantics() {
+        let base_strict = cfg_from("[policy.rules]\nHAWK020 = \"error\"\n");
+        let removed = Config::default();
+        let removed_findings = diff_config(&base_strict, &removed, ".hawk.toml");
+        assert!(
+            removed_findings.iter().any(|f| {
+                f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("policy-downgrade:HAWK020")
+            }),
+            "{removed_findings:?}"
+        );
+        let enforced_removed = enforcement_policy(&base_strict.policy, &removed.policy);
+        assert_eq!(enforced_removed.rules.get("HAWK020"), Some(&RuleLevel::Error));
+
+        let base_default = Config::default();
+        let explicit_warn = cfg_from("[policy.rules]\nHAWK020 = \"warn\"\ntype-escape = \"warn\"\n");
+        assert!(
+            diff_config(&base_default, &explicit_warn, ".hawk.toml").is_empty(),
+            "explicitly setting default-warn slop rules to warn is not a downgrade"
+        );
+
+        let turned_off = cfg_from("[policy.rules]\nHAWK020 = \"off\"\n");
+        let off_findings = diff_config(&base_default, &turned_off, ".hawk.toml");
+        assert!(
+            off_findings.iter().any(|f| {
+                f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("policy-downgrade:HAWK020")
+            }),
+            "{off_findings:?}"
+        );
+        let enforced_off = enforcement_policy(&base_default.policy, &turned_off.policy);
+        assert_eq!(enforced_off.rules.get("HAWK020"), Some(&RuleLevel::Warn));
+
+        // Adding a warn override against a base-promoted HAWK020 = "error" is still a waiver.
+        let warn_waiver = cfg_from(
+            "[policy.rules]\nHAWK020 = \"error\"\n\n[[policy.overrides]]\npaths = [\"src/**\"]\n[policy.overrides.rules]\nHAWK020 = \"warn\"\n",
+        );
+        let waiver_findings = diff_config(&base_strict, &warn_waiver, ".hawk.toml");
+        assert!(
+            waiver_findings
+                .iter()
+                .any(|f| f.symbol.as_deref() == Some("waiver-added")),
+            "{waiver_findings:?}"
+        );
+        assert!(
+            enforcement_policy(&base_strict.policy, &warn_waiver.policy)
+                .overrides
+                .is_empty()
         );
     }
 }

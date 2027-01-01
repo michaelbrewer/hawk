@@ -145,7 +145,7 @@ fn tools_list() -> Value {
                         "only": {
                             "type": "array",
                             "items": { "type": "string" },
-                            "description": "Run only specific checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks)"
+                            "description": "Run only specific checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks, type-escape, swallowed-errors, over-mocking, diff-size, strictness-weakening, unvalidated-parse)"
                         },
                         "skip": {
                             "type": "array",

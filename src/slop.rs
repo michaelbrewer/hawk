@@ -1,12 +1,13 @@
 //! Shared helpers for diff-scoped AI-slop checks (`HAWK020`–`HAWK022`).
 //!
 //! These checks look at newly added lines when a git diff is available, and at
-//! whole files for `--all`. Comment-only explanations and `hawk:ignore` waive a
+//! whole files for `--all`. Comment-only explanations and inline ignore markers waive a
 //! finding so intentional suppressions stay reviewable.
 
-use crate::git;
+use crate::git::{self, FileStatus};
 use crate::lang::{CommentStyle, LanguageRegistry, LanguageSpec};
-use crate::parse;
+use crate::secrets;
+use crate::tamper;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
@@ -19,6 +20,29 @@ pub struct SlopFile<'a> {
     pub content: String,
     /// `None` means every line is in scope (`--all` or a non-git tree).
     pub added_lines: Option<BTreeSet<usize>>,
+}
+
+pub struct SlopChange {
+    pub rel_path: String,
+    pub git_path: String,
+    pub status: FileStatus,
+}
+
+pub struct SlopRepoFile<'a> {
+    pub rel_path: String,
+    pub lang: &'a LanguageSpec,
+}
+
+pub struct CollectCtx<'a> {
+    pub root: &'a Path,
+    pub git_root: Option<&'a Path>,
+    pub base_ref: &'a str,
+    pub staged: bool,
+    pub all: bool,
+    pub in_git_repo: bool,
+    pub changes: &'a [SlopChange],
+    pub repo_files: &'a [SlopRepoFile<'a>],
+    pub registry: &'a LanguageRegistry,
 }
 
 pub fn is_slop_language(lang_id: &str) -> bool {
@@ -34,10 +58,6 @@ pub fn range_in_scope(added: &Option<BTreeSet<usize>>, start: usize, end: usize)
         None => true,
         Some(set) => (start..=end).any(|line| set.contains(&line)),
     }
-}
-
-pub fn hawk_ignored(raw_line: &str) -> bool {
-    raw_line.contains("hawk:ignore")
 }
 
 /// True when `line` (1-based) or a nearby comment explains why the smell is intentional.
@@ -85,6 +105,9 @@ pub fn block_has_explanatory_comment(
 }
 
 fn comment_explains(raw_line: &str, style: CommentStyle) -> bool {
+    if secrets::has_inline_ignore(raw_line) {
+        return false;
+    }
     let Some(comment) = extract_comment(raw_line, style) else {
         return false;
     };
@@ -93,6 +116,7 @@ fn comment_explains(raw_line: &str, style: CommentStyle) -> bool {
         .trim_start_matches('/')
         .trim_start_matches('*')
         .trim_start_matches('#')
+        .trim_start_matches('-')
         .trim_end_matches("*/")
         .trim();
     if text.is_empty() || text.eq_ignore_ascii_case("hawk:ignore") {
@@ -117,9 +141,14 @@ fn is_comment_only(raw_line: &str, style: CommentStyle) -> bool {
     }
     match style {
         CommentStyle::Hash => trimmed.starts_with('#'),
-        CommentStyle::Sql => trimmed.starts_with("--") || trimmed.starts_with("/*"),
+        CommentStyle::Sql => {
+            trimmed.starts_with("--") || trimmed.starts_with("/*") || trimmed.starts_with('*')
+        }
         CommentStyle::Php => {
-            trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with("/*")
+            trimmed.starts_with("//")
+                || (trimmed.starts_with('#') && !trimmed.starts_with("#["))
+                || trimmed.starts_with("/*")
+                || trimmed.starts_with('*')
         }
         CommentStyle::CStyle | CommentStyle::Go => {
             trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*')
@@ -127,35 +156,101 @@ fn is_comment_only(raw_line: &str, style: CommentStyle) -> bool {
     }
 }
 
-fn extract_comment(raw_line: &str, style: CommentStyle) -> Option<&str> {
-    let line = raw_line;
-    match style {
-        CommentStyle::Hash => line.find('#').map(|i| &line[i..]),
-        CommentStyle::Sql => line.find("--").map(|i| &line[i..]),
-        CommentStyle::Php | CommentStyle::CStyle | CommentStyle::Go => {
-            if let Some(i) = line.find("//") {
-                Some(&line[i..])
-            } else if let Some(i) = line.find('#')
-                && matches!(style, CommentStyle::Php)
+/// Extract the comment portion of `raw_line`, ignoring comment markers inside string literals
+/// and recognizing `*` continuation lines in multi-line `/* ... */` block comments.
+pub fn extract_comment(raw_line: &str, style: CommentStyle) -> Option<&str> {
+    let trimmed = raw_line.trim_start();
+    if matches!(
+        style,
+        CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php
+    ) && trimmed.starts_with('*')
+    {
+        return Some(match trimmed.find("*/") {
+            Some(end) => &trimmed[..end + 2],
+            None => trimmed,
+        });
+    }
+
+    let bytes = raw_line.as_bytes();
+    let len = bytes.len();
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+
+    while i < len {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            // Go backtick raw strings have no backslash escape sequences.
+            if b == b'\\' && !(q == b'`' && style == CommentStyle::Go) {
+                i = (i + 2).min(len);
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+
+        match b {
+            b'"' | b'`' => {
+                quote = Some(b);
+                i += 1;
+            }
+            b'\'' => {
+                if style != CommentStyle::CStyle || has_closing_single_quote(bytes, i + 1) {
+                    quote = Some(b'\'');
+                }
+                i += 1;
+            }
+            b'/' if matches!(
+                style,
+                CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php
+            ) && i + 1 < len
+                && bytes[i + 1] == b'/' =>
             {
-                Some(&line[i..])
-            } else {
-                line.find("/*").map(|i| &line[i..])
+                return Some(&raw_line[i..]);
+            }
+            b'/' if matches!(
+                style,
+                CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php | CommentStyle::Sql
+            ) && i + 1 < len
+                && bytes[i + 1] == b'*' =>
+            {
+                let end = raw_line[i + 2..]
+                    .find("*/")
+                    .map_or(len, |rel| i + 2 + rel + 2);
+                return Some(&raw_line[i..end]);
+            }
+            b'#' if style == CommentStyle::Hash
+                || (style == CommentStyle::Php && bytes.get(i + 1) != Some(&b'[')) =>
+            {
+                return Some(&raw_line[i..]);
+            }
+            b'-' if style == CommentStyle::Sql && i + 1 < len && bytes[i + 1] == b'-' => {
+                return Some(&raw_line[i..]);
+            }
+            _ => {
+                i += 1;
             }
         }
     }
+
+    None
 }
 
-pub struct CollectCtx<'a> {
-    pub root: &'a Path,
-    pub git_root: Option<&'a Path>,
-    pub base_ref: &'a str,
-    pub staged: bool,
-    pub all: bool,
-    pub in_git_repo: bool,
-    pub changes: &'a [(String, String, bool)],
-    pub repo_files: &'a [(String, &'a LanguageSpec, bool)],
-    pub registry: &'a LanguageRegistry,
+fn has_closing_single_quote(bytes: &[u8], start: usize) -> bool {
+    let mut i = start;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'\'' {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
@@ -172,17 +267,17 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
     } = ctx;
     let mut out = Vec::new();
     if all || !in_git_repo {
-        for (rel_path, lang, _) in repo_files {
-            if !is_slop_language(&lang.id) {
+        for rf in repo_files {
+            if !is_slop_language(&rf.lang.id) {
                 continue;
             }
-            let abs = root.join(rel_path);
+            let abs = root.join(&rf.rel_path);
             let Ok(content) = fs::read_to_string(&abs) else {
                 continue;
             };
             out.push(SlopFile {
-                rel_path: rel_path.clone(),
-                lang,
+                rel_path: rf.rel_path.clone(),
+                lang: rf.lang,
                 content,
                 added_lines: None,
             });
@@ -194,30 +289,56 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
         .map(|gr| added_line_map(gr, base_ref, staged))
         .unwrap_or_default();
 
-    for (rel_path, git_path, deleted) in changes {
-        if *deleted {
+    for ch in changes {
+        if matches!(ch.status, FileStatus::Deleted) {
             continue;
         }
-        let Some(lang) = registry.for_path(Path::new(rel_path)) else {
+        let Some(lang) = registry.for_path(Path::new(&ch.rel_path)) else {
             continue;
         };
         if !is_slop_language(&lang.id) {
             continue;
         }
-        let abs = root.join(rel_path);
-        let Ok(content) = fs::read_to_string(&abs) else {
-            continue;
+        let mut content = if staged
+            && let Some(gr) = git_root
+        {
+            let Some(s) = git::file_at_ref(gr, "", &ch.git_path) else {
+                continue;
+            };
+            s
+        } else {
+            let Ok(s) = fs::read_to_string(root.join(&ch.rel_path)) else {
+                continue;
+            };
+            s
         };
-        let added = added_map
-            .get(git_path)
-            .cloned()
-            .or_else(|| added_map.get(rel_path).cloned())
-            .unwrap_or_else(|| all_line_numbers(&content));
+        let added = match added_map
+            .get(&ch.git_path)
+            .or_else(|| added_map.get(&ch.rel_path))
+        {
+            Some(set) => set.clone(),
+            None if matches!(ch.status, FileStatus::Added) => all_line_numbers(&content),
+            None => continue,
+        };
         if added.is_empty() {
             continue;
         }
+        // Strip newly added inline ignore markers so suppressions cannot hide new slop findings
+        // without review on the base branch.
+        if let Some(gr) = git_root
+            && content.contains("hawk:ignore")
+        {
+            let old = match &ch.status {
+                FileStatus::Added => String::new(),
+                FileStatus::Renamed { old_path } => {
+                    git::file_at_ref(gr, base_ref, old_path).unwrap_or_default()
+                }
+                _ => git::file_at_ref(gr, base_ref, &ch.git_path).unwrap_or_default(),
+            };
+            content = tamper::reveal_new_suppressions(&old, &content);
+        }
         out.push(SlopFile {
-            rel_path: rel_path.clone(),
+            rel_path: ch.rel_path.clone(),
             lang,
             content,
             added_lines: Some(added),
@@ -227,7 +348,7 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
 }
 
 fn all_line_numbers(content: &str) -> BTreeSet<usize> {
-    (1..=content.lines().count().max(1)).collect()
+    (1..=content.lines().count()).collect()
 }
 
 fn added_line_map(
@@ -235,45 +356,256 @@ fn added_line_map(
     base_ref: &str,
     staged: bool,
 ) -> HashMap<String, BTreeSet<usize>> {
-    let mut map = HashMap::new();
-    if git::has_ref(git_root, base_ref) {
-        let mut cmd = std::process::Command::new("git");
-        cmd.arg("-C")
-            .arg(git_root)
-            .args(["-c", "core.quotepath=false", "diff", "-U0"]);
-        if staged {
-            cmd.arg("--cached");
-        }
-        cmd.arg(base_ref);
-        if let Ok(out) = cmd.output()
-            && out.status.success()
-        {
+    if !git::has_ref(git_root, base_ref) {
+        return HashMap::new();
+    }
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(git_root)
+        .args(["-c", "core.quotepath=false", "diff", "-U0", "-M"]);
+    if staged {
+        cmd.arg("--cached");
+    }
+    cmd.arg(base_ref);
+    match cmd.output() {
+        Ok(out) if out.status.success() => {
             let diff = String::from_utf8_lossy(&out.stdout);
-            map.extend(crate::coverage::parse_unified_diff_added_lines(&diff));
+            crate::coverage::parse_unified_diff_added_lines(&diff)
+        }
+        _ => HashMap::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    struct TempGitRepo {
+        dir: PathBuf,
+    }
+
+    impl TempGitRepo {
+        fn new(name: &str) -> Self {
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "hawk_slop_unit_{name}_{}_{}",
+                std::process::id(),
+                id
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            run_git(&dir, &["init", "-q"]);
+            run_git(&dir, &["config", "user.email", "test@hawk.dev"]);
+            run_git(&dir, &["config", "user.name", "Hawk Test"]);
+            Self { dir }
+        }
+
+        fn write(&self, rel: &str, content: &str) {
+            let path = self.dir.join(rel);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(path, content).unwrap();
+        }
+
+        fn commit(&self, msg: &str) {
+            run_git(&self.dir, &["add", "-A"]);
+            run_git(&self.dir, &["commit", "-q", "-m", msg]);
         }
     }
 
-    if !staged && let Some(files) = git::list_non_ignored_files(git_root) {
-        for rel in files {
-            if map.contains_key(&rel) {
-                continue;
-            }
-            if git::file_at_ref(git_root, base_ref, &rel).is_some() {
-                continue;
-            }
-            let abs = git_root.join(&rel);
-            if let Ok(content) = fs::read_to_string(&abs) {
-                map.insert(rel, all_line_numbers(&content));
-            }
+    impl Drop for TempGitRepo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
         }
     }
-    map
-}
 
-pub fn stripped_code(content: &str, lang: &LanguageSpec) -> String {
-    parse::strip_comments_and_strings(content, lang.comment_style)
-}
+    fn run_git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git must be installed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 
-pub fn stripped_keep_strings(content: &str, lang: &LanguageSpec) -> String {
-    parse::strip_comments(content, lang.comment_style)
+    fn slop_changes_from(repo: &Path, base_ref: &str, staged: bool) -> Vec<SlopChange> {
+        git::changed_files(repo, base_ref, staged)
+            .unwrap()
+            .into_iter()
+            .map(|c| SlopChange {
+                rel_path: c.path.clone(),
+                git_path: c.path,
+                status: c.status,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn extract_comment_ignores_strings_and_reads_block_continuations() {
+        assert_eq!(
+            extract_comment(r#"fetch("https://example.com");"#, CommentStyle::CStyle),
+            None
+        );
+        assert_eq!(
+            extract_comment(r#"const u = 'https://example.com';"#, CommentStyle::CStyle),
+            None
+        );
+        assert_eq!(
+            extract_comment("const u = `https://example.com`;", CommentStyle::CStyle),
+            None
+        );
+        assert_eq!(
+            extract_comment(
+                r#"const s = "escaped \" // not comment"; // real"#,
+                CommentStyle::CStyle
+            ),
+            Some("// real")
+        );
+        assert_eq!(
+            extract_comment(r#"url = "http://example.com#frag""#, CommentStyle::Hash),
+            None
+        );
+        assert_eq!(
+            extract_comment("SELECT 'a -- b'", CommentStyle::Sql),
+            None
+        );
+        assert_eq!(
+            extract_comment("  * intentional fallback for legacy callers", CommentStyle::CStyle),
+            Some("* intentional fallback for legacy callers")
+        );
+        assert_eq!(
+            extract_comment("  * closes comment */ trailing()", CommentStyle::CStyle),
+            Some("* closes comment */")
+        );
+
+        assert!(!has_explanatory_comment(
+            &[r#"fetch("https://example.com");"#],
+            1,
+            CommentStyle::CStyle
+        ));
+        assert!(!has_explanatory_comment(
+            &["// hawk:ignore"],
+            1,
+            CommentStyle::CStyle
+        ));
+        assert!(has_explanatory_comment(
+            &["  * intentional fallback for legacy callers"],
+            1,
+            CommentStyle::CStyle
+        ));
+    }
+
+    #[test]
+    fn collect_slop_files_handles_deletions_untracked_staged_and_tamper() {
+        let registry = LanguageRegistry::build(&Config::default()).unwrap();
+        let repo = TempGitRepo::new("collect");
+        repo.write(
+            "src/keep.ts",
+            "const a = 1;\nconst old = x as any; // hawk:ignore\nconst removeMe = 2;\n",
+        );
+        repo.write("src/staged.ts", "const base = 1;\n");
+        repo.commit("init");
+
+        // 1) Deletion-only edit must produce 0 files (never fall back to scanning whole file).
+        repo.write(
+            "src/keep.ts",
+            "const a = 1;\nconst old = x as any; // hawk:ignore\n",
+        );
+        let del_changes = slop_changes_from(&repo.dir, "HEAD", false);
+        let del_files = collect_slop_files(CollectCtx {
+            root: &repo.dir,
+            git_root: Some(&repo.dir),
+            base_ref: "HEAD",
+            staged: false,
+            all: false,
+            in_git_repo: true,
+            changes: &del_changes,
+            repo_files: &[],
+            registry: &registry,
+        });
+        assert!(
+            del_files.is_empty(),
+            "deletion-only diff should not scan file: {:?}",
+            del_files.iter().map(|f| &f.rel_path).collect::<Vec<_>>()
+        );
+
+        // 2) Untracked file scans all lines, and newly added inline ignore markers are stripped
+        //    while pre-existing committed ones on another file are preserved.
+        repo.write("src/new.ts", "const n = 1;\nconst bad = y as any; // hawk:ignore\n");
+        repo.write(
+            "src/keep.ts",
+            "const a = 1;\nconst old = x as any; // hawk:ignore\nconst added = z as any; // hawk:ignore\n",
+        );
+        let changes = slop_changes_from(&repo.dir, "HEAD", false);
+        let files = collect_slop_files(CollectCtx {
+            root: &repo.dir,
+            git_root: Some(&repo.dir),
+            base_ref: "HEAD",
+            staged: false,
+            all: false,
+            in_git_repo: true,
+            changes: &changes,
+            repo_files: &[],
+            registry: &registry,
+        });
+
+        let new_file = files.iter().find(|f| f.rel_path == "src/new.ts").unwrap();
+        assert_eq!(new_file.added_lines, Some(BTreeSet::from([1, 2])));
+        assert!(
+            !new_file.content.contains("hawk:ignore"),
+            "new file hawk:ignore must be stripped: {}",
+            new_file.content
+        );
+
+        let keep_file = files.iter().find(|f| f.rel_path == "src/keep.ts").unwrap();
+        assert_eq!(keep_file.added_lines, Some(BTreeSet::from([3])));
+        let keep_lines: Vec<&str> = keep_file.content.lines().collect();
+        assert!(
+            keep_lines[1].contains("hawk:ignore"),
+            "pre-existing committed hawk:ignore must be preserved: {}",
+            keep_lines[1]
+        );
+        assert!(
+            !keep_lines[2].contains("hawk:ignore"),
+            "newly added hawk:ignore must be stripped: {}",
+            keep_lines[2]
+        );
+
+        // 3) `--staged` reads staged index content, ignoring unstaged working-tree edits.
+        repo.write("src/staged.ts", "const base = 1;\nconst stagedVal = 2;\n");
+        run_git(&repo.dir, &["add", "src/staged.ts"]);
+        repo.write(
+            "src/staged.ts",
+            "const base = 1;\nconst unstagedEdit = x as any;\n",
+        );
+        let staged_changes = slop_changes_from(&repo.dir, "HEAD", true);
+        let staged_files = collect_slop_files(CollectCtx {
+            root: &repo.dir,
+            git_root: Some(&repo.dir),
+            base_ref: "HEAD",
+            staged: true,
+            all: false,
+            in_git_repo: true,
+            changes: &staged_changes,
+            repo_files: &[],
+            registry: &registry,
+        });
+        assert_eq!(staged_files.len(), 1);
+        assert_eq!(staged_files[0].rel_path, "src/staged.ts");
+        assert!(staged_files[0].content.contains("stagedVal"));
+        assert!(!staged_files[0].content.contains("unstagedEdit"));
+    }
 }

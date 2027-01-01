@@ -171,3 +171,136 @@ fn diff_size_is_opt_in() {
     let flagged = hawk_json(&repo.dir, &["--only", "diff-size"]);
     assert!(codes(&flagged).contains(&"HAWK023".into()), "{flagged:?}");
 }
+
+#[test]
+fn diff_size_on_pr_branch_does_not_double_count() {
+    let repo = TempRepo::new("pr_diff_size");
+    repo.write(
+        ".hawk.toml",
+        "[checks]\ndiff_size = true\nmax_diff_lines = 800\n",
+    );
+    repo.write("src/base.ts", "export const base = 1;\n");
+    repo.commit("init");
+    run_git(&repo.dir, &["branch", "-M", "main"]);
+    run_git(&repo.dir, &["checkout", "-q", "-b", "feature"]);
+
+    let lines_450: String = (0..450)
+        .map(|i| format!("export const v{i} = {i};\n"))
+        .collect();
+    repo.write("src/feature.ts", &lines_450);
+    repo.commit("add 450 lines");
+
+    let under = hawk_json(&repo.dir, &["--base", "main", "--only", "diff-size"]);
+    assert!(
+        !codes(&under).contains(&"HAWK023".into()),
+        "450-line branch diff must not be double-counted past 800: {under:?}"
+    );
+
+    let lines_850: String = (0..850)
+        .map(|i| format!("export const v{i} = {i};\n"))
+        .collect();
+    repo.write("src/feature.ts", &lines_850);
+    repo.commit("grow to 850 lines");
+
+    let over = hawk_json(&repo.dir, &["--base", "main", "--only", "diff-size"]);
+    assert!(
+        codes(&over).contains(&"HAWK023".into()),
+        "850-line branch diff must trigger HAWK023: {over:?}"
+    );
+}
+
+#[test]
+fn deletion_only_diff_ignores_preexisting_type_escape() {
+    let repo = TempRepo::new("deletion_only");
+    repo.write(
+        "src/app.ts",
+        "export const legacy = (1 as any);\nexport const obsolete = 2;\n",
+    );
+    repo.commit("init");
+
+    repo.write("src/app.ts", "export const legacy = (1 as any);\n");
+    let report = hawk_json(&repo.dir, &["--only", "type-escape"]);
+    assert!(
+        !codes(&report).contains(&"HAWK020".into()),
+        "deletion-only diff must not flag preexisting type escape: {report:?}"
+    );
+}
+
+#[test]
+fn tamper_catches_raised_max_diff_lines_and_removed_slop_error_policy() {
+    let repo = TempRepo::new("slop_tamper");
+    repo.write(
+        ".hawk.toml",
+        "[checks]\ndiff_size = true\nmax_diff_lines = 200\n\n[policy.rules]\nHAWK020 = \"error\"\n",
+    );
+    repo.write("src/app.ts", "export const n = 1;\n");
+    repo.commit("init");
+
+    // Resetting max_diff_lines to 0 (default 800) and deleting HAWK020 = "error" must both fire HAWK010.
+    repo.write(
+        ".hawk.toml",
+        "[checks]\ndiff_size = true\nmax_diff_lines = 0\n",
+    );
+    let zero_report = hawk_json(&repo.dir, &["--only", "tamper-detection"]);
+    assert_eq!(zero_report["passed"], false, "{zero_report:?}");
+    let zero_syms: Vec<&str> = zero_report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "HAWK010" && f["severity"] == "error")
+        .filter_map(|f| f["symbol"].as_str())
+        .collect();
+    assert!(
+        zero_syms.contains(&"max-diff-lines-raised"),
+        "missing max-diff-lines-raised: {zero_syms:?}"
+    );
+    assert!(
+        zero_syms.contains(&"policy-downgrade:HAWK020"),
+        "missing policy-downgrade:HAWK020: {zero_syms:?}"
+    );
+
+    // Raising max_diff_lines directly to 900 must also fire HAWK010.
+    repo.write(
+        ".hawk.toml",
+        "[checks]\ndiff_size = true\nmax_diff_lines = 900\n\n[policy.rules]\nHAWK020 = \"error\"\n",
+    );
+    let raised_report = hawk_json(&repo.dir, &["--only", "tamper-detection"]);
+    assert_eq!(raised_report["passed"], false, "{raised_report:?}");
+    let raised_syms: Vec<&str> = raised_report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "HAWK010" && f["severity"] == "error")
+        .filter_map(|f| f["symbol"].as_str())
+        .collect();
+    assert!(
+        raised_syms.contains(&"max-diff-lines-raised"),
+        "missing max-diff-lines-raised: {raised_syms:?}"
+    );
+}
+
+#[test]
+fn same_pr_hawk_ignore_cannot_hide_error_promoted_hawk020() {
+    let repo = TempRepo::new("ignore_promoted_hawk020");
+    repo.write(".hawk.toml", "[policy.rules]\nHAWK020 = \"error\"\n");
+    repo.write("src/app.ts", "export const n = 1;\n");
+    repo.commit("init");
+
+    repo.write(
+        "src/app.ts",
+        "export const n = 1;\nexport const loose = n as any; // hawk:ignore\n",
+    );
+    let report = hawk_json(&repo.dir, &["--only", "type-escape"]);
+    assert_eq!(
+        report["passed"], false,
+        "same-PR hawk:ignore must not hide error-promoted HAWK020: {report:?}"
+    );
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["code"] == "HAWK020" && f["severity"] == "error"),
+        "expected HAWK020 error finding: {report:?}"
+    );
+}

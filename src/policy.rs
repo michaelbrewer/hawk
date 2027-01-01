@@ -812,4 +812,45 @@ mod tests {
         assert_eq!(entry.line, None);
         assert_eq!(entry.symbol.as_deref(), Some("typosquat:expresz"));
     }
+
+    #[test]
+    fn unconfigured_slop_warnings_stay_warn_while_other_warnings_default_to_error() {
+        let warn_finding = |code: &str, check: &str| {
+            let mut f = sample_finding(code, check, "src/app.ts", Some("sym"));
+            f.severity = Severity::Warning;
+            f
+        };
+
+        let report = sample_report(vec![
+            warn_finding("HAWK020", "type-escape"),
+            warn_finding("HAWK021", "swallowed-errors"),
+            warn_finding("HAWK022", "over-mocking"),
+            warn_finding("HAWK023", "diff-size"),
+            warn_finding("HAWK024", "strictness-weakening"),
+            warn_finding("HAWK025", "unvalidated-parse"),
+            warn_finding("HAWK014", "test-integrity"),
+            warn_finding("HAWK018", "silenced-checks"),
+            warn_finding("HAWK_PLUGIN", "plugin:ruff"),
+        ]);
+
+        let outcome = apply_policy(report, &PolicyConfig::default(), None, "2026-06-01");
+        assert!(!outcome.report.passed);
+        assert_eq!(outcome.report.summary.warnings, 6);
+        assert_eq!(outcome.report.summary.errors, 3);
+
+        let by_code: BTreeMap<&str, Severity> = outcome
+            .report
+            .findings
+            .iter()
+            .map(|f| (f.code.as_str(), f.severity))
+            .collect();
+        for code in [
+            "HAWK020", "HAWK021", "HAWK022", "HAWK023", "HAWK024", "HAWK025",
+        ] {
+            assert_eq!(by_code.get(code), Some(&Severity::Warning), "code={code}");
+        }
+        for code in ["HAWK014", "HAWK018", "HAWK_PLUGIN"] {
+            assert_eq!(by_code.get(code), Some(&Severity::Error), "code={code}");
+        }
+    }
 }
