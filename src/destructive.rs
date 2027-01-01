@@ -98,16 +98,8 @@ pub fn command_invokes_git_subcommand(command: &str, subcommands: &[&str]) -> bo
 }
 
 fn script_invokes_git_subcommand(command: &str, subcommands: &[&str], depth: usize) -> bool {
-    if depth > MAX_PARSE_DEPTH {
-        return false;
-    }
-    let mut events = Vec::new();
-    parse_shell_events(command, depth, &mut events);
-    for event in events {
-        let ShellEvent::Command(argv) = event else {
-            continue;
-        };
-        let Some((exe, args)) = unwrap_command(&argv) else {
+    for argv in parse_shell_commands(command, depth) {
+        let Some((exe, args)) = unwrap_shell_command(&argv) else {
             continue;
         };
         if exe == "git"
@@ -116,7 +108,7 @@ fn script_invokes_git_subcommand(command: &str, subcommands: &[&str], depth: usi
         {
             return true;
         }
-        if let Some(inline) = extract_shell_inline_script(&exe, args)
+        if let Some(inline) = extract_inline_shell(&exe, args)
             && script_invokes_git_subcommand(inline, subcommands, depth + 1)
         {
             return true;
@@ -148,14 +140,14 @@ fn classify_script(
                 }
             }
             ShellEvent::Command(argv) => {
-                let Some((exe, args)) = unwrap_command(&argv) else {
+                let Some((exe, args)) = unwrap_shell_command(&argv) else {
                     continue;
                 };
                 if matches!(exe.as_str(), "cd" | "pushd" | "set-location" | "sl") {
                     effective_cwd = apply_cd(&exe, args, effective_cwd);
                     continue;
                 }
-                if let Some(inline) = extract_shell_inline_script(&exe, args) {
+                if let Some(inline) = extract_inline_shell(&exe, args) {
                     if let Some(hit) = classify_script(
                         inline,
                         project_root,
@@ -882,6 +874,21 @@ impl ShellParser<'_> {
     }
 }
 
+pub(crate) fn parse_shell_commands(command: &str, depth: usize) -> Vec<Vec<String>> {
+    if depth > MAX_PARSE_DEPTH {
+        return Vec::new();
+    }
+    let mut events = Vec::new();
+    parse_shell_events(command, depth, &mut events);
+    events
+        .into_iter()
+        .filter_map(|event| match event {
+            ShellEvent::Command(argv) => Some(argv),
+            ShellEvent::EnterSubshell | ShellEvent::ExitSubshell => None,
+        })
+        .collect()
+}
+
 fn parse_shell_events(input: &str, depth: usize, out: &mut Vec<ShellEvent>) {
     let mut p = ShellParser {
         out,
@@ -1229,16 +1236,22 @@ fn skip_wrapper_flags(argv: &[String], i: &mut usize, value_flags: &[&str]) {
     }
 }
 
-fn unwrap_command(argv: &[String]) -> Option<(String, &[String])> {
+pub(crate) fn unwrap_shell_command(argv: &[String]) -> Option<(String, &[String])> {
     let mut i = 0;
     while i < argv.len() {
         let tok = argv[i].as_str();
-        if tok == "{" || tok == "!" || is_env_assignment(tok) {
+        if matches!(tok, "{" | "!" | "if" | "then" | "elif" | "else" | "do")
+            || is_env_assignment(tok)
+        {
             i += 1;
             continue;
         }
         let exe = normalize_exe(tok);
         match exe.as_str() {
+            "time" => {
+                i += 1;
+                skip_wrapper_flags(argv, &mut i, &["-f", "--format", "-o", "--output"]);
+            }
             "sudo" => {
                 i += 1;
                 skip_wrapper_flags(
@@ -1316,7 +1329,7 @@ fn unwrap_command(argv: &[String]) -> Option<(String, &[String])> {
     None
 }
 
-fn extract_shell_inline_script<'a>(exe: &str, args: &'a [String]) -> Option<&'a str> {
+pub(crate) fn extract_inline_shell<'a>(exe: &str, args: &'a [String]) -> Option<&'a str> {
     match exe {
         "sh" | "bash" | "zsh" | "dash" | "ksh" => {
             for (idx, arg) in args.iter().enumerate() {
@@ -1742,5 +1755,55 @@ mod tests {
         assert!(
             classify_command_with_allow("git reset --hard && rm -rf /", None, &all_allow).is_none()
         );
+    }
+
+    #[test]
+    fn flags_destructive_commands_inside_shell_control_flow_and_time() {
+        assert_eq!(
+            classify_command("if [ -d .git ]; then git reset --hard; fi", None)
+                .expect("if/then git reset --hard must be flagged")
+                .kind,
+            "git-reset-hard"
+        );
+        assert_eq!(
+            classify_command(
+                "if false; then echo ok; elif true; then git clean -fd; else echo no; fi",
+                None
+            )
+            .expect("elif/then git clean must be flagged")
+            .kind,
+            "git-clean"
+        );
+        assert_eq!(
+            classify_command("if false; then echo ok; else git reset --hard; fi", None)
+                .expect("else git reset --hard must be flagged")
+                .kind,
+            "git-reset-hard"
+        );
+        assert_eq!(
+            classify_command(
+                "for x in 1; do rm -rf /tmp/outside; done",
+                Some(Path::new("/tmp/hawk-project")),
+            )
+            .expect("for/do rm -rf outside project must be flagged")
+            .kind,
+            "recursive-delete-outside-project"
+        );
+        assert_eq!(
+            classify_command("time git push --force origin main", None)
+                .expect("time git push --force must be flagged")
+                .kind,
+            "git-force-push"
+        );
+        assert_eq!(
+            classify_command("time -p git push --force origin main", None)
+                .expect("time -p git push --force must be flagged")
+                .kind,
+            "git-force-push"
+        );
+        assert!(command_invokes_git_subcommand(
+            "if true; then git commit -m wip; fi",
+            &["commit", "push"]
+        ));
     }
 }

@@ -12,76 +12,26 @@ enum Ecosystem {
     Cargo,
 }
 
-/// Real packages that sit near a popular name and must not be treated as typosquats.
+/// Real packages within edit distance 1 of a `POPULAR_*` entry that must not be treated as typosquats.
 const KNOWN_PACKAGES: &[&str] = &[
     "preact",
-    "vuex",
-    "nuxt",
     "serve",
     "request",
-    "jquery",
-    "webpack",
-    "react-dom",
-    "next",
-    "vite",
-    "@angular/fire",
-    "@angular/core",
-    "typescript",
     "dotenvs",
     "dotenvx",
-    "ulid",
-    "cuid",
-    "uid",
     "scrypt",
-    "core",
-    "nest",
     "tslint",
     "flash",
-    "clamp",
-    "tract",
-    "just",
-    "rest",
-    "jet",
     "typescript7",
-    "urllib3",
-    "jinja2",
     "jinja",
-    "oauth2",
     "http2",
     "http3",
-    "sha2",
-    "argon2",
-    "log4js",
-    "sqlite3",
-    "psycopg2",
     "psycopg3",
     "psycopg",
-    "mysql2",
     "svelte5",
-    "vue3",
-    "bcryptjs",
-    "bcrypt",
-    "serde_yaml",
-    "tokio-util",
-    "pyyaml",
-    "yaml",
-    "redis-py",
-    "graphql-js",
-    "eslint-plugin",
-    "torchvision",
     "clock",
     "touch",
-    "check",
-    "steel",
-    "flask-cors",
-    "django-rest",
-    "pytest-cov",
-    "requests-oauthlib",
     "boto",
-    "hyper-util",
-    "tower-http",
-    "tracing-subscriber",
-    "chrono-tz",
     "prism",
     "typeform",
     "openapi",
@@ -89,8 +39,6 @@ const KNOWN_PACKAGES: &[&str] = &[
     "slack",
     "scapy",
     "types",
-    "hyper",
-    "typer",
     "beautifulsoup",
     "pytext",
     "socket",
@@ -543,13 +491,11 @@ fn typosquat_target(ecosystem: Ecosystem, name: &str) -> Option<&'static str> {
         Ecosystem::Cargo => POPULAR_CARGO,
     };
     let norm = canonical_name(ecosystem, name);
-    if popular_list
-        .iter()
-        .any(|p| canonical_name(ecosystem, p) == norm)
-        || KNOWN_PACKAGES
-            .iter()
-            .any(|k| canonical_name(ecosystem, k) == norm)
-    {
+    let is_known = [POPULAR_NPM, POPULAR_PYPI, POPULAR_CARGO, KNOWN_PACKAGES]
+        .into_iter()
+        .flatten()
+        .any(|k| canonical_name(ecosystem, k) == norm);
+    if is_known {
         return None;
     }
     popular_list.iter().copied().find(|popular| {
@@ -852,5 +798,41 @@ mod tests {
             typosquat_target(Ecosystem::Npm, "drizzle_orm"),
             Some("drizzle-orm")
         );
+    }
+
+    #[test]
+    fn known_packages_are_minimal_and_active() {
+        let popular_sets = [
+            (Ecosystem::Npm, POPULAR_NPM),
+            (Ecosystem::Pypi, POPULAR_PYPI),
+            (Ecosystem::Cargo, POPULAR_CARGO),
+        ];
+        let mut seen = BTreeSet::new();
+        for &pkg in KNOWN_PACKAGES {
+            assert!(
+                seen.insert(pkg),
+                "duplicate entry `{pkg}` in KNOWN_PACKAGES"
+            );
+            for (eco, list) in popular_sets {
+                let norm = canonical_name(eco, pkg);
+                assert!(
+                    !list.iter().any(|p| canonical_name(eco, p) == norm),
+                    "`{pkg}` in KNOWN_PACKAGES duplicates an entry in {eco:?}"
+                );
+            }
+            let active = popular_sets.iter().any(|&(eco, list)| {
+                let norm = canonical_name(eco, pkg);
+                list.iter().any(|p| {
+                    p.chars().count() >= 5 && levenshtein(&norm, &canonical_name(eco, p)) == 1
+                })
+            });
+            assert!(
+                active,
+                "unreachable entry `{pkg}` in KNOWN_PACKAGES (distance > 1 from every POPULAR_* item)"
+            );
+        }
+        // Cross-ecosystem popular packages remain exempt without duplicating them in KNOWN_PACKAGES.
+        assert_eq!(typosquat_target(Ecosystem::Pypi, "hyper"), None);
+        assert_eq!(typosquat_target(Ecosystem::Cargo, "typer"), None);
     }
 }

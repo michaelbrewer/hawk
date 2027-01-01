@@ -1,5 +1,8 @@
 use crate::report::{Finding, Severity};
 use regex::Regex;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
+use std::path::Path;
 use std::sync::OnceLock;
 
 struct SecretRule {
@@ -188,12 +191,8 @@ fn is_ternary_branch(line: &str, match_start: usize, matched: &str) -> bool {
 }
 
 fn has_placeholder(matched: &str) -> bool {
-    // Known secret prefixes can contain placeholder substrings (`sk_test_`, JWT
-    // base64 that happens to include `fake`). Judge placeholders on the body.
     let body = matched
-        .strip_prefix("sk_test_")
-        .or_else(|| matched.strip_prefix("rk_test_"))
-        .or_else(|| matched.strip_prefix("sk_live_"))
+        .strip_prefix("sk_live_")
         .or_else(|| matched.strip_prefix("rk_live_"))
         .unwrap_or(matched);
     let lower = body.to_ascii_lowercase();
@@ -271,10 +270,9 @@ fn jwt_is_privileged_secret(token: &str) -> bool {
 }
 
 fn is_demo_supabase_secret(value: &str) -> bool {
-    let Some(rest) = value.strip_prefix("sb_secret_") else {
-        return false;
-    };
-    rest.chars().all(|c| c.is_ascii_digit()) || rest.contains('•')
+    value
+        .strip_prefix("sb_secret_")
+        .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Intentionally public client keys that must never be reported as secrets.
@@ -435,11 +433,39 @@ pub fn is_agent_secret_path(rel_path: &str) -> bool {
     let p = rel_path.replace('\\', "/");
     let lower = p.to_ascii_lowercase();
     let lower = lower.trim_start_matches("./");
+    if lower.split('/').any(|seg| {
+        matches!(
+            seg,
+            "node_modules"
+                | "vendor"
+                | "target"
+                | ".git"
+                | "dist"
+                | "build"
+                | "out"
+                | ".next"
+                | ".nuxt"
+                | ".venv"
+                | "venv"
+                | "__pycache__"
+        )
+    }) {
+        return false;
+    }
     let base = lower.rsplit('/').next().unwrap_or(lower);
     if matches!(
         base,
         "mcp.json" | ".mcp.json" | "mcp_config.json" | "claude_desktop_config.json"
     ) {
+        return true;
+    }
+    let in_vscode = lower.starts_with(".vscode/") || lower.contains("/.vscode/");
+    if in_vscode
+        && (base == "settings.json"
+            || base == "mcp.json"
+            || base == ".env"
+            || base.starts_with(".env."))
+    {
         return true;
     }
     let agent_dir = lower.starts_with(".cursor/")
@@ -536,7 +562,9 @@ fn is_dotenv_path(rel_path: &str) -> bool {
     base == ".env" || base.starts_with(".env.")
 }
 
-fn is_test_fixture_path(rel_path: &str) -> bool {
+/// True when `rel_path` is a test or fixture file rather than production code.
+/// `.env` files are never treated as test fixtures even inside test directories.
+pub fn is_test_fixture_path(rel_path: &str) -> bool {
     if is_dotenv_path(rel_path) {
         return false;
     }
@@ -552,6 +580,7 @@ fn is_test_fixture_path(rel_path: &str) -> bool {
     {
         return true;
     }
+    let is_go = base.ends_with(".go");
     p.rsplit_once('/').is_some_and(|(parent, _)| {
         parent.split('/').any(|seg| {
             matches!(
@@ -570,7 +599,30 @@ fn is_test_fixture_path(rel_path: &str) -> bool {
                     | "testutils"
                     | "testhelper"
                     | "testhelpers"
-            ) || (seg.len() > 4 && seg.ends_with("test"))
+            ) || seg.ends_with("_test")
+                || seg.ends_with("-test")
+                || (is_go
+                    && seg.len() > 4
+                    && seg.ends_with("test")
+                    && !matches!(
+                        seg,
+                        "latest"
+                            | "contest"
+                            | "attest"
+                            | "protest"
+                            | "fastest"
+                            | "greatest"
+                            | "shortest"
+                            | "smartest"
+                            | "brightest"
+                            | "darkest"
+                            | "lightest"
+                            | "softest"
+                            | "hottest"
+                            | "sweetest"
+                            | "strictest"
+                            | "flattest"
+                    ))
         })
     })
 }
@@ -618,6 +670,112 @@ fn is_placeholder_pem_body(line: &str) -> bool {
         || lower.contains("-----begin private key-----\\n...")
 }
 
+fn scan_secret_line(
+    rel_path: &str,
+    line_num: usize,
+    line: &str,
+    lang_id: Option<&str>,
+    rules: &[SecretRule],
+    dotenv_unquoted: bool,
+    findings: &mut Vec<Finding>,
+) {
+    if line.is_empty() || has_inline_ignore(line) {
+        return;
+    }
+
+    for rule in rules {
+        for m in rule.regex.find_iter(line) {
+            if rule.trailing_token_boundary && !has_token_boundary_after(line, m.end()) {
+                continue;
+            }
+            let raw = m.as_str();
+            let mut value_to_redact = raw;
+            if rule.name == "hardcoded-secret" {
+                if is_ternary_branch(line, m.start(), raw) || is_env_var_name_value(raw) {
+                    continue;
+                }
+                let val = raw
+                    .split_once([':', '='])
+                    .map_or(raw, |(_, v)| v.trim().trim_matches(['"', '\'']));
+                if has_placeholder(val)
+                    || is_public_client_key(val)
+                    || is_demo_supabase_secret(val)
+                {
+                    continue;
+                }
+                value_to_redact = val;
+            } else if has_placeholder(raw)
+                || is_public_client_key(raw)
+                || is_demo_supabase_secret(raw)
+                || (rule.name == "database-url"
+                    && (is_placeholder_database_url(raw)
+                        || is_local_or_placeholder_db_host(raw)
+                        || is_example_or_template_path(rel_path)))
+            {
+                continue;
+            }
+            // Skip dynamic PEM templates (e.g. `` `-----BEGIN PRIVATE KEY-----\n${btoa(...)}` ``)
+            if rule.name == "private-key"
+                && (line.contains("${")
+                    || line.contains("format!(")
+                    || line.contains("btoa(")
+                    || is_placeholder_private_key_line(line)
+                    || is_placeholder_pem_body(line))
+            {
+                continue;
+            }
+
+            findings.push(secret_finding(
+                rel_path,
+                line_num,
+                lang_id,
+                rule.name,
+                rule.label,
+                value_to_redact,
+            ));
+            return;
+        }
+    }
+    if dotenv_unquoted
+        && let Some(caps) = dotenv_secret_regex().captures(line)
+        && let Some(val_m) = caps.name("val")
+    {
+        let val = val_m.as_str();
+        if !has_placeholder(val)
+            && !is_public_client_key(val)
+            && !is_demo_supabase_secret(val)
+            && !is_all_caps_env_name(val)
+        {
+            findings.push(secret_finding(
+                rel_path,
+                line_num,
+                lang_id,
+                "hardcoded-secret",
+                "secret",
+                val,
+            ));
+            return;
+        }
+    }
+    for m in jwt_regex().find_iter(line) {
+        if !has_token_boundary_after(line, m.end()) {
+            continue;
+        }
+        let token = m.as_str();
+        if jwt_is_privileged_secret(token) {
+            findings.push(secret_finding(
+                rel_path,
+                line_num,
+                lang_id,
+                "privileged-jwt",
+                "privileged JWT (service_role)",
+                token,
+            ));
+            return;
+        }
+    }
+}
+
 /// Scan source text for hardcoded secrets and credentials (HAWK007).
 pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec<Finding> {
     // Test fixtures in framework repos commonly commit synthetic keys and connection strings.
@@ -630,109 +788,61 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
     let mut findings = Vec::new();
 
     for (idx, line) in content.lines().enumerate() {
-        if line.is_empty() || has_inline_ignore(line) {
-            continue;
-        }
-
-        let mut matched_this_line = false;
-        'rules: for rule in rules {
-            for m in rule.regex.find_iter(line) {
-                if rule.trailing_token_boundary && !has_token_boundary_after(line, m.end()) {
-                    continue;
-                }
-                let raw = m.as_str();
-                let mut value_to_redact = raw;
-                if rule.name == "hardcoded-secret" {
-                    if is_ternary_branch(line, m.start(), raw) || is_env_var_name_value(raw) {
-                        continue;
-                    }
-                    let val = raw
-                        .split_once([':', '='])
-                        .map_or(raw, |(_, v)| v.trim().trim_matches(['"', '\'']));
-                    if has_placeholder(val)
-                        || is_public_client_key(val)
-                        || is_demo_supabase_secret(val)
-                    {
-                        continue;
-                    }
-                    value_to_redact = val;
-                } else if has_placeholder(raw)
-                    || is_public_client_key(raw)
-                    || is_demo_supabase_secret(raw)
-                    || (rule.name == "database-url"
-                        && (is_placeholder_database_url(raw)
-                            || is_local_or_placeholder_db_host(raw)
-                            || is_example_or_template_path(rel_path)))
-                {
-                    continue;
-                }
-                // Skip dynamic PEM templates (e.g. `` `-----BEGIN PRIVATE KEY-----\n${btoa(...)}` ``)
-                if rule.name == "private-key"
-                    && (line.contains("${")
-                        || line.contains("format!(")
-                        || line.contains("btoa(")
-                        || is_placeholder_private_key_line(line)
-                        || is_placeholder_pem_body(line))
-                {
-                    continue;
-                }
-
-                findings.push(secret_finding(
-                    rel_path,
-                    idx + 1,
-                    lang_id,
-                    rule.name,
-                    rule.label,
-                    value_to_redact,
-                ));
-                matched_this_line = true;
-                break 'rules;
-            }
-        }
-        if matched_this_line {
-            continue;
-        }
-        if dotenv_unquoted
-            && let Some(caps) = dotenv_secret_regex().captures(line)
-            && let Some(val_m) = caps.name("val")
-        {
-            let val = val_m.as_str();
-            if !has_placeholder(val)
-                && !is_public_client_key(val)
-                && !is_demo_supabase_secret(val)
-                && !is_all_caps_env_name(val)
-            {
-                findings.push(secret_finding(
-                    rel_path,
-                    idx + 1,
-                    lang_id,
-                    "hardcoded-secret",
-                    "secret",
-                    val,
-                ));
-                continue;
-            }
-        }
-        for m in jwt_regex().find_iter(line) {
-            if !has_token_boundary_after(line, m.end()) {
-                continue;
-            }
-            let token = m.as_str();
-            if jwt_is_privileged_secret(token) {
-                findings.push(secret_finding(
-                    rel_path,
-                    idx + 1,
-                    lang_id,
-                    "privileged-jwt",
-                    "privileged JWT (service_role)",
-                    token,
-                ));
-                break;
-            }
-        }
+        scan_secret_line(
+            rel_path,
+            idx + 1,
+            line,
+            lang_id,
+            rules,
+            dotenv_unquoted,
+            &mut findings,
+        );
     }
 
     findings
+}
+
+/// Stream-scan a file on disk for hardcoded secrets (HAWK007), stopping once
+/// `max_bytes` have been read so large transcripts/logs are not loaded whole into RAM.
+pub fn scan_secrets_bounded(
+    rel_path: &str,
+    abs_path: &Path,
+    lang_id: Option<&str>,
+    max_bytes: usize,
+) -> io::Result<Vec<Finding>> {
+    if is_test_fixture_path(rel_path) {
+        return Ok(Vec::new());
+    }
+    let rules = secret_rules();
+    let dotenv_unquoted = is_dotenv_path(rel_path) && !is_example_or_template_path(rel_path);
+    let mut reader = BufReader::new(File::open(abs_path)?);
+    let mut buf = String::new();
+    let mut findings = Vec::new();
+    let mut bytes_read = 0usize;
+    let mut line_num = 0usize;
+
+    while bytes_read < max_bytes {
+        buf.clear();
+        let n = reader.read_line(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        bytes_read = bytes_read.saturating_add(n);
+        line_num += 1;
+        let line = buf.strip_suffix('\n').unwrap_or(&buf);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        scan_secret_line(
+            rel_path,
+            line_num,
+            line,
+            lang_id,
+            rules,
+            dotenv_unquoted,
+            &mut findings,
+        );
+    }
+
+    Ok(findings)
 }
 
 fn secret_finding(
@@ -1296,5 +1406,100 @@ mod tests {
         );
         assert!(!env_findings[0].message.contains("PROD****"));
         assert!(!env_findings[0].message.contains("Hardcoded hardcoded"));
+    }
+
+    #[test]
+    fn scans_english_test_suffix_dirs_and_respects_go_test_helper_packages() {
+        let aws = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
+        let stripe = format!("sk_live_{}", "51AbCdEfGhIjKlMnOpQrStUvWx");
+        let leak_ts = format!("const KEY = \"{aws}\";");
+        let leak_stripe = format!("const KEY = \"{stripe}\";");
+        let leak_go = format!("const key = \"{aws}\"");
+
+        for (path, content, lang) in [
+            ("api/latest/config.ts", leak_ts.as_str(), Some("typescript")),
+            ("deploy/latest/config.ts", leak_ts.as_str(), Some("typescript")),
+            ("apps/contest/stripe.ts", leak_stripe.as_str(), Some("typescript")),
+            ("services/attest/keys.go", leak_go.as_str(), Some("go")),
+        ] {
+            let findings = scan_secrets(path, content, lang);
+            assert_eq!(
+                findings.len(),
+                1,
+                "production path `{path}` must be scanned: {findings:?}"
+            );
+        }
+
+        // Go *test helper packages and explicit _test/-test folders stay skipped.
+        assert!(scan_secrets("coderd/oidctest/idp.go", &leak_go, Some("go")).is_empty());
+        assert!(is_test_fixture_path("coderd/oidctest/idp.go"));
+        assert!(is_test_fixture_path("pkg/auth_test/helper.ts"));
+        assert!(is_test_fixture_path("pkg/auth-test/helper.ts"));
+        assert!(!is_test_fixture_path("api/latest/config.ts"));
+        assert!(!is_test_fixture_path("services/attest/keys.go"));
+    }
+
+    #[test]
+    fn agent_secret_paths_skip_build_dirs_and_include_vscode_configs() {
+        for skipped in [
+            "vendor/pkg/mcp.json",
+            "node_modules/pkg/mcp.json",
+            "apps/web/node_modules/pkg/.cursor/mcp.json",
+            "target/debug/.claude/settings.json",
+            "dist/mcp.json",
+            "build/.vscode/settings.json",
+            ".venv/lib/mcp.json",
+            "__pycache__/agent-chat.jsonl",
+        ] {
+            assert!(
+                !is_agent_secret_path(skipped),
+                "build/dependency path `{skipped}` must be skipped"
+            );
+        }
+
+        for matched in [
+            ".vscode/settings.json",
+            "apps/web/.vscode/settings.json",
+            ".vscode/mcp.json",
+            ".vscode/.env",
+            ".vscode/.env.local",
+        ] {
+            assert!(
+                is_agent_secret_path(matched),
+                "expected `.vscode` config `{matched}` to be scanned"
+            );
+        }
+        assert!(!is_agent_secret_path(".vscode/launch.json"));
+    }
+
+    #[test]
+    fn scan_secrets_bounded_reads_within_budget_and_stops_after_max_bytes() {
+        let aws = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
+        let stripe = format!("sk_live_{}", "51AbCdEfGhIjKlMnOpQrStUvWx");
+        let path = std::env::temp_dir().join(format!(
+            "hawk_bounded_secrets_{}.jsonl",
+            std::process::id()
+        ));
+        let mut content = format!("{{\"k\":\"{aws}\"}}\n");
+        for _ in 0..10 {
+            content.push_str("{\"msg\":\"filler padding line for byte budget\"}\n");
+        }
+        content.push_str(&format!("{{\"late\":\"{stripe}\"}}\n"));
+        std::fs::write(&path, &content).unwrap();
+
+        let bounded = scan_secrets_bounded(".agents/session.jsonl", &path, None, 128).unwrap();
+        assert_eq!(bounded.len(), 1, "expected only early secret: {bounded:?}");
+        assert_eq!(bounded[0].symbol.as_deref(), Some("aws-access-key"));
+        assert_eq!(bounded[0].line, Some(1));
+
+        let full = scan_secrets_bounded(".agents/session.jsonl", &path, None, 1024 * 64).unwrap();
+        assert_eq!(full.len(), 2, "expected both secrets: {full:?}");
+        assert_eq!(full[1].symbol.as_deref(), Some("api-secret-key"));
+
+        // Test fixture paths return empty without flagging.
+        let skipped = scan_secrets_bounded("src/db.test.ts", &path, Some("typescript"), 1024).unwrap();
+        assert!(skipped.is_empty());
+
+        let _ = std::fs::remove_file(&path);
     }
 }

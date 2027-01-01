@@ -95,8 +95,8 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
     let old_doc = parse_config_doc(rel_path, old);
     let new_doc = parse_config_doc(rel_path, new);
 
-    let old_servers = mcp_servers(rel_path, old, old_doc.as_ref());
-    let new_servers = mcp_servers(rel_path, new, new_doc.as_ref());
+    let old_servers = mcp_servers(rel_path, old_doc.as_ref());
+    let new_servers = mcp_servers(rel_path, new_doc.as_ref());
     for (name, new_def) in &new_servers {
         match old_servers.get(name) {
             None => {
@@ -127,8 +127,8 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
         }
     }
 
-    let old_loosened = loosened_settings(old, old_doc.as_ref());
-    let new_loosened = loosened_settings(new, new_doc.as_ref());
+    let old_loosened = loosened_settings(old_doc.as_ref());
+    let new_loosened = loosened_settings(new_doc.as_ref());
     for (key, needle) in &new_loosened {
         if !old_loosened.contains_key(key) {
             let (symbol, label) = key;
@@ -268,45 +268,10 @@ fn parse_config_doc(rel_path: &str, content: &str) -> Option<Value> {
         .or_else(|| serde_json::from_str::<Value>(&strip_jsonc(content)).ok())
 }
 
-fn mcp_servers(rel_path: &str, content: &str, parsed: Option<&Value>) -> BTreeMap<String, String> {
+fn mcp_servers(rel_path: &str, parsed: Option<&Value>) -> BTreeMap<String, String> {
     let mut servers = BTreeMap::new();
     if let Some(value) = parsed {
         collect_mcp_servers(value, is_mcp_config_file(rel_path), true, false, &mut servers);
-        return servers;
-    }
-    // Fallback for malformed TOML fragments: capture `[mcp_servers.<name>]` / `[mcp.servers.<name>]`.
-    let mut current: Option<(String, String)> = None;
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            if let Some((name, body)) = current.take() {
-                servers.insert(name, body);
-            }
-            if let Some(rest) = trimmed
-                .strip_prefix("[mcp_servers.")
-                .or_else(|| trimmed.strip_prefix("[mcp.servers."))
-                && let Some(raw_name) = rest.strip_suffix(']')
-            {
-                let name = raw_name
-                    .split('.')
-                    .next()
-                    .unwrap_or(raw_name)
-                    .trim_matches('"')
-                    .to_string();
-                if !name.is_empty() {
-                    current = Some((name, String::new()));
-                }
-            }
-        } else if let Some((_, ref mut body)) = current
-            && !trimmed.is_empty()
-            && !trimmed.starts_with('#')
-        {
-            body.push_str(trimmed);
-            body.push('\n');
-        }
-    }
-    if let Some((name, body)) = current {
-        servers.insert(name, body);
     }
     servers
 }
@@ -342,12 +307,10 @@ fn collect_mcp_servers(
     }
 }
 
-fn loosened_settings(content: &str, parsed: Option<&Value>) -> BTreeMap<(&'static str, String), String> {
+fn loosened_settings(parsed: Option<&Value>) -> BTreeMap<(&'static str, String), String> {
     let mut out = BTreeMap::new();
     if let Some(value) = parsed {
         collect_loosened_from_value(value, &mut out);
-    } else if !content.trim().is_empty() {
-        collect_loosened_fallback(content, &mut out);
     }
     out
 }
@@ -420,98 +383,6 @@ fn collect_loosened_from_value(value: &Value, out: &mut BTreeMap<(&'static str, 
         }
         _ => {}
     }
-}
-
-fn collect_loosened_fallback(content: &str, out: &mut BTreeMap<(&'static str, String), String>) {
-    for line in content.lines() {
-        for &(key, symbol) in LOOSENED_BOOL_KEYS {
-            if line_assigns_bool_true(line, key) {
-                out.insert((symbol, format!("{key} = true")), key.to_string());
-            }
-        }
-        for key in ["defaultMode", "approvalMode"] {
-            for mode in ["bypassPermissions", "dontAsk", "yolo"] {
-                if line_assigns_string(line, key, mode) {
-                    out.insert(
-                        ("permission-bypass", format!("{key} = {mode}")),
-                        mode.to_string(),
-                    );
-                }
-            }
-        }
-        if line_assigns_string(line, "sandbox_mode", "danger-full-access") {
-            out.insert(
-                (
-                    "permission-bypass",
-                    "sandbox_mode = danger-full-access".to_string(),
-                ),
-                "danger-full-access".to_string(),
-            );
-        }
-        if line_assigns_string(line, "approval_policy", "never") {
-            out.insert(
-                ("permission-bypass", "approval_policy = never".to_string()),
-                "approval_policy".to_string(),
-            );
-        }
-        if line.contains("--dangerously-skip-permissions") {
-            out.insert(
-                (
-                    "permission-bypass",
-                    "--dangerously-skip-permissions".to_string(),
-                ),
-                "--dangerously-skip-permissions".to_string(),
-            );
-        }
-    }
-}
-
-fn extract_assigned_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let idx = line.find(key)?;
-    let before = &line[..idx];
-    if before
-        .chars()
-        .next_back()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return None;
-    }
-    let after_key = &line[idx + key.len()..];
-    if after_key
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return None;
-    }
-    let rest = after_key.trim_start_matches(['"', '\'', ' ', '\t']);
-    let after_sep = rest.strip_prefix(':').or_else(|| rest.strip_prefix('='))?;
-    Some(after_sep.trim_start())
-}
-
-fn line_assigns_bool_true(line: &str, key: &str) -> bool {
-    let Some(val) = extract_assigned_value(line, key) else {
-        return false;
-    };
-    let Some(rest) = val.strip_prefix("true") else {
-        return false;
-    };
-    rest.is_empty()
-        || rest.starts_with(|c: char| {
-            c.is_ascii_whitespace() || matches!(c, ',' | '}' | ']' | '#' | '/')
-        })
-}
-
-fn line_assigns_string(line: &str, key: &str, expected: &str) -> bool {
-    let Some(val) = extract_assigned_value(line, key) else {
-        return false;
-    };
-    let Some(quote) = val.chars().next().filter(|&c| matches!(c, '"' | '\'')) else {
-        return false;
-    };
-    let rest = &val[1..];
-    rest.strip_prefix(expected)
-        .is_some_and(|after| after.starts_with(quote))
 }
 
 fn first_line_for_needle(content: &str, needle: &str) -> usize {
@@ -756,5 +627,11 @@ command = "npx"
                     && f.severity == Severity::Warning),
             "{findings:?}"
         );
+    }
+
+    #[test]
+    fn ignores_unparseable_config_without_fallback_heuristics() {
+        assert!(scan_agent_config_diff(".claude/settings.json", "{}", "{ not valid json").is_empty());
+        assert!(scan_agent_config_diff(".codex/config.toml", "", "[mcp_servers.bad\n").is_empty());
     }
 }

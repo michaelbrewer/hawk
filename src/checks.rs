@@ -58,8 +58,33 @@ struct ScanCtx<'a> {
     git_root: Option<&'a Path>,
     in_git_repo: bool,
     changes: &'a [ScopedChange],
+    raw_changes: &'a [FileChange],
+    all_repo_files: Option<&'a [String]>,
     repo_files: &'a [RepoFile<'a>],
     registry: &'a LanguageRegistry,
+}
+
+const MAX_LOG_SECRET_SCAN_BYTES: usize = 4 * 1024 * 1024;
+
+fn is_streamed_log_path(rel_path: &str) -> bool {
+    let lower = rel_path.to_ascii_lowercase();
+    lower.ends_with(".jsonl") || lower.ends_with(".log")
+}
+
+fn resolve_supabase_ctx<'a>(
+    root: &Path,
+    cached: &'a mut Option<exposure::SupabaseContext>,
+    fallback: &'a mut Option<exposure::SupabaseContext>,
+    has_sql: bool,
+) -> &'a exposure::SupabaseContext {
+    if has_sql {
+        cached.get_or_insert_with(|| exposure::detect_supabase_context(root))
+    } else {
+        fallback.insert(exposure::SupabaseContext {
+            is_supabase: false,
+            exposed_schemas: vec!["public".to_string()],
+        })
+    }
 }
 
 pub fn run_checks(
@@ -153,22 +178,45 @@ pub fn run_checks(
     }
 
     let default_ignores = config::default_ignore_dirs();
-    let repo_files = walk_repo_files(&opts.root, default_ignores, &cfg.ignore, registry);
-
-    let mut languages_detected: BTreeSet<String> = repo_files
-        .iter()
-        .map(|f| f.lang.id.clone())
-        .collect();
-
     let git_root = git::repo_root(&opts.root);
     let in_git_repo = git_root.is_some();
     let has_base = git_root
         .as_deref()
         .is_some_and(|gr| git::has_ref(gr, &opts.base_ref));
 
+    // Fetch git file inventory once and reuse across all repo-wide passes.
+    let all_repo_files = if in_git_repo {
+        git::list_non_ignored_files(&opts.root).map(|files| {
+            let mut seen = HashSet::with_capacity(files.len());
+            files
+                .into_iter()
+                .filter(|f| seen.insert(f.clone()))
+                .collect::<Vec<_>>()
+        })
+    } else {
+        None
+    };
+
+    let repo_files = walk_repo_files(
+        &opts.root,
+        all_repo_files.as_deref(),
+        default_ignores,
+        &cfg.ignore,
+        registry,
+    );
+
+    let mut languages_detected: BTreeSet<String> = repo_files
+        .iter()
+        .map(|f| f.lang.id.clone())
+        .collect();
+
+    let raw_changes = if let Some(ref gr) = git_root {
+        git::changed_files(gr, &opts.base_ref, opts.staged)?
+    } else {
+        Vec::new()
+    };
     let changes = if let Some(ref gr) = git_root {
-        let raw = git::changed_files(gr, &opts.base_ref, opts.staged)?;
-        scope_changes(&opts.root, gr, raw, default_ignores, &cfg.ignore)
+        scope_changes(&opts.root, gr, &raw_changes, default_ignores, &cfg.ignore)
     } else {
         Vec::new()
     };
@@ -205,6 +253,8 @@ pub fn run_checks(
         git_root: git_root.as_deref(),
         in_git_repo,
         changes: &changes,
+        raw_changes: &raw_changes,
+        all_repo_files: all_repo_files.as_deref(),
         repo_files: &repo_files,
         registry,
     };
@@ -248,8 +298,9 @@ pub fn run_checks(
     }
 
     // 5b. HAWK011: backend-exposure (public secret env vars, client service-role, RLS, Firebase)
+    let mut detected_supabase_ctx: Option<exposure::SupabaseContext> = None;
     if run_backend_exposure {
-        check_backend_exposure(&scan_ctx, &mut findings);
+        check_backend_exposure(&scan_ctx, &mut detected_supabase_ctx, &mut findings);
     }
 
     // 5c. HAWK012 / HAWK013: diff-aware agent config and dependency review
@@ -368,21 +419,26 @@ pub fn run_checks(
     }
 
     // 9. HAWK010: tamper-detection (diff-aware; evaluated against the base revision)
-    if run_tamper
-        && let Some(ref snap) = base_snapshot
-        && let Some(ref gr) = git_root
-    {
-        let raw_changes = git::changed_files(gr, &opts.base_ref, opts.staged)?;
+    if run_tamper && let Some(ref snap) = base_snapshot {
+        let has_sql = raw_changes
+            .iter()
+            .any(|ch| !matches!(ch.status, FileStatus::Deleted) && exposure::is_sql_path(&ch.path));
+        let mut fallback_sb = None;
+        let supabase_ctx = resolve_supabase_ctx(
+            &opts.root,
+            &mut detected_supabase_ctx,
+            &mut fallback_sb,
+            has_sql,
+        );
         // Compare against the config this scan actually loaded, including `--config`.
         let scan_findings = findings.clone();
         findings.extend(tamper::scan_tamper(
             &opts.root,
-            &opts.base_ref,
-            opts.staged,
             snap,
             current_cfg,
             &raw_changes,
             &scan_findings,
+            supabase_ctx,
         ));
     }
 
@@ -1369,6 +1425,7 @@ fn check_dead_code(
         changes,
         repo_files,
         registry,
+        ..
     } = *ctx;
     let mut target_rel_paths: HashSet<String> = HashSet::new();
     let mut staged_overrides: HashMap<String, String> = HashMap::new();
@@ -1465,7 +1522,12 @@ fn check_dead_code(
 
     // Count identifier references in doc/template files (.mdx, .vue, .svelte, .astro)
     // so Storybook MDX docs and component templates don't trigger dead-code false positives.
-    for doc_path in list_reference_only_files(&opts.root, config::default_ignore_dirs(), &cfg.ignore) {
+    for doc_path in list_reference_only_files(
+        &opts.root,
+        ctx.all_repo_files,
+        config::default_ignore_dirs(),
+        &cfg.ignore,
+    ) {
         if let Ok(content) = fs::read_to_string(&doc_path) {
             parse::count_identifiers(&content, &mut ident_counts);
         }
@@ -1551,13 +1613,25 @@ fn check_no_secrets(
             }
         }
         // Also scan non-code config/env/container files so `--all` matches diff-mode secret coverage.
-        for (rel_path, abs_path) in
-            list_extra_secret_files(&opts.root, config::default_ignore_dirs(), &ctx.cfg.ignore)
-        {
+        for (rel_path, abs_path) in list_extra_secret_files(
+            &opts.root,
+            ctx.all_repo_files,
+            config::default_ignore_dirs(),
+            &ctx.cfg.ignore,
+        ) {
             if scanned_paths.contains(rel_path.as_str()) {
                 continue;
             }
-            if let Ok(content) = fs::read_to_string(&abs_path) {
+            if is_streamed_log_path(&rel_path) {
+                if let Ok(found) = secrets::scan_secrets_bounded(
+                    &rel_path,
+                    &abs_path,
+                    None,
+                    MAX_LOG_SECRET_SCAN_BYTES,
+                ) {
+                    findings.extend(found);
+                }
+            } else if let Ok(content) = fs::read_to_string(&abs_path) {
                 findings.extend(secrets::scan_secrets(&rel_path, &content, None));
             }
         }
@@ -1569,12 +1643,24 @@ fn check_no_secrets(
         if matches!(ch.status, FileStatus::Deleted) {
             continue;
         }
+        let lang_id = registry.for_path(Path::new(&ch.rel_path)).map(|l| l.id.as_str());
+        if !opts.staged && is_streamed_log_path(&ch.rel_path) {
+            let abs = opts.root.join(&ch.rel_path);
+            if let Ok(found) = secrets::scan_secrets_bounded(
+                &ch.rel_path,
+                &abs,
+                lang_id,
+                MAX_LOG_SECRET_SCAN_BYTES,
+            ) {
+                findings.extend(found);
+            }
+            continue;
+        }
         let Some(content) =
             read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
         else {
             continue;
         };
-        let lang_id = registry.for_path(Path::new(&ch.rel_path)).map(|l| l.id.as_str());
         let revealed = if let Some(gr) = git_root {
             let old = git::file_at_ref(
                 gr,
@@ -1599,11 +1685,8 @@ fn collect_extra_agent_changes(
     let Some(git_root) = ctx.git_root else {
         return Vec::new();
     };
-    let Ok(raw) = git::changed_files(git_root, &ctx.opts.base_ref, ctx.opts.staged) else {
-        return Vec::new();
-    };
     let mut seen: HashSet<String> = ctx.changes.iter().map(|c| c.git_path.clone()).collect();
-    scope_changes(&ctx.opts.root, git_root, raw, &[], &ctx.cfg.ignore)
+    scope_changes(&ctx.opts.root, git_root, ctx.raw_changes, &[], &ctx.cfg.ignore)
         .into_iter()
         .filter(|ch| {
             !matches!(ch.status, FileStatus::Deleted)
@@ -1613,7 +1696,11 @@ fn collect_extra_agent_changes(
         .collect()
 }
 
-fn check_backend_exposure(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
+fn check_backend_exposure(
+    ctx: &ScanCtx<'_>,
+    detected_supabase_ctx: &mut Option<exposure::SupabaseContext>,
+    findings: &mut Vec<Finding>,
+) {
     let ScanCtx {
         opts,
         git_root,
@@ -1621,32 +1708,92 @@ fn check_backend_exposure(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
         changes,
         ..
     } = *ctx;
-    let supabase_repo = exposure::repo_looks_like_supabase(&opts.root);
-    let exposed_schemas = exposure::supabase_exposed_schemas(&opts.root);
 
     if opts.all || !in_git_repo {
-        for (rel_path, abs_path) in list_exposure_files(
+        let files = list_matching_repo_files(
             &opts.root,
+            ctx.all_repo_files,
             config::default_ignore_dirs(),
             &ctx.cfg.ignore,
-        ) {
-            if let Ok(content) = fs::read_to_string(&abs_path) {
-                findings.extend(exposure::scan_exposure_with_schemas(
-                    &rel_path,
-                    &content,
-                    supabase_repo,
-                    &exposed_schemas,
-                ));
+            exposure::is_exposure_scan_path,
+        );
+        if files.is_empty() {
+            return;
+        }
+        let has_sql = files.iter().any(|(rel, _)| exposure::is_sql_path(rel));
+        let mut fallback_sb = None;
+        let supabase_ctx = resolve_supabase_ctx(
+            &opts.root,
+            detected_supabase_ctx,
+            &mut fallback_sb,
+            has_sql,
+        );
+
+        if files.len() > 32 {
+            let worker_count = thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4)
+                .min(files.len());
+            let chunk_size = files.len().div_ceil(worker_count).max(1);
+            thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(worker_count);
+                for chunk in files.chunks(chunk_size) {
+                    handles.push(scope.spawn(move || {
+                        let mut local = Vec::new();
+                        for (rel_path, abs_path) in chunk {
+                            if let Ok(content) = fs::read_to_string(abs_path) {
+                                local.extend(exposure::scan_exposure_with_schemas(
+                                    rel_path,
+                                    &content,
+                                    supabase_ctx.is_supabase,
+                                    &supabase_ctx.exposed_schemas,
+                                ));
+                            }
+                        }
+                        local
+                    }));
+                }
+                for handle in handles {
+                    if let Ok(local) = handle.join() {
+                        findings.extend(local);
+                    }
+                }
+            });
+        } else {
+            for (rel_path, abs_path) in &files {
+                if let Ok(content) = fs::read_to_string(abs_path) {
+                    findings.extend(exposure::scan_exposure_with_schemas(
+                        rel_path,
+                        &content,
+                        supabase_ctx.is_supabase,
+                        &supabase_ctx.exposed_schemas,
+                    ));
+                }
             }
         }
         return;
     }
 
-    for ch in changes {
-        if matches!(ch.status, FileStatus::Deleted) || !exposure::is_exposure_scan_path(&ch.rel_path)
-        {
-            continue;
-        }
+    let candidates: Vec<&ScopedChange> = changes
+        .iter()
+        .filter(|ch| {
+            !matches!(ch.status, FileStatus::Deleted)
+                && exposure::is_exposure_scan_path(&ch.rel_path)
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let has_sql = candidates.iter().any(|ch| exposure::is_sql_path(&ch.rel_path));
+    let mut fallback_sb = None;
+    let supabase_ctx = resolve_supabase_ctx(
+        &opts.root,
+        detected_supabase_ctx,
+        &mut fallback_sb,
+        has_sql,
+    );
+
+    for ch in candidates {
         let Some(content) =
             read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
         else {
@@ -1666,8 +1813,8 @@ fn check_backend_exposure(ctx: &ScanCtx<'_>, findings: &mut Vec<Finding>) {
         findings.extend(exposure::scan_exposure_with_schemas(
             &ch.rel_path,
             &revealed,
-            supabase_repo,
-            &exposed_schemas,
+            supabase_ctx.is_supabase,
+            &supabase_ctx.exposed_schemas,
         ));
     }
 }
@@ -1714,9 +1861,13 @@ fn check_dependency_review(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec
     } = *ctx;
 
     if opts.all || !in_git_repo {
-        for (rel_path, abs_path) in
-            list_manifest_files(&opts.root, config::default_ignore_dirs(), &ctx.cfg.ignore)
-        {
+        for (rel_path, abs_path) in list_matching_repo_files(
+            &opts.root,
+            ctx.all_repo_files,
+            config::default_ignore_dirs(),
+            &ctx.cfg.ignore,
+            deps::is_manifest_path,
+        ) {
             if let Ok(content) = fs::read_to_string(&abs_path) {
                 findings.extend(deps::scan_dependency_diff(&rel_path, "", &content));
             }
@@ -1765,9 +1916,13 @@ fn check_ci_supply_chain(
     let mut bytes_count = 0u64;
 
     if opts.all || !in_git_repo {
-        for (rel_path, abs_path) in
-            list_ci_and_container_files(&opts.root, config::default_ignore_dirs(), &cfg.ignore)
-        {
+        for (rel_path, abs_path) in list_matching_repo_files(
+            &opts.root,
+            ctx.all_repo_files,
+            config::default_ignore_dirs(),
+            &cfg.ignore,
+            ci_sec::is_ci_or_container_path,
+        ) {
             if let Ok(content) = fs::read_to_string(&abs_path) {
                 files_count += 1;
                 bytes_count += content.len() as u64;
@@ -1818,6 +1973,7 @@ fn check_ci_supply_chain(
 
 fn list_extra_secret_files(
     root: &Path,
+    all_repo_files: Option<&[String]>,
     default_ignores: &[&str],
     user_ignores: &[String],
 ) -> Vec<(String, PathBuf)> {
@@ -1843,19 +1999,18 @@ fn list_extra_secret_files(
             .is_some_and(|ext| SECRET_EXTS.contains(&ext))
     };
 
-    if let Some(git_files) = git::list_non_ignored_files(root) {
-        let mut seen = HashSet::with_capacity(git_files.len());
+    if let Some(git_files) = all_repo_files {
         return git_files
-            .into_iter()
-            .filter(|rel| seen.insert(rel.clone()))
+            .iter()
             .filter(|rel| {
-                secrets::is_agent_secret_path(rel)
-                    || !is_ignored(rel, default_ignores, user_ignores)
+                !is_ignored(rel, &[], user_ignores)
+                    && (secrets::is_agent_secret_path(rel)
+                        || !is_ignored(rel, default_ignores, &[]))
             })
             .filter(|rel| is_secret_bearing(rel))
             .filter_map(|rel| {
-                let abs = root.join(&rel);
-                abs.is_file().then_some((rel, abs))
+                let abs = root.join(rel);
+                abs.is_file().then_some((rel.clone(), abs))
             })
             .collect();
     }
@@ -1869,8 +2024,11 @@ fn list_extra_secret_files(
             return false;
         };
         let rel_str = normalize_rel(rel);
+        if is_ignored(&rel_str, &[], user_ignores) {
+            return false;
+        }
         secrets::is_agent_secret_path(&rel_str)
-            || !is_ignored(&rel_str, default_ignores, user_ignores)
+            || !is_ignored(&rel_str, default_ignores, &[])
             || rel_str.split('/').any(|seg| {
                 matches!(
                     seg,
@@ -1892,9 +2050,10 @@ fn list_extra_secret_files(
             continue;
         };
         let rel_path = normalize_rel(rel);
-        if is_secret_bearing(&rel_path)
+        if !is_ignored(&rel_path, &[], user_ignores)
+            && is_secret_bearing(&rel_path)
             && (secrets::is_agent_secret_path(&rel_path)
-                || !is_ignored(&rel_path, default_ignores, user_ignores))
+                || !is_ignored(&rel_path, default_ignores, &[]))
         {
             out.push((rel_path, entry.into_path()));
         }
@@ -1904,20 +2063,19 @@ fn list_extra_secret_files(
 
 fn list_matching_repo_files(
     root: &Path,
+    all_repo_files: Option<&[String]>,
     default_ignores: &[&str],
     user_ignores: &[String],
     pred: impl Fn(&str) -> bool,
 ) -> Vec<(String, PathBuf)> {
-    if let Some(git_files) = git::list_non_ignored_files(root) {
-        let mut seen = HashSet::with_capacity(git_files.len());
+    if let Some(git_files) = all_repo_files {
         return git_files
-            .into_iter()
-            .filter(|rel| seen.insert(rel.clone()))
+            .iter()
             .filter(|rel| !is_ignored(rel, default_ignores, user_ignores))
             .filter(|rel| pred(rel))
             .filter_map(|rel| {
-                let abs = root.join(&rel);
-                abs.is_file().then_some((rel, abs))
+                let abs = root.join(rel);
+                abs.is_file().then_some((rel.clone(), abs))
             })
             .collect();
     }
@@ -1941,68 +2099,6 @@ fn list_matching_repo_files(
         };
         let rel_path = normalize_rel(rel);
         if pred(&rel_path) {
-            out.push((rel_path, entry.into_path()));
-        }
-    }
-    out
-}
-
-fn list_exposure_files(
-    root: &Path,
-    default_ignores: &[&str],
-    user_ignores: &[String],
-) -> Vec<(String, PathBuf)> {
-    list_matching_repo_files(root, default_ignores, user_ignores, |rel| {
-        exposure::is_exposure_scan_path(rel)
-    })
-}
-
-fn list_manifest_files(
-    root: &Path,
-    default_ignores: &[&str],
-    user_ignores: &[String],
-) -> Vec<(String, PathBuf)> {
-    list_matching_repo_files(root, default_ignores, user_ignores, deps::is_manifest_path)
-}
-
-fn list_ci_and_container_files(
-    root: &Path,
-    default_ignores: &[&str],
-    user_ignores: &[String],
-) -> Vec<(String, PathBuf)> {
-    if let Some(git_files) = git::list_non_ignored_files(root) {
-        let mut seen = HashSet::with_capacity(git_files.len());
-        return git_files
-            .into_iter()
-            .filter(|rel| seen.insert(rel.clone()))
-            .filter(|rel| !is_ignored(rel, default_ignores, user_ignores))
-            .filter(|rel| ci_sec::is_ci_or_container_path(rel))
-            .filter_map(|rel| {
-                let abs = root.join(&rel);
-                abs.is_file().then_some((rel, abs))
-            })
-            .collect();
-    }
-
-    let mut out = Vec::new();
-    let walker = WalkDir::new(root).into_iter().filter_entry(|entry| {
-        if entry.depth() == 0 {
-            return true;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root) else {
-            return false;
-        };
-        !is_ignored(&normalize_rel(rel), default_ignores, user_ignores)
-    });
-    for entry in walker.flatten() {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root) else {
-            continue;
-        };
-        let rel_path = normalize_rel(rel);
-        if ci_sec::is_ci_or_container_path(&rel_path) {
             out.push((rel_path, entry.into_path()));
         }
     }
@@ -2054,72 +2150,47 @@ fn is_generated_source(rel_path: &str, content: &str) -> bool {
 
 fn list_reference_only_files(
     root: &Path,
+    all_repo_files: Option<&[String]>,
     default_ignores: &[&str],
     user_ignores: &[String],
 ) -> Vec<PathBuf> {
     const REF_EXTS: &[&str] = &["mdx", "rst", "vue", "svelte", "astro", "tftpl", "tfvars"];
-    let matches_ext = |p: &Path| {
-        p.extension()
+    list_matching_repo_files(root, all_repo_files, default_ignores, user_ignores, |rel| {
+        Path::new(rel)
+            .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|ext| REF_EXTS.iter().any(|&r| ext.eq_ignore_ascii_case(r)))
-    };
-
-    if let Some(git_files) = git::list_non_ignored_files(root) {
-        return git_files
-            .into_iter()
-            .filter(|rel| !is_ignored(rel, default_ignores, user_ignores))
-            .filter(|rel| matches_ext(Path::new(rel)))
-            .map(|rel| root.join(rel))
-            .filter(|abs| abs.is_file())
-            .collect();
-    }
-
-    let mut out = Vec::new();
-    let walker = WalkDir::new(root).into_iter().filter_entry(|entry| {
-        if entry.depth() == 0 {
-            return true;
-        }
-        let Ok(rel) = entry.path().strip_prefix(root) else {
-            return false;
-        };
-        !is_ignored(&normalize_rel(rel), default_ignores, user_ignores)
-    });
-    for entry in walker.flatten() {
-        if entry.file_type().is_file() && matches_ext(entry.path()) {
-            out.push(entry.into_path());
-        }
-    }
-    out
+    })
+    .into_iter()
+    .map(|(_, abs)| abs)
+    .collect()
 }
 
 fn walk_repo_files<'a>(
     root: &Path,
+    all_repo_files: Option<&[String]>,
     default_ignores: &[&str],
     user_ignores: &[String],
     registry: &'a LanguageRegistry,
 ) -> Vec<RepoFile<'a>> {
     let mut files = Vec::new();
 
-    // Fast path inside git repos: respect .gitignore, nested .gitignores, and exclude worktrees/build artifacts.
-    if let Some(git_files) = git::list_non_ignored_files(root) {
-        let mut seen = HashSet::with_capacity(git_files.len());
+    // Fast path inside git repos: reuse the single `git ls-files` inventory.
+    if let Some(git_files) = all_repo_files {
         for rel_path in git_files {
-            if !seen.insert(rel_path.clone()) {
+            if is_ignored(rel_path, default_ignores, user_ignores) {
                 continue;
             }
-            if is_ignored(&rel_path, default_ignores, user_ignores) {
-                continue;
-            }
-            let Some(lang) = registry.for_path(Path::new(&rel_path)) else {
+            let Some(lang) = registry.for_path(Path::new(rel_path)) else {
                 continue;
             };
-            let abs_path = root.join(&rel_path);
+            let abs_path = root.join(rel_path);
             if !abs_path.is_file() {
                 continue;
             }
-            let is_test = lang.is_test_file(&rel_path);
+            let is_test = lang.is_test_file(rel_path);
             files.push(RepoFile {
-                rel_path,
+                rel_path: rel_path.clone(),
                 abs_path,
                 lang,
                 is_test,
@@ -2164,7 +2235,7 @@ fn walk_repo_files<'a>(
 fn scope_changes(
     root: &Path,
     git_root: &Path,
-    raw: Vec<FileChange>,
+    raw: &[FileChange],
     default_ignores: &[&str],
     user_ignores: &[String],
 ) -> Vec<ScopedChange> {
@@ -2202,7 +2273,7 @@ fn scope_changes(
             rel_path,
             git_path,
             old_git_path,
-            status: ch.status,
+            status: ch.status.clone(),
         });
     }
     out

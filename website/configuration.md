@@ -72,7 +72,7 @@ Rules can be keyed by either rule code (`HAWK011`, `HAWK012`, `HAWK013`) or chec
 allow = ["git-force-with-lease", "supabase-db-reset"]
 ```
 
-`hawk hook-pretool` reads `[pretool].allow` from `.hawk.toml` so teams can opt out specific destructive-command rules (or `"all"`) without disabling the rest of the pre-tool guard. Supported pre-tool rule IDs:
+`hawk hook-pretool` reads `[pretool].allow` from the repository's `.hawk.toml` (walking up to the git root) so teams can opt out specific destructive-command rules (or `"all"`) without disabling the rest of the pre-tool guard. Inside a git repository, only entries already committed in `HEAD` and still present in the working tree take effect, so an agent cannot self-allow a destructive command in the same turn. Supported pre-tool rule IDs:
 
 - `recursive-delete`
 - `git-reset-hard`

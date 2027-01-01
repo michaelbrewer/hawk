@@ -25,73 +25,40 @@ fn is_skipped_project_dir(name: &str) -> bool {
     )
 }
 
-fn dir_looks_like_supabase(dir: &Path) -> bool {
-    if dir.join("supabase").join("config.toml").is_file()
-        || dir.join("supabase").join("migrations").is_dir()
-    {
-        return true;
-    }
-    fs::read_to_string(dir.join("package.json"))
-        .ok()
-        .is_some_and(|s| s.contains("@supabase/"))
+/// Detected Supabase project metadata gathered in a single bounded workspace scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SupabaseContext {
+    pub is_supabase: bool,
+    pub exposed_schemas: Vec<String>,
 }
 
-/// Detect Supabase usage at the repo root or in monorepo sub-projects (bounded depth 3).
-pub fn repo_looks_like_supabase(root: &Path) -> bool {
-    if dir_looks_like_supabase(root) {
-        return true;
-    }
-    let mut visited = 0usize;
-    let walker = WalkDir::new(root)
-        .max_depth(3)
-        .into_iter()
-        .filter_entry(|entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            entry.file_type().is_dir()
-                && !is_skipped_project_dir(&entry.file_name().to_string_lossy())
-        });
-
-    for entry in walker.flatten() {
-        if entry.depth() == 0 {
-            continue;
-        }
-        visited += 1;
-        if visited > 256 {
-            break;
-        }
-        if dir_looks_like_supabase(entry.path()) {
-            return true;
-        }
-    }
-    false
+fn dir_has_supabase_markers(dir: &Path) -> bool {
+    dir.join("supabase").join("migrations").is_dir()
+        || fs::read_to_string(dir.join("package.json"))
+            .ok()
+            .is_some_and(|s| s.contains("@supabase/"))
 }
 
-fn parse_supabase_config_schemas(config_path: &Path) -> Option<Vec<String>> {
-    let raw = fs::read_to_string(config_path).ok()?;
-    let value = toml::from_str::<toml::Value>(&raw).ok()?;
-    let arr = value.get("api")?.get("schemas")?.as_array()?;
-    let mut schemas = Vec::new();
-    for item in arr {
-        if let Some(s) = item.as_str() {
-            let lower = s.trim().to_ascii_lowercase();
-            if !lower.is_empty() && !schemas.contains(&lower) {
-                schemas.push(lower);
-            }
+/// Detect Supabase usage and PostgREST-exposed schemas (`[api].schemas`) at the repo root
+/// or in monorepo sub-projects in a single bounded walk (max depth 3, max 256 dirs).
+pub fn detect_supabase_context(root: &Path) -> SupabaseContext {
+    let mut is_supabase = false;
+    let mut exposed_schemas = Vec::new();
+
+    let root_config = root.join("supabase").join("config.toml");
+    if root_config.is_file() {
+        is_supabase = true;
+        if let Some(schemas) = parse_supabase_config_schemas(&root_config) {
+            return SupabaseContext {
+                is_supabase: true,
+                exposed_schemas: schemas,
+            };
         }
     }
-    (!schemas.is_empty()).then_some(schemas)
-}
-
-/// Return PostgREST-exposed schema names declared in `supabase/config.toml` (`[api].schemas`),
-/// defaulting to `["public"]` when absent or unspecified.
-pub fn supabase_exposed_schemas(root: &Path) -> Vec<String> {
-    if let Some(schemas) = parse_supabase_config_schemas(&root.join("supabase").join("config.toml"))
-    {
-        return schemas;
+    if !is_supabase && dir_has_supabase_markers(root) {
+        is_supabase = true;
     }
-    let mut found = Vec::new();
+
     let mut visited = 0usize;
     let walker = WalkDir::new(root)
         .max_depth(3)
@@ -113,21 +80,56 @@ pub fn supabase_exposed_schemas(root: &Path) -> Vec<String> {
         if visited > 256 {
             break;
         }
-        if let Some(schemas) =
-            parse_supabase_config_schemas(&entry.path().join("supabase").join("config.toml"))
-        {
-            for schema in schemas {
-                if !found.contains(&schema) {
-                    found.push(schema);
+        let dir = entry.path();
+        let config_path = dir.join("supabase").join("config.toml");
+        if config_path.is_file() {
+            is_supabase = true;
+            if let Some(schemas) = parse_supabase_config_schemas(&config_path) {
+                for schema in schemas {
+                    if !exposed_schemas.contains(&schema) {
+                        exposed_schemas.push(schema);
+                    }
                 }
+            }
+        } else if !is_supabase && dir_has_supabase_markers(dir) {
+            is_supabase = true;
+        }
+    }
+
+    if exposed_schemas.is_empty() {
+        exposed_schemas.push("public".to_string());
+    }
+    SupabaseContext {
+        is_supabase,
+        exposed_schemas,
+    }
+}
+
+/// Detect Supabase usage at the repo root or in monorepo sub-projects (bounded depth 3).
+pub fn repo_looks_like_supabase(root: &Path) -> bool {
+    detect_supabase_context(root).is_supabase
+}
+
+fn parse_supabase_config_schemas(config_path: &Path) -> Option<Vec<String>> {
+    let raw = fs::read_to_string(config_path).ok()?;
+    let value = toml::from_str::<toml::Value>(&raw).ok()?;
+    let arr = value.get("api")?.get("schemas")?.as_array()?;
+    let mut schemas = Vec::new();
+    for item in arr {
+        if let Some(s) = item.as_str() {
+            let lower = s.trim().to_ascii_lowercase();
+            if !lower.is_empty() && !schemas.contains(&lower) {
+                schemas.push(lower);
             }
         }
     }
-    if found.is_empty() {
-        vec!["public".to_string()]
-    } else {
-        found
-    }
+    (!schemas.is_empty()).then_some(schemas)
+}
+
+/// Return PostgREST-exposed schema names declared in `supabase/config.toml` (`[api].schemas`),
+/// defaulting to `["public"]` when absent or unspecified.
+pub fn supabase_exposed_schemas(root: &Path) -> Vec<String> {
+    detect_supabase_context(root).exposed_schemas
 }
 
 fn public_secret_env_regex() -> &'static Regex {
@@ -171,7 +173,7 @@ fn create_table_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?P<name>(?:"?[A-Za-z_][\w$]*"?\s*\.\s*)?"?[A-Za-z_][\w$]*"?)"#,
+            r#"(?is)^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?P<name>(?:"?[A-Za-z_][\w$]*"?\s*\.\s*)?"?[A-Za-z_][\w$]*"?)"#,
         )
         .expect("create table regex must compile")
     })
@@ -344,43 +346,11 @@ pub fn is_sql_path(rel_path: &str) -> bool {
     rel_path.to_ascii_lowercase().ends_with(".sql")
 }
 
-fn is_test_like_path(rel_path: &str) -> bool {
-    let p = rel_path.replace('\\', "/").to_ascii_lowercase();
-    let p = p.trim_start_matches("./");
-    let base = p.rsplit('/').next().unwrap_or(p);
-    let stem = base.rsplit_once('.').map_or(base, |(s, _)| s);
-    if p.contains(".test.")
-        || p.contains(".spec.")
-        || p.contains(".stories.")
-        || stem.ends_with("_test")
-        || base.starts_with("test_")
-    {
-        return true;
-    }
-    p.rsplit_once('/').is_some_and(|(parent, _)| {
-        parent.split('/').any(|seg| {
-            matches!(
-                seg,
-                "__tests__"
-                    | "tests"
-                    | "test"
-                    | "fixtures"
-                    | "fixture"
-                    | "testdata"
-                    | "e2e"
-                    | "playwright"
-                    | "cypress"
-                    | "stories"
-            )
-        })
-    })
-}
-
 fn is_supabase_migration_sql(rel_path: &str) -> bool {
     let p = rel_path.replace('\\', "/").to_ascii_lowercase();
     let p = p.trim_start_matches("./");
     p.ends_with(".sql")
-        && !is_test_like_path(p)
+        && !crate::secrets::is_test_fixture_path(p)
         && (p.starts_with("supabase/migrations/") || p.contains("/supabase/migrations/"))
 }
 
@@ -388,7 +358,7 @@ fn is_orm_migration_sql(rel_path: &str) -> bool {
     let p = rel_path.replace('\\', "/").to_ascii_lowercase();
     let p = p.trim_start_matches("./");
     p.ends_with(".sql")
-        && !is_test_like_path(p)
+        && !crate::secrets::is_test_fixture_path(p)
         && (p.starts_with("prisma/migrations/")
             || p.contains("/prisma/migrations/")
             || p.starts_with("drizzle/")
@@ -519,7 +489,7 @@ pub fn scan_exposure_with_schemas(
     let mut findings = Vec::new();
     let lower_path = rel_path.replace('\\', "/").to_ascii_lowercase();
     let trimmed_path = lower_path.trim_start_matches("./");
-    let test_path = is_test_like_path(trimmed_path);
+    let test_path = crate::secrets::is_test_fixture_path(trimmed_path);
     let example_path = trimmed_path.contains("/example/")
         || trimmed_path.contains("/examples/")
         || trimmed_path.starts_with("examples/");
@@ -616,74 +586,9 @@ fn any_raw_line_ignored(raw_lines: &[&str], first_line: usize, last_line: usize)
     })
 }
 
-fn strip_c_comments(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0;
-    let mut quote: Option<u8> = None;
-    let mut in_block = false;
-
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_block {
-            if b == b'*' && bytes.get(i + 1) == Some(&b'/') {
-                in_block = false;
-                out.push_str("  ");
-                i += 2;
-            } else if b == b'\n' {
-                out.push('\n');
-                i += 1;
-            } else {
-                let ch = input[i..].chars().next().unwrap();
-                out.push(' ');
-                i += ch.len_utf8();
-            }
-            continue;
-        }
-        if let Some(q) = quote {
-            if b == b'\\' && i + 1 < bytes.len() {
-                out.push('\\');
-                let ch = input[i + 1..].chars().next().unwrap();
-                out.push(ch);
-                i += 1 + ch.len_utf8();
-                continue;
-            }
-            if b == q {
-                quote = None;
-            }
-            let ch = input[i..].chars().next().unwrap();
-            out.push(ch);
-            i += ch.len_utf8();
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                let ch = input[i..].chars().next().unwrap();
-                out.push(' ');
-                i += ch.len_utf8();
-            }
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            in_block = true;
-            out.push_str("  ");
-            i += 2;
-            continue;
-        }
-        if b == b'"' || b == b'\'' {
-            quote = Some(b);
-        }
-        let ch = input[i..].chars().next().unwrap();
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-
-    out
-}
-
 fn scan_firebase_rules(rel_path: &str, content: &str) -> Vec<Finding> {
     let raw_lines: Vec<&str> = content.lines().collect();
-    let cleaned = strip_c_comments(content);
+    let cleaned = crate::parse::strip_comments(content, crate::lang::CommentStyle::CStyle);
     let mut findings = Vec::new();
 
     for caps in firebase_allow_regex().captures_iter(&cleaned) {
@@ -758,12 +663,31 @@ fn scan_firebase_rules(rel_path: &str, content: &str) -> Vec<Finding> {
     findings
 }
 
+fn match_dollar_quote_tag(bytes: &[u8], pos: usize) -> Option<&[u8]> {
+    if bytes.get(pos) != Some(&b'$') {
+        return None;
+    }
+    let next = *bytes.get(pos + 1)?;
+    if next == b'$' {
+        return Some(&bytes[pos..pos + 2]);
+    }
+    if !(next.is_ascii_alphabetic() || next == b'_') {
+        return None;
+    }
+    let mut j = pos + 2;
+    while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+        j += 1;
+    }
+    (bytes.get(j) == Some(&b'$')).then_some(&bytes[pos..=j])
+}
+
 fn strip_sql_comments(sql: &str) -> String {
     let bytes = sql.as_bytes();
     let mut out = String::with_capacity(sql.len());
     let mut i = 0;
     let mut in_single = false;
     let mut in_double = false;
+    let mut dollar_tag: Option<&[u8]> = None;
     let mut block_depth: usize = 0;
 
     while i < bytes.len() {
@@ -785,6 +709,18 @@ fn strip_sql_comments(sql: &str) -> String {
                 out.push(' ');
                 i += ch.len_utf8();
             }
+            continue;
+        }
+        if let Some(tag) = dollar_tag {
+            if bytes[i..].starts_with(tag) {
+                out.push_str(&sql[i..i + tag.len()]);
+                i += tag.len();
+                dollar_tag = None;
+                continue;
+            }
+            let ch = sql[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
             continue;
         }
         if in_single {
@@ -829,6 +765,14 @@ fn strip_sql_comments(sql: &str) -> String {
             i += 2;
             continue;
         }
+        if b == b'$'
+            && let Some(tag) = match_dollar_quote_tag(bytes, i)
+        {
+            out.push_str(&sql[i..i + tag.len()]);
+            i += tag.len();
+            dollar_tag = Some(tag);
+            continue;
+        }
         if b == b'\'' {
             in_single = true;
         } else if b == b'"' {
@@ -862,12 +806,22 @@ fn split_sql_statements(cleaned: &str) -> Vec<(&str, usize, usize)> {
     let mut line = 1usize;
     let mut in_single = false;
     let mut in_double = false;
+    let mut dollar_tag: Option<&[u8]> = None;
     let mut i = 0;
 
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'\n' {
             line += 1;
+            i += 1;
+            continue;
+        }
+        if let Some(tag) = dollar_tag {
+            if bytes[i..].starts_with(tag) {
+                i += tag.len();
+                dollar_tag = None;
+                continue;
+            }
             i += 1;
             continue;
         }
@@ -891,6 +845,13 @@ fn split_sql_statements(cleaned: &str) -> Vec<(&str, usize, usize)> {
                 in_double = false;
             }
             i += 1;
+            continue;
+        }
+        if b == b'$'
+            && let Some(tag) = match_dollar_quote_tag(bytes, i)
+        {
+            i += tag.len();
+            dollar_tag = Some(tag);
             continue;
         }
         match b {
@@ -1333,6 +1294,14 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
             "[api]\nschemas = [\"public\", \"custom_api\"]\n",
         )
         .unwrap();
+        let ctx = detect_supabase_context(&base);
+        assert_eq!(
+            ctx,
+            SupabaseContext {
+                is_supabase: true,
+                exposed_schemas: vec!["public".to_string(), "custom_api".to_string()],
+            }
+        );
         let schemas = supabase_exposed_schemas(&base);
         assert_eq!(schemas, vec!["public", "custom_api"]);
 
@@ -1410,6 +1379,42 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
             fs_findings[0].fix.contains("request.auth != null"),
             "fix: {}",
             fs_findings[0].fix
+        );
+    }
+
+    #[test]
+    fn sql_rls_handles_dollar_quoted_blocks_and_anchors_create_table() {
+        let dollar_sql = [
+            "DO $$ BEGIN RAISE NOTICE 'it''s ready'; END $$;",
+            "CREATE TABLE public.orders (id int);",
+            "SELECT $$it's ready;$$;",
+            "CREATE FUNCTION demo() RETURNS void AS $fn$ SELECT 'don''t break'; $fn$ LANGUAGE sql;",
+            "CREATE TABLE public.items (id int);",
+        ]
+        .join("\n");
+        let findings = scan_exposure("supabase/migrations/020.sql", &dollar_sql, true);
+        let syms: Vec<_> = findings
+            .iter()
+            .map(|f| (f.symbol.as_deref().unwrap_or(""), f.line.unwrap_or(0)))
+            .collect();
+        assert_eq!(
+            syms,
+            vec![
+                ("table-without-rls:public.orders", 2),
+                ("table-without-rls:public.items", 5),
+            ],
+            "dollar-quoted SQL findings: {findings:?}"
+        );
+
+        let policy_and_comment = [
+            r#"CREATE POLICY "users can create table rows" ON public.items FOR SELECT USING (true);"#,
+            "COMMENT ON TABLE public.items IS 'Create table summary';",
+        ]
+        .join("\n");
+        let fp_findings = scan_exposure("supabase/migrations/021.sql", &policy_and_comment, true);
+        assert!(
+            fp_findings.is_empty(),
+            "policy/comment text must not trigger table-without-rls: {fp_findings:?}"
         );
     }
 }

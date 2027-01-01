@@ -5,8 +5,8 @@ use hawk::hooks::{self, HookTarget};
 use hawk::lang::LanguageRegistry;
 use hawk::report::{CheckReport, Severity};
 use hawk::{
-    dashboard, destructive, fix, issues, load_config_and_registry, lsp, mcp, plugins, policy,
-    run_with_policy, sarif, wizard,
+    dashboard, destructive, fix, git, issues, load_config_and_registry, lsp, mcp, plugins, policy,
+    run_with_policy, sarif, tamper, wizard,
 };
 use std::fs;
 use std::io::{self, Read};
@@ -686,41 +686,60 @@ fn main() -> ExitCode {
         Commands::HookPretool { agent, path } => {
             let mut stdin_buf = String::new();
             let _ = io::stdin().read_to_string(&mut stdin_buf);
-            let fallback_cwd = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            let effective_cwd = destructive::cwd_from_hook_payload(&stdin_buf)
-                .unwrap_or_else(|| fallback_cwd.clone());
-            let cfg = Config::load(&effective_cwd.join(".hawk.toml")).unwrap_or_default();
-            if let Some(command) = destructive::command_from_hook_payload(&stdin_buf)
-                && let Some(hit) = destructive::classify_command_with_allow(
-                    &command,
-                    Some(&effective_cwd),
-                    &cfg.pretool.allow,
-                )
-            {
-                println!("{}", hooks::format_destructive_decision(agent, &hit.reason));
-                return ExitCode::SUCCESS;
+            if let Some(command) = destructive::command_from_hook_payload(&stdin_buf) {
+                let fallback_cwd = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let effective_cwd =
+                    destructive::cwd_from_hook_payload(&stdin_buf).unwrap_or(fallback_cwd);
+                if let Some(first_hit) =
+                    destructive::classify_command(&command, Some(&effective_cwd))
+                {
+                    let allow = effective_pretool_allow(&effective_cwd);
+                    let final_hit = if allow.is_empty() {
+                        Some(first_hit)
+                    } else {
+                        destructive::classify_command_with_allow(
+                            &command,
+                            Some(&effective_cwd),
+                            &allow,
+                        )
+                    };
+                    if let Some(hit) = final_hit {
+                        println!("{}", hooks::format_destructive_decision(agent, &hit.reason));
+                        return ExitCode::SUCCESS;
+                    }
+                }
+                if agent == hooks::StopAgent::Grok
+                    && destructive::command_invokes_git_subcommand(&command, &["commit", "push"])
+                {
+                    // Scan the working tree, not only the index, so `git commit -am` cannot
+                    // bypass unstaged production changes.
+                    let report = run_hook_check(&stdin_buf, path, false);
+                    println!(
+                        "{}",
+                        hooks::format_grok_pretool_response(&stdin_buf, report.as_ref())
+                    );
+                    return ExitCode::SUCCESS;
+                }
             }
-            let report = if agent == hooks::StopAgent::Grok
-                && hooks::grok_pretool_is_git_commit(&stdin_buf)
-            {
-                // Scan the working tree, not only the index, so `git commit -am` cannot
-                // bypass unstaged production changes.
-                run_hook_check(&stdin_buf, path, false)
-            } else {
-                None
-            };
-            println!(
-                "{}",
-                hooks::format_pretool_response_with_allow(
-                    agent,
-                    &stdin_buf,
-                    report.as_ref(),
-                    Some(&fallback_cwd),
-                    &cfg.pretool.allow,
-                )
-            );
+            println!("{{}}");
             ExitCode::SUCCESS
         }
+    }
+}
+
+/// Resolve `[pretool].allow` from `.hawk.toml` (walking up to repo root), intersecting
+/// against `HEAD` inside git repos so uncommitted edits cannot bypass pre-tool guards.
+fn effective_pretool_allow(effective_cwd: &Path) -> Vec<String> {
+    let cfg = tamper::load_current_config(effective_cwd, None, false).unwrap_or_default();
+    if cfg.pretool.allow.is_empty() {
+        return Vec::new();
+    }
+    if git::repo_root(effective_cwd).is_none() {
+        return cfg.pretool.allow;
+    }
+    match tamper::load_base_snapshot(effective_cwd, "HEAD", false, &cfg) {
+        Some(base) => tamper::enforcement_config(&base.config, &cfg).pretool.allow,
+        None => Vec::new(),
     }
 }
 
@@ -880,5 +899,99 @@ fn print_human(
         println!("   Problem: {}", f.message);
         println!("   Fix:     {}", f.fix);
         println!();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "hawk_main_{label}_{}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .status()
+            .expect("git must be installed");
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    #[test]
+    fn effective_pretool_allow_blocks_uncommitted_and_unborn_edits_and_walks_monorepo() {
+        // Non-git directory honors local `.hawk.toml` as-is.
+        let non_git = TempDir::new("pretool_nongit");
+        fs::write(
+            non_git.0.join(".hawk.toml"),
+            "[pretool]\nallow = [\"git-force-with-lease\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            effective_pretool_allow(&non_git.0),
+            vec!["git-force-with-lease".to_string()]
+        );
+
+        // Unborn git repo (no commits yet) must ignore uncommitted `[pretool].allow`.
+        let repo = TempDir::new("pretool_git");
+        run_git(&repo.0, &["init", "-q"]);
+        run_git(&repo.0, &["config", "user.email", "test@hawk.dev"]);
+        run_git(&repo.0, &["config", "user.name", "Hawk Test"]);
+        fs::write(
+            repo.0.join(".hawk.toml"),
+            "[pretool]\nallow = [\"git-force-with-lease\"]\n",
+        )
+        .unwrap();
+        assert!(effective_pretool_allow(&repo.0).is_empty());
+
+        // Once committed, both repo root and monorepo subfolders honor committed allow,
+        // while newly added uncommitted entries are stripped.
+        run_git(&repo.0, &["add", "-A"]);
+        run_git(
+            &repo.0,
+            &["-c", "commit.gpgsign=false", "commit", "-q", "-m", "base"],
+        );
+        let sub = repo.0.join("apps/web");
+        fs::create_dir_all(&sub).unwrap();
+        assert_eq!(
+            effective_pretool_allow(&repo.0),
+            vec!["git-force-with-lease".to_string()]
+        );
+        assert_eq!(
+            effective_pretool_allow(&sub),
+            vec!["git-force-with-lease".to_string()]
+        );
+
+        fs::write(
+            repo.0.join(".hawk.toml"),
+            "[pretool]\nallow = [\"git-force-with-lease\", \"git-reset-hard\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            effective_pretool_allow(&repo.0),
+            vec!["git-force-with-lease".to_string()]
+        );
+        assert_eq!(
+            effective_pretool_allow(&sub),
+            vec!["git-force-with-lease".to_string()]
+        );
     }
 }

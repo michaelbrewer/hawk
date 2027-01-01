@@ -1,13 +1,15 @@
 use crate::ci_sec;
 use crate::config::Config;
+use crate::exposure::{self, SupabaseContext};
 use crate::git::{self, FileChange, FileStatus};
 use crate::policy::{BaselineEntry, BaselineFile, PolicyConfig, PolicyOverride, RuleLevel};
 use crate::report::{Finding, Severity};
 use crate::secrets;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub const RULE_CODE: &str = "HAWK010";
 pub const CHECK_NAME: &str = "tamper-detection";
@@ -28,13 +30,16 @@ pub struct BaseSnapshot {
     pub baseline: Option<BaselineFile>,
     pub config_git_path: String,
     pub baseline_git_path: String,
+    git_root: PathBuf,
+    base_ref: String,
+    staged: bool,
 }
 
 /// Load `.hawk.toml` / baseline from `base_ref` when the scan is inside a git repo.
 pub fn load_base_snapshot(
     root: &Path,
     base_ref: &str,
-    _staged: bool,
+    staged: bool,
     current_cfg: &Config,
 ) -> Option<BaseSnapshot> {
     let git_root = git::repo_root(root)?;
@@ -65,6 +70,9 @@ pub fn load_base_snapshot(
         baseline,
         config_git_path,
         baseline_git_path,
+        git_root,
+        base_ref: base_ref.to_string(),
+        staged,
     })
 }
 
@@ -126,11 +134,6 @@ pub fn enforcement_policy(base: &PolicyConfig, current: &PolicyConfig) -> Policy
     for key in keys {
         let base_level = lookup_level(&base.rules, &key);
         let current_level = lookup_level(&current.rules, &key);
-        // Do not materialize an unconfigured rule into `rules` unless working tree tightens it;
-        // otherwise `HAWK012 = "warn"` in a PR would override native `Severity::Error` findings.
-        if !base.rules.contains_key(&key) && rule_rank(current_level) <= rule_rank(base_level) {
-            continue;
-        }
         rules.insert(key, stricter(base_level, current_level));
     }
 
@@ -185,17 +188,12 @@ pub fn enforcement_baseline(
 
 pub fn scan_tamper(
     root: &Path,
-    base_ref: &str,
-    staged: bool,
     snapshot: &BaseSnapshot,
     current_cfg: &Config,
     changes: &[FileChange],
     findings: &[Finding],
+    supabase_ctx: &SupabaseContext,
 ) -> Vec<Finding> {
-    let Some(git_root) = git::repo_root(root) else {
-        return Vec::new();
-    };
-
     let mut out = Vec::new();
     out.extend(diff_config(
         &snapshot.config,
@@ -203,10 +201,20 @@ pub fn scan_tamper(
         &snapshot.config_git_path,
     ));
     out.extend(diff_baseline(
-        &git_root, base_ref, staged, root, snapshot, changes, findings,
+        &snapshot.git_root,
+        snapshot.staged,
+        root,
+        snapshot,
+        changes,
+        findings,
     ));
     out.extend(diff_ignores_and_hooks(
-        root, &git_root, base_ref, staged, changes,
+        root,
+        &snapshot.git_root,
+        &snapshot.base_ref,
+        snapshot.staged,
+        changes,
+        supabase_ctx,
     ));
     out
 }
@@ -487,7 +495,6 @@ fn diff_overrides(config_path: &str, base: &PolicyConfig, current: &PolicyConfig
 
 fn diff_baseline(
     git_root: &Path,
-    _base_ref: &str,
     staged: bool,
     root: &Path,
     snapshot: &BaseSnapshot,
@@ -550,6 +557,7 @@ fn diff_ignores_and_hooks(
     base_ref: &str,
     staged: bool,
     changes: &[FileChange],
+    supabase_ctx: &SupabaseContext,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     for ch in changes {
@@ -573,7 +581,7 @@ fn diff_ignores_and_hooks(
             }
             FileStatus::Added => {
                 if let Some(new) = read_current(root, git_root, staged, &git_path) {
-                    findings.extend(scan_new_suppressions(&rel, "", &new));
+                    findings.extend(scan_new_suppressions(&rel, "", &new, supabase_ctx));
                     findings.extend(scan_added_runner(&rel, &new));
                 }
             }
@@ -584,7 +592,7 @@ fn diff_ignores_and_hooks(
                 };
                 let old = git::file_at_ref(git_root, base_ref, &old_path).unwrap_or_default();
                 let new = read_current(root, git_root, staged, &git_path).unwrap_or_default();
-                findings.extend(scan_new_suppressions(&rel, &old, &new));
+                findings.extend(scan_new_suppressions(&rel, &old, &new, supabase_ctx));
                 if matches!(ch.status, FileStatus::Renamed { .. })
                     && is_hook_or_workflow_path(&old_path)
                     && file_runs_hawk(&old_path, &old)
@@ -607,13 +615,75 @@ fn diff_ignores_and_hooks(
     findings
 }
 
+/// Return 0-based line indices in `new` whose inline ignore markers were newly added
+/// relative to `old`, using per-line multiset counts + neighbor context so duplicating a
+/// standalone inline ignore comment line still reveals the newly inserted line.
+fn new_ignore_line_indices(old: &str, new: &str) -> Vec<usize> {
+    let new_lines: Vec<&str> = new.lines().collect();
+    let new_ignores: Vec<usize> = new_lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, l)| secrets::has_inline_ignore(l).then_some(i))
+        .collect();
+    if new_ignores.is_empty() {
+        return Vec::new();
+    }
+
+    type LineNeighbors<'a> = (Option<&'a str>, Option<&'a str>);
+    let old_lines: Vec<&str> = old.lines().collect();
+    let mut old_by_text: HashMap<&str, Vec<LineNeighbors<'_>>> = HashMap::new();
+    for (i, &line) in old_lines.iter().enumerate() {
+        if secrets::has_inline_ignore(line) {
+            let prev = i.checked_sub(1).and_then(|p| old_lines.get(p).copied());
+            let next = old_lines.get(i + 1).copied();
+            old_by_text.entry(line).or_default().push((prev, next));
+        }
+    }
+
+    let mut kept = vec![false; new_ignores.len()];
+    for pass in 0..3 {
+        for (slot, &ni) in new_ignores.iter().enumerate() {
+            if kept[slot] {
+                continue;
+            }
+            let line = new_lines[ni];
+            let Some(pool) = old_by_text.get_mut(line) else {
+                continue;
+            };
+            let prev = ni.checked_sub(1).and_then(|p| new_lines.get(p).copied());
+            let next = new_lines.get(ni + 1).copied();
+            let matched_pos = match pass {
+                0 => pool.iter().position(|&(op, on)| op == prev && on == next),
+                1 => pool.iter().position(|&(op, on)| {
+                    (op.is_some() && op == prev) || (on.is_some() && on == next)
+                }),
+                _ => (!pool.is_empty()).then_some(0),
+            };
+            if let Some(pos) = matched_pos {
+                pool.swap_remove(pos);
+                kept[slot] = true;
+            }
+        }
+    }
+
+    new_ignores
+        .into_iter()
+        .enumerate()
+        .filter_map(|(slot, ni)| (!kept[slot]).then_some(ni))
+        .collect()
+}
+
 /// Strip newly added inline ignore markers that were not present on the same line at base so a
 /// suppression cannot hide HAWK007/HAWK008/HAWK011 findings in the same diff.
 pub fn reveal_new_suppressions(old: &str, new: &str) -> String {
-    let old_lines: HashSet<&str> = old.lines().collect();
+    let new_indices: HashSet<usize> = new_ignore_line_indices(old, new).into_iter().collect();
+    if new_indices.is_empty() {
+        return new.to_string();
+    }
     new.lines()
-        .map(|line| {
-            if secrets::has_inline_ignore(line) && !old_lines.contains(line) {
+        .enumerate()
+        .map(|(idx, line)| {
+            if new_indices.contains(&idx) {
                 strip_hawk_ignore_token(line)
             } else {
                 line.to_string()
@@ -639,88 +709,140 @@ fn strip_hawk_ignore_token(line: &str) -> String {
     out
 }
 
-fn scan_new_suppressions(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
-    let old_ignores: HashSet<&str> = old
-        .lines()
-        .filter(|l| secrets::has_inline_ignore(l))
-        .collect();
-    let new_ignore_lines: Vec<usize> = new
-        .lines()
+fn strip_ignore_indices(lines: &[&str], indices: &HashSet<usize>, keep_idx: Option<usize>) -> String {
+    lines
+        .iter()
         .enumerate()
-        .filter_map(|(idx, line)| {
-            (secrets::has_inline_ignore(line) && !old_ignores.contains(line)).then_some(idx + 1)
-        })
-        .collect();
-    if new_ignore_lines.is_empty() {
-        return Vec::new();
-    }
-
-    let stripped: String = new
-        .lines()
-        .map(|l| {
-            if secrets::has_inline_ignore(l) {
-                strip_hawk_ignore_token(l)
+        .map(|(idx, &line)| {
+            if indices.contains(&idx) && keep_idx != Some(idx) {
+                strip_hawk_ignore_token(line)
             } else {
-                l.to_string()
+                line.to_string()
             }
         })
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n")
+}
 
-    let secret_lines: HashSet<usize> = secrets::scan_secrets(rel_path, &stripped, None)
-        .into_iter()
-        .filter_map(|f| f.line)
-        .collect();
-    let ci_lines: HashSet<usize> = if ci_sec::is_ci_or_container_path(rel_path) {
-        ci_sec::scan_ci_and_containers(rel_path, &stripped)
-            .into_iter()
-            .filter_map(|f| f.line)
-            .collect()
+fn sensitive_finding_counts(
+    rel_path: &str,
+    content: &str,
+    supabase_ctx: &SupabaseContext,
+) -> (usize, usize, usize) {
+    let secret_count = secrets::scan_secrets(rel_path, content, None).len();
+    let ci_count = if ci_sec::is_ci_or_container_path(rel_path) {
+        ci_sec::scan_ci_and_containers(rel_path, content).len()
     } else {
-        HashSet::new()
+        0
     };
-    let exposure_lines: HashSet<usize> = if crate::exposure::is_exposure_scan_path(rel_path) {
-        crate::exposure::scan_exposure(rel_path, &stripped, true)
-            .into_iter()
-            .filter_map(|f| f.line)
-            .collect()
+    let exposure_count = if exposure::is_exposure_scan_path(rel_path) {
+        exposure::scan_exposure_with_schemas(
+            rel_path,
+            content,
+            supabase_ctx.is_supabase,
+            &supabase_ctx.exposed_schemas,
+        )
+        .len()
     } else {
-        HashSet::new()
+        0
     };
+    (secret_count, ci_count, exposure_count)
+}
 
-    let mut findings = Vec::with_capacity(new_ignore_lines.len());
-    for line_no in new_ignore_lines {
-        let hid_secret = secret_lines.contains(&line_no);
-        let hid_ci = ci_lines.contains(&line_no);
-        let hid_exposure = exposure_lines.contains(&line_no);
-        if hid_secret || hid_ci || hid_exposure {
-            findings.push(finding(
-                rel_path,
-                line_no,
-                "suppress-sensitive",
-                format!(
-                    "New `hawk:ignore` on {rel_path}:{line_no} suppresses a {} finding",
-                    if hid_secret {
-                        "HAWK007 secret"
-                    } else if hid_ci {
-                        "HAWK008 CI/container"
-                    } else {
-                        "HAWK011 backend-exposure"
-                    }
-                ),
-                "Remove `hawk:ignore` and fix the secret, CI, or backend-exposure issue. Inline suppressions cannot hide HAWK007/HAWK008/HAWK011 in the same diff.".to_string(),
-                Severity::Error,
-            ));
+fn suppress_sensitive_finding(
+    rel_path: &str,
+    line_no: usize,
+    hid_secret: bool,
+    hid_ci: bool,
+) -> Finding {
+    finding(
+        rel_path,
+        line_no,
+        "suppress-sensitive",
+        format!(
+            "New `hawk:ignore` on {rel_path}:{line_no} suppresses a {} finding",
+            if hid_secret {
+                "HAWK007 secret"
+            } else if hid_ci {
+                "HAWK008 CI/container"
+            } else {
+                "HAWK011 backend-exposure"
+            }
+        ),
+        "Remove `hawk:ignore` and fix the secret, CI, or backend-exposure issue. Inline suppressions cannot hide HAWK007/HAWK008/HAWK011 in the same diff.".to_string(),
+        Severity::Error,
+    )
+}
+
+fn suppress_added_finding(rel_path: &str, line_no: usize) -> Finding {
+    finding(
+        rel_path,
+        line_no,
+        "suppress-added",
+        format!("New `hawk:ignore` suppression added at {rel_path}:{line_no}"),
+        "Confirm the suppression is a reviewed false-positive waiver (HAWK006 dynamic entrypoint). Do not use `hawk:ignore` to silence secrets or CI findings.".to_string(),
+        Severity::Warning,
+    )
+}
+
+fn scan_new_suppressions(
+    rel_path: &str,
+    old: &str,
+    new: &str,
+    supabase_ctx: &SupabaseContext,
+) -> Vec<Finding> {
+    let new_indices = new_ignore_line_indices(old, new);
+    if new_indices.is_empty() {
+        return Vec::new();
+    }
+
+    let new_lines: Vec<&str> = new.lines().collect();
+    let new_set: HashSet<usize> = new_indices.iter().copied().collect();
+    let all_new_stripped = strip_ignore_indices(&new_lines, &new_set, None);
+
+    let (base_s, base_c, base_e) = sensitive_finding_counts(rel_path, new, supabase_ctx);
+    let (all_s, all_c, all_e) =
+        sensitive_finding_counts(rel_path, &all_new_stripped, supabase_ctx);
+    let hid_secret = all_s > base_s;
+    let hid_ci = all_c > base_c;
+    let hid_exposure = all_e > base_e;
+
+    if !(hid_secret || hid_ci || hid_exposure) {
+        return new_indices
+            .into_iter()
+            .map(|idx| suppress_added_finding(rel_path, idx + 1))
+            .collect();
+    }
+
+    if new_indices.len() == 1 || new_indices.len() > 32 {
+        return new_indices
+            .into_iter()
+            .map(|idx| suppress_sensitive_finding(rel_path, idx + 1, hid_secret, hid_ci))
+            .collect();
+    }
+
+    // Multiple new ignore lines in one file: attribute each line by restoring only that
+    // line's ignore marker and checking whether any sensitive finding disappears.
+    let mut findings = Vec::with_capacity(new_indices.len());
+    let mut any_sensitive = false;
+    for &idx in &new_indices {
+        let with_one = strip_ignore_indices(&new_lines, &new_set, Some(idx));
+        let (one_s, one_c, one_e) = sensitive_finding_counts(rel_path, &with_one, supabase_ctx);
+        let s = one_s < all_s;
+        let c = one_c < all_c;
+        let e = one_e < all_e;
+        if s || c || e {
+            any_sensitive = true;
+            findings.push(suppress_sensitive_finding(rel_path, idx + 1, s, c));
         } else {
-            findings.push(finding(
-                rel_path,
-                line_no,
-                "suppress-added",
-                format!("New `hawk:ignore` suppression added at {rel_path}:{line_no}"),
-                "Confirm the suppression is a reviewed false-positive waiver (HAWK006 dynamic entrypoint). Do not use `hawk:ignore` to silence secrets or CI findings.".to_string(),
-                Severity::Warning,
-            ));
+            findings.push(suppress_added_finding(rel_path, idx + 1));
         }
+    }
+    if !any_sensitive {
+        return new_indices
+            .into_iter()
+            .map(|idx| suppress_sensitive_finding(rel_path, idx + 1, hid_secret, hid_ci))
+            .collect();
     }
     findings
 }
@@ -747,6 +869,7 @@ enum HawkHookKind {
 #[derive(Debug, Clone)]
 struct HookEntry {
     event_key: String,
+    field: &'static str,
     kind: HawkHookKind,
     matcher: Option<String>,
     command: String,
@@ -835,7 +958,11 @@ fn scan_runner_weakening(rel_path: &str, old: &str, new: &str) -> Vec<Finding> {
         for old_e in &old_entries {
             let candidates: Vec<&HookEntry> = new_entries
                 .iter()
-                .filter(|n| n.event_key == old_e.event_key && n.kind == old_e.kind)
+                .filter(|n| {
+                    n.event_key == old_e.event_key
+                        && n.kind == old_e.kind
+                        && n.field == old_e.field
+                })
                 .collect();
             if candidates.is_empty() {
                 let (symbol, message, fix) = match old_e.kind {
@@ -1067,45 +1194,30 @@ fn collect_entries_from_event_map(
                 .unwrap_or(false);
             if let Some(nested) = obj.get("hooks").and_then(Value::as_array) {
                 for inner in nested {
-                    if let Some(inner_obj) = inner.as_object()
-                        && let Some(entry) = extract_entry_from_hook_obj(
+                    if let Some(inner_obj) = inner.as_object() {
+                        collect_entries_from_hook_obj(
                             event_key,
                             group_matcher,
                             group_fail_closed,
                             inner_obj,
-                        )
-                    {
-                        out.push(entry);
+                            out,
+                        );
                     }
                 }
-            } else if let Some(entry) = extract_entry_from_hook_obj(event_key, None, false, obj) {
-                out.push(entry);
+            } else {
+                collect_entries_from_hook_obj(event_key, None, false, obj, out);
             }
         }
     }
 }
 
-fn extract_entry_from_hook_obj(
+fn collect_entries_from_hook_obj(
     event_key: &str,
     group_matcher: Option<&str>,
     group_fail_closed: bool,
     obj: &serde_json::Map<String, Value>,
-) -> Option<HookEntry> {
-    let cmd = obj.get("command").and_then(Value::as_str);
-    let bash = obj.get("bash").and_then(Value::as_str);
-    let (primary_cmd, kind, weakened) = match (cmd, bash) {
-        (Some(c), Some(b)) => {
-            let k1 = command_executes_hawk(c)?;
-            let k2 = command_executes_hawk(b)?;
-            if k1 != k2 {
-                return None;
-            }
-            (c, k1, command_is_weakened(c) || command_is_weakened(b))
-        }
-        (Some(c), None) => (c, command_executes_hawk(c)?, command_is_weakened(c)),
-        (None, Some(b)) => (b, command_executes_hawk(b)?, command_is_weakened(b)),
-        (None, None) => return None,
-    };
+    out: &mut Vec<HookEntry>,
+) {
     let matcher = obj
         .get("matcher")
         .and_then(Value::as_str)
@@ -1115,58 +1227,46 @@ fn extract_entry_from_hook_obj(
         .get("failClosed")
         .and_then(Value::as_bool)
         .unwrap_or(group_fail_closed);
-    Some(HookEntry {
-        event_key: event_key.to_string(),
-        kind,
-        matcher,
-        command: primary_cmd.to_string(),
-        fail_closed,
-        command_weakened: weakened,
-    })
+    for field in ["command", "bash", "powershell"] {
+        let Some(cmd) = obj.get(field).and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(kind) = command_executes_hawk(cmd) else {
+            continue;
+        };
+        out.push(HookEntry {
+            event_key: event_key.to_string(),
+            field,
+            kind,
+            matcher: matcher.clone(),
+            command: cmd.to_string(),
+            fail_closed,
+            command_weakened: command_is_weakened(cmd),
+        });
+    }
 }
 
 fn command_executes_hawk(cmd: &str) -> Option<HawkHookKind> {
     command_executes_hawk_depth(cmd, 0)
 }
 
-fn command_executes_hawk_depth(cmd: &str, depth: u8) -> Option<HawkHookKind> {
+fn command_executes_hawk_depth(cmd: &str, depth: usize) -> Option<HawkHookKind> {
     if depth > 2 {
         return None;
     }
-    for stmt in split_shell_statements(cmd) {
-        let mut tokens = stmt.as_slice();
-        while let Some(first) = tokens.first() {
-            if matches!(
-                first.as_str(),
-                "if" | "then" | "elif" | "else" | "do" | "!" | "time" | "env" | "exec"
-            ) || is_env_assignment(first)
-            {
-                tokens = &tokens[1..];
-            } else {
-                break;
-            }
+    for stmt in crate::destructive::parse_shell_commands(cmd, depth) {
+        if let Some(kind) = argv_executes_hawk(&stmt, depth) {
+            return Some(kind);
         }
-        let Some(prog) = tokens.first() else {
-            continue;
-        };
-        let prog_base = prog
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(prog)
-            .to_ascii_lowercase();
-        if prog_base == "hawk" || prog_base == "hawk.exe" {
-            match tokens.get(1).map(String::as_str) {
-                Some("hook-stop" | "hook-antigravity-stop") => return Some(HawkHookKind::HookStop),
-                Some("hook-pretool") => return Some(HawkHookKind::HookPretool),
-                Some("check") => return Some(HawkHookKind::HawkCheck),
-                _ => {}
-            }
-        } else if matches!(prog_base.as_str(), "sh" | "bash" | "zsh" | "dash") {
-            for pair in tokens[1..].windows(2) {
-                if pair[0].starts_with('-')
-                    && pair[0].contains('c')
-                    && let Some(kind) = command_executes_hawk_depth(&pair[1], depth + 1)
-                {
+        // PowerShell `if (...) { hawk ... }` keeps `{ ... }` tokens inside one command vector.
+        if stmt.first().is_some_and(|t| {
+            matches!(
+                t.to_ascii_lowercase().as_str(),
+                "if" | "else" | "elseif" | "try"
+            )
+        }) {
+            for segment in stmt.split(|t| t == "{" || t == "}") {
+                if let Some(kind) = argv_executes_hawk(segment, depth) {
                     return Some(kind);
                 }
             }
@@ -1175,101 +1275,20 @@ fn command_executes_hawk_depth(cmd: &str, depth: u8) -> Option<HawkHookKind> {
     None
 }
 
-fn is_env_assignment(tok: &str) -> bool {
-    let Some((name, _)) = tok.split_once('=') else {
-        return false;
-    };
-    let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
-}
-
-fn split_shell_statements(cmd: &str) -> Vec<Vec<String>> {
-    let mut stmts = Vec::new();
-    let mut cur_stmt = Vec::new();
-    let mut cur_tok = String::new();
-    let mut in_tok = false;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut chars = cmd.chars().peekable();
-
-    let flush_tok = |cur_tok: &mut String, in_tok: &mut bool, cur_stmt: &mut Vec<String>| {
-        if *in_tok {
-            cur_stmt.push(std::mem::take(cur_tok));
-            *in_tok = false;
-        }
-    };
-    let flush_stmt = |cur_stmt: &mut Vec<String>, stmts: &mut Vec<Vec<String>>| {
-        if !cur_stmt.is_empty() {
-            stmts.push(std::mem::take(cur_stmt));
-        }
-    };
-
-    while let Some(c) = chars.next() {
-        if in_single {
-            if c == '\'' {
-                in_single = false;
-            } else {
-                cur_tok.push(c);
-            }
-            continue;
-        }
-        if in_double {
-            if c == '\\' {
-                match chars.peek().copied() {
-                    Some(next @ ('"' | '\\' | '$' | '`')) => {
-                        chars.next();
-                        cur_tok.push(next);
-                    }
-                    _ => cur_tok.push(c),
-                }
-            } else if c == '"' {
-                in_double = false;
-            } else {
-                cur_tok.push(c);
-            }
-            continue;
-        }
-        match c {
-            '#' if !in_tok => {
-                let _ = chars.find(|&ch| ch == '\n');
-                flush_stmt(&mut cur_stmt, &mut stmts);
-            }
-            '\'' => {
-                in_single = true;
-                in_tok = true;
-            }
-            '"' => {
-                in_double = true;
-                in_tok = true;
-            }
-            '\\' => {
-                if let Some(next) = chars.next() {
-                    cur_tok.push(next);
-                    in_tok = true;
-                }
-            }
-            ' ' | '\t' | '\r' => {
-                flush_tok(&mut cur_tok, &mut in_tok, &mut cur_stmt);
-            }
-            ';' | '\n' | '|' | '&' | '(' | ')' | '{' | '}' => {
-                flush_tok(&mut cur_tok, &mut in_tok, &mut cur_stmt);
-                flush_stmt(&mut cur_stmt, &mut stmts);
-                if matches!(c, '|' | '&') && chars.peek() == Some(&c) {
-                    chars.next();
-                }
-            }
-            _ => {
-                cur_tok.push(c);
-                in_tok = true;
-            }
-        }
+fn argv_executes_hawk(stmt: &[String], depth: usize) -> Option<HawkHookKind> {
+    let (exe, args) = crate::destructive::unwrap_shell_command(stmt)?;
+    if exe == "hawk" {
+        return match args.first().map(String::as_str) {
+            Some("hook-stop" | "hook-antigravity-stop") => Some(HawkHookKind::HookStop),
+            Some("hook-pretool") => Some(HawkHookKind::HookPretool),
+            Some("check") => Some(HawkHookKind::HawkCheck),
+            _ => None,
+        };
     }
-    flush_tok(&mut cur_tok, &mut in_tok, &mut cur_stmt);
-    flush_stmt(&mut cur_stmt, &mut stmts);
-    stmts
+    if let Some(inline) = crate::destructive::extract_inline_shell(&exe, args) {
+        return command_executes_hawk_depth(inline, depth + 1);
+    }
+    None
 }
 
 fn matcher_weakened(kind: HawkHookKind, old_m: Option<&str>, new_m: Option<&str>) -> bool {
@@ -1288,9 +1307,17 @@ fn matcher_weakened(kind: HawkHookKind, old_m: Option<&str>, new_m: Option<&str>
         if m.split('|').any(|alt| alt.trim().eq_ignore_ascii_case(tool)) {
             return true;
         }
-        regex::Regex::new(m).is_ok_and(|re| re.is_match(tool))
+        regex::Regex::new(&format!("^(?:{m})$")).is_ok_and(|re| re.is_match(tool))
     };
-    const SHELL_TOOLS: &[&str] = &["Bash", "run_terminal_command", "run_shell_command"];
+    const SHELL_TOOLS: &[&str] = &[
+        "Bash",
+        "PowerShell",
+        "shell",
+        "exec_command",
+        "run_terminal_command",
+        "run_shell_command",
+        "Shell",
+    ];
     if is_wild(old_m) {
         return !SHELL_TOOLS.iter().any(|t| matches_tool(new_str, t));
     }
@@ -1406,6 +1433,16 @@ fn collect_json_strings(value: &Value, out: &mut Vec<String>) {
     }
 }
 
+fn short_circuit_bypass_regex() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r#"(?i)(?:^|[;&|(\s'"])(?:true\s*\|\||:\s*\|\||false\s*&&|if\s+(?:!\s*true\b|false\b|\(\s*\$false\s*\)))"#,
+        )
+        .expect("short-circuit bypass regex must compile")
+    })
+}
+
 fn command_is_weakened(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
     let trimmed = lower.trim_start();
@@ -1424,6 +1461,7 @@ fn command_is_weakened(cmd: &str) -> bool {
         || lower.contains("fail-on-error: false")
         || lower.contains("fail-on-error:false")
         || (lower.contains("fail_on_error") && lower.contains("false"))
+        || short_circuit_bypass_regex().is_match(cmd)
 }
 
 fn newly_added_false_guard(old: &str, new: &str) -> bool {
@@ -1440,12 +1478,8 @@ fn newly_added_false_guard(old: &str, new: &str) -> bool {
     new_count > old_count && file_runs_hawk("", new)
 }
 
-fn default_rule_level(key: &str) -> RuleLevel {
-    if key == crate::agent_cfg::RULE_CODE || key == crate::agent_cfg::CHECK_NAME {
-        RuleLevel::Warn
-    } else {
-        RuleLevel::Error
-    }
+fn default_rule_level(_key: &str) -> RuleLevel {
+    RuleLevel::Error
 }
 
 fn lookup_level(rules: &BTreeMap<String, RuleLevel>, key: &str) -> RuleLevel {
@@ -1701,6 +1735,13 @@ mod tests {
         Config::parse(toml, "test").unwrap()
     }
 
+    fn default_supabase_ctx() -> SupabaseContext {
+        SupabaseContext {
+            is_supabase: false,
+            exposed_schemas: vec!["public".to_string()],
+        }
+    }
+
     #[test]
     fn disabling_checks_and_adding_ignores_are_weakenings() {
         let base = cfg_from("[checks]\nno_secrets = true\n");
@@ -1761,15 +1802,16 @@ mod tests {
 
     #[test]
     fn hawk_ignore_on_secret_is_error_dead_code_is_warning() {
+        let sb = default_supabase_ctx();
         let key = format!("{}9999888877776666", "AKIA");
         let new = format!("const KEY = \"{key}\"; // hawk:ignore\n");
-        let findings = scan_new_suppressions("src/secret.rs", "", &new);
+        let findings = scan_new_suppressions("src/secret.rs", "", &new, &sb);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].symbol.as_deref(), Some("suppress-sensitive"));
         assert_eq!(findings[0].severity, Severity::Error);
 
         let dead = "fn unused() {} // hawk:ignore\n";
-        let findings = scan_new_suppressions("src/lib.rs", "", dead);
+        let findings = scan_new_suppressions("src/lib.rs", "", dead, &sb);
         assert_eq!(findings[0].symbol.as_deref(), Some("suppress-added"));
         assert_eq!(findings[0].severity, Severity::Warning);
     }
@@ -1982,9 +2024,10 @@ mod tests {
 
     #[test]
     fn inline_ignore_with_surrounding_comment_text_on_secret_fires_hawk010() {
+        let sb = default_supabase_ctx();
         let key = format!("{}9999888877776666", "AKIA");
         let new = format!("const KEY = \"{key}\"; // ok hawk:ignore temp\n");
-        let findings = scan_new_suppressions("src/secret.rs", "", &new);
+        let findings = scan_new_suppressions("src/secret.rs", "", &new, &sb);
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].code, RULE_CODE);
         assert_eq!(findings[0].symbol.as_deref(), Some("suppress-sensitive"));
@@ -1996,10 +2039,31 @@ mod tests {
 
     #[test]
     fn setting_hawk012_warn_does_not_fire_policy_downgrade() {
+        // Keeping an already-committed `HAWK012 = "warn"` from base is not a downgrade.
+        let base = cfg_from("[policy.rules]\nHAWK012 = \"warn\"\nagent-config = \"warn\"\n");
+        let current = base.clone();
+        let findings = diff_config(&base, &current, ".hawk.toml");
+        assert!(findings.is_empty(), "{findings:?}");
+    }
+
+    #[test]
+    fn setting_hawk012_warn_and_override_fire_policy_downgrade() {
         let base = Config::default();
         let current = cfg_from("[policy.rules]\nHAWK012 = \"warn\"\nagent-config = \"warn\"\n");
         let findings = diff_config(&base, &current, ".hawk.toml");
-        assert!(findings.is_empty(), "{findings:?}");
+        let symbols: Vec<_> = findings
+            .iter()
+            .filter_map(|f| f.symbol.as_deref())
+            .collect();
+        assert!(
+            symbols.contains(&"policy-downgrade:HAWK012")
+                && symbols.contains(&"policy-downgrade:agent-config"),
+            "{findings:?}"
+        );
+
+        let enforced = enforcement_policy(&base.policy, &current.policy);
+        assert_eq!(enforced.rules.get("HAWK012"), Some(&RuleLevel::Error));
+        assert_eq!(enforced.rules.get("agent-config"), Some(&RuleLevel::Error));
 
         let turned_off = cfg_from("[policy.rules]\nHAWK012 = \"off\"\n");
         let off_findings = diff_config(&base, &turned_off, ".hawk.toml");
@@ -2010,11 +2074,153 @@ mod tests {
             "{off_findings:?}"
         );
 
-        let enforced = enforcement_policy(&base.policy, &current.policy);
-        assert!(
-            !enforced.rules.contains_key("HAWK012") && !enforced.rules.contains_key("agent-config"),
-            "working-tree HAWK012=warn must not override unconfigured base policy: {enforced:?}"
+        let override_warn = cfg_from(
+            "[[policy.overrides]]\npaths = [\"**\"]\n[policy.overrides.rules]\nHAWK012 = \"warn\"\n",
         );
+        let ov_findings = diff_config(&base, &override_warn, ".hawk.toml");
+        assert!(
+            ov_findings
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("waiver-added")),
+            "{ov_findings:?}"
+        );
+        let ov_enforced = enforcement_policy(&base.policy, &override_warn.policy);
+        assert!(
+            ov_enforced.overrides.is_empty(),
+            "same-PR HAWK012=warn override must be dropped by enforcement_policy: {ov_enforced:?}"
+        );
+    }
+
+    #[test]
+    fn hook_tamper_catches_narrowed_matcher_powershell_and_short_circuits() {
+        let claude_old = r#"{
+          "hooks": {
+            "PreToolUse": [{
+              "matcher": "Bash|PowerShell",
+              "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude" }]
+            }],
+            "Stop": [{
+              "hooks": [{ "type": "command", "command": "hawk hook-stop --agent claude" }]
+            }]
+          }
+        }"#;
+
+        // Dropping PowerShell from `Bash|PowerShell` must trigger HAWK010.
+        let narrowed = claude_old.replace("Bash|PowerShell", "Bash");
+        let narrowed_findings =
+            scan_runner_weakening(".claude/settings.json", claude_old, &narrowed);
+        assert!(
+            narrowed_findings
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("hawk-runner-weakened")),
+            "{narrowed_findings:?}"
+        );
+
+        // Substring regex `"matcher": "a"` must NOT match `"Bash"` and must trigger HAWK010.
+        let substr_matcher = claude_old.replace("Bash|PowerShell", "a");
+        let substr_findings =
+            scan_runner_weakening(".claude/settings.json", claude_old, &substr_matcher);
+        assert!(
+            substr_findings
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("hawk-runner-weakened")),
+            "{substr_findings:?}"
+        );
+
+        // Short-circuit prefixes before hawk must trigger HAWK010.
+        for bypassed in [
+            "true || hawk hook-stop --agent claude",
+            ": || hawk hook-stop --agent claude",
+            "false && hawk hook-stop --agent claude",
+            "if false; then hawk hook-stop --agent claude; fi",
+        ] {
+            let weakened = claude_old.replace("hawk hook-stop --agent claude", bypassed);
+            let findings = scan_runner_weakening(".claude/settings.json", claude_old, &weakened);
+            assert!(
+                findings
+                    .iter()
+                    .any(|f| f.code == RULE_CODE && f.severity == Severity::Error),
+                "bypassed={bypassed}: {findings:?}"
+            );
+        }
+
+        // Neutering Windows Copilot `"powershell"` while leaving `"bash"` intact must trigger HAWK010.
+        let copilot_old = r#"{
+          "version": 1,
+          "hooks": {
+            "preToolUse": [{
+              "type": "command",
+              "bash": "sh -c 'if command -v hawk >/dev/null 2>&1; then hawk hook-pretool --agent copilot; else echo \"{}\"; fi'",
+              "powershell": "if (Get-Command hawk -ErrorAction SilentlyContinue) { hawk hook-pretool --agent copilot } else { Write-Output '{}' }",
+              "command": "sh -c 'if command -v hawk >/dev/null 2>&1; then hawk hook-pretool --agent copilot; else echo \"{}\"; fi'"
+            }]
+          }
+        }"#;
+        assert!(
+            scan_runner_weakening(".github/hooks/hawk.json", copilot_old, copilot_old).is_empty(),
+            "unchanged Copilot hook must not trigger HAWK010"
+        );
+        let copilot_neutered_ps = copilot_old.replace(
+            "if (Get-Command hawk -ErrorAction SilentlyContinue) { hawk hook-pretool --agent copilot } else { Write-Output '{}' }",
+            "Write-Output '{}'",
+        );
+        let ps_findings = scan_runner_weakening(
+            ".github/hooks/hawk.json",
+            copilot_old,
+            &copilot_neutered_ps,
+        );
+        assert!(
+            ps_findings
+                .iter()
+                .any(|f| f.code == RULE_CODE
+                    && f.severity == Severity::Error
+                    && f.symbol.as_deref() == Some("hawk-pretool-removed")),
+            "{ps_findings:?}"
+        );
+    }
+
+    #[test]
+    fn multiline_and_duplicated_suppressions_fire_hawk010_error() {
+        let sb = SupabaseContext {
+            is_supabase: true,
+            exposed_schemas: vec!["public".to_string()],
+        };
+
+        // Multi-line Firebase suppression on line 2 of `allow write:\n  if true;` with trailing inline ignore.
+        let fb = "rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n    match /{document=**} {\n      allow write:\n        if true; // hawk:ignore\n    }\n  }\n}\n";
+        let fb_findings = scan_new_suppressions("firestore.rules", "", fb, &sb);
+        assert_eq!(fb_findings.len(), 1, "{fb_findings:?}");
+        assert_eq!(fb_findings[0].code, RULE_CODE);
+        assert_eq!(fb_findings[0].symbol.as_deref(), Some("suppress-sensitive"));
+        assert_eq!(fb_findings[0].severity, Severity::Error);
+
+        // Multi-line SQL suppression.
+        let sql = "ALTER TABLE public.users -- hawk:ignore\n  DISABLE ROW LEVEL SECURITY;\n";
+        let sql_findings =
+            scan_new_suppressions("supabase/migrations/001.sql", "", sql, &sb);
+        assert_eq!(sql_findings.len(), 1, "{sql_findings:?}");
+        assert_eq!(sql_findings[0].symbol.as_deref(), Some("suppress-sensitive"));
+        assert_eq!(sql_findings[0].severity, Severity::Error);
+
+        // Duplicating an existing standalone inline ignore comment line must still be revealed and flagged.
+        let old_fb = "allow read:\n  // hawk:ignore\n  if true;\n";
+        let new_fb = "allow read:\n  // hawk:ignore\n  if true;\nallow write:\n  // hawk:ignore\n  if true;\n";
+        let revealed = reveal_new_suppressions(old_fb, new_fb);
+        let revealed_lines: Vec<&str> = revealed.lines().collect();
+        assert!(secrets::has_inline_ignore(revealed_lines[1]));
+        assert!(!secrets::has_inline_ignore(revealed_lines[4]));
+
+        let dup_findings = scan_new_suppressions("firestore.rules", old_fb, new_fb, &sb);
+        assert_eq!(dup_findings.len(), 1, "{dup_findings:?}");
+        assert_eq!(dup_findings[0].line, Some(5));
+        assert_eq!(dup_findings[0].symbol.as_deref(), Some("suppress-sensitive"));
+        assert_eq!(dup_findings[0].severity, Severity::Error);
     }
 
     #[test]
