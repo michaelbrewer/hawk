@@ -89,7 +89,9 @@ allow = ["git-force-with-lease", "supabase-db-reset"]
 - `git-force-push`
 - `git-force-with-lease`
 - `schema-reset`
+- `schema-push`
 - `supabase-db-reset`
+- `supabase-db-push`
 - `drop-database`
 
 `HAWK010` flags newly added `[pretool].allow` entries in PR diffs (`pretool-allow-added:<rule>`) so an agent cannot self-whitelist destructive commands mid-PR. Commit intentional opt-outs on the base branch after human review.

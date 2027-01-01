@@ -38,8 +38,10 @@ Caught destructive commands (and their `.hawk.toml` `[pretool]` rule IDs):
 - `git-clean`: `git clean -f` (and other `git clean` deletions)
 - `git-force-push`: `git push --force`, `-f`, or `+ref` (including when combined with `--force-with-lease`)
 - `git-force-with-lease`: `git push --force-with-lease` / `--force-if-includes` without raw `--force`, `-f`, or `+ref`
-- `schema-reset`: `prisma` (`prisma migrate reset`, `prisma db push --force-reset`) and `drizzle-kit` (`drizzle-kit push --force`) forced pushes/resets
+- `schema-reset`: `prisma` (`prisma migrate reset`, `prisma db push --force-reset` / `--accept-data-loss`) and `drizzle-kit` (`drizzle-kit push --force`) forced pushes/resets
+- `schema-push`: unforced `prisma db push` and `drizzle-kit push` (excluding `--dry-run` and `--help`)
 - `supabase-db-reset`: `supabase db reset`
+- `supabase-db-push`: `supabase db push` targeting remote/linked databases (excluding `--local`, `--dry-run`, and `--help`)
 - `drop-database`: `DROP DATABASE` / `DROP SCHEMA ... CASCADE` / `dropdb`
 
 Teams that routinely use specific commands (for example, lease-checked force pushes or local Supabase resets) can opt out individual rule IDs in `.hawk.toml`:
@@ -49,7 +51,7 @@ Teams that routinely use specific commands (for example, lease-checked force pus
 allow = ["git-force-with-lease", "supabase-db-reset"]
 ```
 
-All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-force-push`, `git-force-with-lease`, `schema-reset`, `supabase-db-reset`, `drop-database` (plus `"all"`). Matching is case-insensitive, and allowing one rule still checks any remaining commands in a shell chain.
+All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-force-push`, `git-force-with-lease`, `schema-reset`, `schema-push`, `supabase-db-reset`, `supabase-db-push`, `drop-database` (plus `"all"`). Matching is case-insensitive, and allowing one rule still checks any remaining commands in a shell chain.
 
 `hawk hook-pretool` is a pattern-matching guardrail, not a sandbox: obfuscated commands can still run, and hosts without a blocking pre-tool hook are unprotected. Removing `hawk hook-pretool` from watched hook files or adding new `[pretool].allow` entries in PR diffs is flagged by `HAWK010`.
 
