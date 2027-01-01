@@ -19,6 +19,6 @@ test("landing demo keeps HAWK001 through HAWK009 examples from the original site
   }
 });
 
-test("landing demo pins the v0.2.0 GitHub Action SHA", () => {
-  assert.match(source, /michaelbrewer\/hawk@3208a1769407ae630aee4e69e2b82d977ec147ad/);
+test("landing demo pins the v0.3.0 GitHub Action SHA", () => {
+  assert.match(source, /michaelbrewer\/hawk@443b8dd095bb3d12f30d302724da7b125cfe377c/);
 });
