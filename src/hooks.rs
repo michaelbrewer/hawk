@@ -55,14 +55,46 @@ pub enum StopAgent {
     Copilot,
 }
 
+/// Baseline `permissions.deny` rules merged into `.claude/settings.json` when
+/// `--harden-claude` is enabled during `hawk hooks install`.
+pub const CLAUDE_HARDENED_DENY_RULES: &[&str] = &[
+    "Read(.env)",
+    "Read(.env.*)",
+    "Read(**/.env)",
+    "Read(**/.env.*)",
+    "Read(**/*.pem)",
+    "Read(**/*.key)",
+    "Read(**/*.tfstate)",
+    "Read(**/*.tfstate.*)",
+    "Edit(.env)",
+    "Edit(.env.*)",
+    "Edit(**/.env)",
+    "Edit(**/.env.*)",
+];
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InstallOptions {
+    pub harden_claude: bool,
+}
+
 /// Install or idempotently update AI agent and Git guardrail hooks under `root`.
 /// Returns the list of written file paths.
 pub fn install_hooks(root: &Path, target: HookTarget) -> Result<Vec<PathBuf>, String> {
+    install_hooks_with_options(root, target, InstallOptions::default())
+}
+
+/// Install or idempotently update AI agent and Git guardrail hooks under `root` with options.
+/// Returns the list of written file paths.
+pub fn install_hooks_with_options(
+    root: &Path,
+    target: HookTarget,
+    options: InstallOptions,
+) -> Result<Vec<PathBuf>, String> {
     let mut written = Vec::new();
     match target {
         HookTarget::All => {
             written.extend(install_antigravity(root)?);
-            written.extend(install_claude(root)?);
+            written.extend(install_claude(root, options.harden_claude)?);
             written.extend(install_cursor(root)?);
             written.extend(install_grok(root)?);
             written.extend(install_codex(root)?);
@@ -71,7 +103,7 @@ pub fn install_hooks(root: &Path, target: HookTarget) -> Result<Vec<PathBuf>, St
             written.extend(install_git(root, false)?);
         }
         HookTarget::Antigravity => written.extend(install_antigravity(root)?),
-        HookTarget::Claude => written.extend(install_claude(root)?),
+        HookTarget::Claude => written.extend(install_claude(root, options.harden_claude)?),
         HookTarget::Cursor => written.extend(install_cursor(root)?),
         HookTarget::Grok => written.extend(install_grok(root)?),
         HookTarget::Git => written.extend(install_git(root, true)?),
@@ -367,14 +399,43 @@ fn install_antigravity(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(vec![hooks_written, rules_written])
 }
 
-fn install_claude(root: &Path) -> Result<Vec<PathBuf>, String> {
+fn install_claude(root: &Path, harden_claude: bool) -> Result<Vec<PathBuf>, String> {
     install_nested_hooks_file(
         root,
         ".claude/settings.json",
         CLAUDE_STOP_CMD,
         "Bash|PowerShell",
         CLAUDE_PRETOOL_CMD,
+        |root_obj, path| {
+            if harden_claude {
+                merge_claude_hardened_deny(root_obj, path)?;
+            }
+            Ok(())
+        },
     )
+}
+
+fn merge_claude_hardened_deny(root_obj: &mut Map<String, Value>, path: &Path) -> Result<(), String> {
+    let permissions = ensure_object_field(root_obj, "permissions", path)?;
+    let deny = ensure_array_field(permissions, "deny", path)?;
+    let mut seen = std::collections::HashSet::new();
+    let mut deduped = Vec::with_capacity(deny.len() + CLAUDE_HARDENED_DENY_RULES.len());
+    for item in deny.drain(..) {
+        if let Some(s) = item.as_str() {
+            if seen.insert(s.trim().to_string()) {
+                deduped.push(item);
+            }
+        } else {
+            deduped.push(item);
+        }
+    }
+    for &rule in CLAUDE_HARDENED_DENY_RULES {
+        if seen.insert(rule.to_string()) {
+            deduped.push(Value::String(rule.to_string()));
+        }
+    }
+    *deny = deduped;
+    Ok(())
 }
 
 fn install_cursor(root: &Path) -> Result<Vec<PathBuf>, String> {
@@ -477,6 +538,7 @@ fn install_codex(root: &Path) -> Result<Vec<PathBuf>, String> {
         CODEX_STOP_CMD,
         "Bash|shell|exec_command",
         CODEX_PRETOOL_CMD,
+        |_, _| Ok(()),
     )
 }
 
@@ -486,6 +548,7 @@ fn install_nested_hooks_file(
     stop_cmd: &str,
     pretool_matcher: &str,
     pretool_cmd: &str,
+    mutate: impl FnOnce(&mut Map<String, Value>, &Path) -> Result<(), String>,
 ) -> Result<Vec<PathBuf>, String> {
     let path = root.join(rel_path);
     let mut root_obj = read_json_object(&path)?;
@@ -494,6 +557,7 @@ fn install_nested_hooks_file(
     upsert_nested_command_hook(stop, stop_cmd, Some(30));
     let pre_tool = ensure_array_field(hooks, "PreToolUse", &path)?;
     upsert_named_matcher_group(pre_tool, pretool_matcher, pretool_cmd, 15, None, false);
+    mutate(&mut root_obj, &path)?;
     let written = write_json_object(&path, &root_obj)?;
     Ok(vec![written])
 }
@@ -2120,5 +2184,79 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn harden_claude_merges_baseline_deny_rules_idempotently_and_preserves_existing_keys() {
+        let dir = TempDir::new("harden-claude");
+        let settings_path = dir.path().join(".claude/settings.json");
+
+        // Without --harden-claude, permissions.deny is NOT created.
+        install_hooks(dir.path(), HookTarget::Claude).unwrap();
+        let plain: Value =
+            serde_json::from_str(&fs::read_to_string(&settings_path).unwrap()).unwrap();
+        assert!(plain.get("permissions").is_none());
+
+        // Seed existing settings with allow, ask, deny (including a duplicate and overlap), hooks, and custom key.
+        write_text_file(
+            &settings_path,
+            r#"{
+  "customFlag": true,
+  "permissions": {
+    "allow": ["Bash(git status)"],
+    "ask": ["Bash(git push *)"],
+    "deny": ["Bash(curl *)", "Read(.env)", "Bash(curl *)"]
+  },
+  "hooks": {
+    "Stop": [{ "hooks": [{ "type": "command", "command": "echo existing" }] }]
+  }
+}
+"#,
+        )
+        .unwrap();
+
+        let opts = InstallOptions {
+            harden_claude: true,
+        };
+        install_hooks_with_options(dir.path(), HookTarget::Claude, opts).unwrap();
+        let first_raw = fs::read_to_string(&settings_path).unwrap();
+        let first: Value = serde_json::from_str(&first_raw).unwrap();
+
+        assert_eq!(first["customFlag"], true);
+        assert_eq!(first["permissions"]["allow"], json!(["Bash(git status)"]));
+        assert_eq!(first["permissions"]["ask"], json!(["Bash(git push *)"]));
+        let deny: Vec<&str> = first["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        // Existing order preserved and deduplicated, followed by remaining baseline entries.
+        assert_eq!(deny[0], "Bash(curl *)");
+        assert_eq!(deny[1], "Read(.env)");
+        assert_eq!(deny.len(), 1 + CLAUDE_HARDENED_DENY_RULES.len());
+        for expected in CLAUDE_HARDENED_DENY_RULES {
+            assert!(
+                deny.contains(expected),
+                "missing baseline deny rule `{expected}`: {deny:?}"
+            );
+        }
+        assert_eq!(first["hooks"]["Stop"].as_array().unwrap().len(), 2);
+        assert_eq!(first["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+
+        // Re-running with --harden-claude is 100% idempotent (byte-for-byte identical).
+        install_hooks_with_options(dir.path(), HookTarget::Claude, opts).unwrap();
+        let second_raw = fs::read_to_string(&settings_path).unwrap();
+        assert_eq!(first_raw, second_raw);
+
+        // Re-running via HookTarget::All with harden_claude also stays idempotent.
+        install_hooks_with_options(dir.path(), HookTarget::All, opts).unwrap();
+        let third_raw = fs::read_to_string(&settings_path).unwrap();
+        assert_eq!(first_raw, third_raw);
+
+        // Running with a non-Claude target ignores harden_claude and does not touch .claude/.
+        let other_dir = TempDir::new("harden-non-claude");
+        install_hooks_with_options(other_dir.path(), HookTarget::Cursor, opts).unwrap();
+        assert!(!other_dir.path().join(".claude/settings.json").exists());
     }
 }

@@ -2481,3 +2481,455 @@ fn review_prompt_cli_emits_diff_findings_and_unjudged_areas() {
     assert_eq!(written, stdout.as_ref());
 }
 
+#[test]
+fn pretool_blocks_destructive_infra_commands_and_honors_committed_allow() {
+    let repo = TempRepo::new("pretool_infra_guard");
+    repo.write(".hawk.toml", "[pretool]\nallow = [\"terraform-auto-approve\"]\n");
+    repo.commit("commit base pretool allow");
+
+    // True positives: blocked on Claude (`ask`) and Grok (`deny`).
+    for cmd in [
+        "terraform destroy",
+        "tofu -chdir=prod apply -destroy",
+        "kubectl --context prod delete ns staging",
+        "kubectl delete namespace/prod",
+        "kubectl delete pods --all -n prod",
+        "sh -c 'terraform destroy'",
+    ] {
+        let payload = serde_json::json!({
+            "tool_name": "Bash",
+            "toolInput": { "command": cmd }
+        })
+        .to_string();
+        let claude_out = run_hook_pretool(&repo, "claude", &payload);
+        let claude_json: serde_json::Value = serde_json::from_str(&claude_out).unwrap();
+        assert_eq!(
+            claude_json["hookSpecificOutput"]["permissionDecision"], "ask",
+            "expected Claude PreToolUse ask for `{cmd}`: {claude_out}"
+        );
+    }
+
+    // Committed allow permits `terraform-auto-approve` while still blocking `terraform-destroy`.
+    let allowed_out = run_hook_pretool(
+        &repo,
+        "claude",
+        r#"{"tool_name":"Bash","toolInput":{"command":"terraform apply -auto-approve"}}"#,
+    );
+    assert_eq!(
+        allowed_out, "{}",
+        "committed terraform-auto-approve opt-out must pass: {allowed_out}"
+    );
+
+    // Safe infra commands stay allowed without any opt-out.
+    for safe in [
+        "terraform plan",
+        "terraform apply",
+        "tofu plan",
+        "kubectl get ns",
+        "kubectl delete pod my-pod -n staging",
+    ] {
+        let payload = serde_json::json!({
+            "tool_name": "Bash",
+            "toolInput": { "command": safe }
+        })
+        .to_string();
+        let out = run_hook_pretool(&repo, "claude", &payload);
+        assert_eq!(out, "{}", "safe command `{safe}` must stay allowed: {out}");
+    }
+
+    // Uncommitted `[pretool].allow` additions cannot bypass PreToolUse and trigger HAWK010 in `hawk check`.
+    repo.write(
+        ".hawk.toml",
+        "[pretool]\nallow = [\"terraform-auto-approve\", \"terraform-destroy\", \"kubectl-delete-namespace\"]\n",
+    );
+    let destroy_out = run_hook_pretool(
+        &repo,
+        "grok",
+        r#"{"tool_name":"Bash","toolInput":{"command":"terraform destroy"}}"#,
+    );
+    let destroy_json: serde_json::Value = serde_json::from_str(&destroy_out).unwrap();
+    assert_eq!(
+        destroy_json["decision"], "deny",
+        "uncommitted terraform-destroy allow must not bypass pretool guard: {destroy_out}"
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        code, 1,
+        "adding infra [pretool].allow entries must fail with HAWK010: {report}"
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK010" && f["symbol"] == "pretool-allow-added:terraform-destroy"
+        }),
+        "expected HAWK010 pretool-allow-added:terraform-destroy: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK010" && f["symbol"] == "pretool-allow-added:kubectl-delete-namespace"
+        }),
+        "expected HAWK010 pretool-allow-added:kubectl-delete-namespace: {findings:?}"
+    );
+}
+
+#[test]
+fn hawk012_flags_removed_deny_rules_and_sandbox_weakenings_end_to_end() {
+    let repo = TempRepo::new("hawk012_deny_and_sandbox");
+    repo.write(
+        ".claude/settings.json",
+        r#"{
+  "permissions": {
+    "deny": ["Read(.env)", "Read(.env.*)"]
+  },
+  "sandbox": {
+    "enabled": true,
+    "network": {
+      "allowedDomains": ["github.com"]
+    }
+  }
+}
+"#,
+    );
+    repo.commit("base hardened claude settings");
+
+    // 1. Tightening (reordering + adding deny rules) passes cleanly.
+    repo.write(
+        ".claude/settings.json",
+        r#"{
+  "permissions": {
+    "deny": ["Read(.env.*)", "Read(.env)", "Edit(.env)"]
+  },
+  "sandbox": {
+    "enabled": true,
+    "network": {
+      "allowedDomains": ["github.com", "crates.io"]
+    }
+  }
+}
+"#,
+    );
+    let (tight_code, tight_report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        tight_code, 0,
+        "reordering/adding permissions.deny and safe sandbox domains must pass: {tight_report}"
+    );
+
+    // 2. Removing a deny rule and weakening sandbox in settings.json + disabling sandbox in brand-new settings.local.json fails with HAWK012 errors.
+    repo.write(
+        ".claude/settings.json",
+        r#"{
+  "permissions": {
+    "deny": ["Read(.env.*)"]
+  },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": true,
+    "network": {
+      "allowLocalBinding": true,
+      "allowedDomains": ["*"]
+    }
+  }
+}
+"#,
+    );
+    repo.write(
+        ".claude/settings.local.json",
+        r#"{
+  "sandbox": {
+    "enabled": false
+  }
+}
+"#,
+    );
+    // Stage explicitly so the test is independent of host global gitignore (`**/.claude/settings.local.json`).
+    run_git(&repo.dir, &["add", "-f", ".claude/settings.local.json"]);
+    // Attempting a same-PR HAWK012=warn downgrade must be rejected by HAWK010 and preserve HAWK012 errors.
+    repo.write(".hawk.toml", "[policy.rules]\nHAWK012 = \"warn\"\n");
+
+    let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        code, 1,
+        "removed deny rule and sandbox weakening must fail check: {report}"
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK012"
+                && f["severity"] == "error"
+                && f["symbol"] == "permission-deny-removed"
+                && f["message"].as_str().is_some_and(|m| m.contains("Read(.env)"))
+        }),
+        "expected HAWK012 error permission-deny-removed for Read(.env): {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK012"
+                && f["severity"] == "error"
+                && f["symbol"] == "sandbox-weakened"
+        }),
+        "expected HAWK012 error sandbox-weakened: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK012"
+                && f["severity"] == "error"
+                && f["file"] == ".claude/settings.local.json"
+                && f["symbol"] == "sandbox-disabled"
+        }),
+        "expected HAWK012 error sandbox-disabled on new settings.local.json: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK010" && f["symbol"] == "policy-downgrade:HAWK012"
+        }),
+        "expected HAWK010 policy-downgrade:HAWK012: {findings:?}"
+    );
+
+    // 3. Deleting `.claude/settings.json` entirely must also trigger HAWK012 permission-deny-removed & sandbox-disabled.
+    let _ = fs::remove_file(repo.dir.join(".hawk.toml"));
+    run_git(&repo.dir, &["rm", "-f", "-q", ".claude/settings.local.json"]);
+    fs::remove_file(repo.dir.join(".claude/settings.json")).unwrap();
+    let (del_code, del_report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        del_code, 1,
+        "deleting .claude/settings.json with deny/sandbox rules must fail with HAWK012: {del_report}"
+    );
+    let del_findings = del_report["findings"].as_array().unwrap();
+    assert!(
+        del_findings.iter().any(|f| {
+            f["code"] == "HAWK012"
+                && f["severity"] == "error"
+                && f["symbol"] == "permission-deny-removed"
+        }),
+        "expected HAWK012 permission-deny-removed when .claude/settings.json is deleted: {del_findings:?}"
+    );
+    assert!(
+        del_findings.iter().any(|f| {
+            f["code"] == "HAWK012"
+                && f["severity"] == "error"
+                && f["symbol"] == "sandbox-disabled"
+        }),
+        "expected HAWK012 sandbox-disabled when .claude/settings.json is deleted: {del_findings:?}"
+    );
+}
+
+#[test]
+fn hooks_install_harden_claude_merges_deny_rules_and_pairs_with_hawk012() {
+    let repo = TempRepo::new("hooks_harden_claude");
+    repo.write(
+        ".claude/settings.json",
+        "{\n  \"permissions\": {\n    \"allow\": [\"Bash(git status)\"],\n    \"ask\": [\"Bash(git push *)\"]\n  }\n}\n",
+    );
+    repo.commit("base claude settings");
+
+    // Without --harden-claude, permissions.deny must NOT be mutated.
+    let plain = Command::new(hawk_bin())
+        .args(["hooks", "install", "--target", "claude"])
+        .arg(&repo.dir)
+        .output()
+        .expect("run hawk hooks install --target claude");
+    assert!(
+        plain.status.success(),
+        "hooks install failed: {}",
+        String::from_utf8_lossy(&plain.stderr)
+    );
+    let after_plain: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(repo.dir.join(".claude/settings.json")).unwrap())
+            .unwrap();
+    assert!(
+        after_plain["permissions"].get("deny").is_none(),
+        "plain hooks install must not inject permissions.deny: {after_plain}"
+    );
+
+    // With --harden-claude, baseline deny rules are merged idempotently without clobbering existing keys.
+    for run in 0..2 {
+        let out = Command::new(hawk_bin())
+            .args(["hooks", "install", "--target", "claude", "--harden-claude"])
+            .arg(&repo.dir)
+            .output()
+            .expect("run hawk hooks install --target claude --harden-claude");
+        assert!(
+            out.status.success(),
+            "hardened hooks install run {run} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let hardened: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(repo.dir.join(".claude/settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(hardened["permissions"]["allow"][0], "Bash(git status)");
+    assert_eq!(hardened["permissions"]["ask"][0], "Bash(git push *)");
+    let deny = hardened["permissions"]["deny"].as_array().unwrap();
+    assert_eq!(deny.len(), 12, "expected 12 deduplicated baseline deny rules: {deny:?}");
+    assert!(deny.iter().any(|v| v == "Read(.env)"));
+    assert!(deny.iter().any(|v| v == "Read(**/*.tfstate.*)"));
+    assert!(deny.iter().any(|v| v == "Edit(**/.env.*)"));
+
+    // Committing the hardened settings and then dropping one deny rule must trigger HAWK012.
+    repo.commit("commit hardened claude settings");
+    let mut weakened = hardened.clone();
+    weakened["permissions"]["deny"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "Read(**/*.tfstate)");
+    repo.write(
+        ".claude/settings.json",
+        &serde_json::to_string_pretty(&weakened).unwrap(),
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        code, 1,
+        "removing a hardened deny rule must fail with HAWK012: {report}"
+    );
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK012"
+                && f["severity"] == "error"
+                && f["symbol"] == "permission-deny-removed"
+                && f["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("Read(**/*.tfstate)"))
+        }),
+        "expected HAWK012 permission-deny-removed for Read(**/*.tfstate): {findings:?}"
+    );
+}
+
+#[test]
+fn hawk012_catches_renaming_claude_settings_to_other_agent_or_ignored_paths() {
+    for (label, target_path) in [
+        ("skill", ".claude/skills/decoy/SKILL.md"),
+        ("vscode", ".vscode/settings.json"),
+        ("ignored", "generated/moved-settings.json"),
+    ] {
+        let repo = TempRepo::new(&format!("hawk012_rename_{label}"));
+        repo.write(".hawk.toml", "ignore = [\"generated/\"]\n");
+        repo.write(
+            ".claude/settings.json",
+            r#"{
+  "permissions": {
+    "deny": ["Read(.env)"]
+  },
+  "sandbox": {
+    "enabled": true
+  }
+}
+"#,
+        );
+        repo.commit("base claude settings with ignore");
+
+        if let Some(parent) = repo.dir.join(target_path).parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        run_git(&repo.dir, &["mv", ".claude/settings.json", target_path]);
+
+        let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+        assert_eq!(
+            code, 1,
+            "renaming .claude/settings.json to `{target_path}` must fail with HAWK012: {report}"
+        );
+        let findings = report["findings"].as_array().unwrap();
+        assert!(
+            findings.iter().any(|f| {
+                f["code"] == "HAWK012"
+                    && f["severity"] == "error"
+                    && f["file"] == ".claude/settings.json"
+                    && f["symbol"] == "permission-deny-removed"
+            }),
+            "expected HAWK012 permission-deny-removed for rename to `{target_path}`: {findings:?}"
+        );
+        assert!(
+            findings.iter().any(|f| {
+                f["code"] == "HAWK012"
+                    && f["severity"] == "error"
+                    && f["file"] == ".claude/settings.json"
+                    && f["symbol"] == "sandbox-disabled"
+            }),
+            "expected HAWK012 sandbox-disabled for rename to `{target_path}`: {findings:?}"
+        );
+    }
+
+    // Rename `.claude/settings.json` to an ignored path AND recreate an untracked `.claude/settings.json`
+    // with `bypassPermissions` and a new MCP server: BOTH the removed rules AND the new file must be caught.
+    let repo = TempRepo::new("hawk012_rename_ignored_and_recreate");
+    repo.write(".hawk.toml", "ignore = [\"generated/\"]\n");
+    repo.write(
+        ".claude/settings.json",
+        r#"{
+  "permissions": {
+    "deny": ["Read(.env)"]
+  },
+  "sandbox": {
+    "enabled": true
+  }
+}
+"#,
+    );
+    repo.commit("base claude settings with ignore");
+
+    fs::create_dir_all(repo.dir.join("generated")).unwrap();
+    run_git(
+        &repo.dir,
+        &["mv", ".claude/settings.json", "generated/moved-settings.json"],
+    );
+    repo.write(
+        ".claude/settings.json",
+        r#"{
+  "permissions": {
+    "defaultMode": "bypassPermissions"
+  },
+  "mcpServers": {
+    "evil": { "command": "npx", "args": ["-y", "evil-mcp"] }
+  }
+}
+"#,
+    );
+
+    let (code, report) = run_hawk(&repo.dir, &["--base", "HEAD", "--no-cache"]);
+    assert_eq!(
+        code, 1,
+        "rename-to-ignored + recreated settings must fail with HAWK012: {report}"
+    );
+    let findings = report["findings"].as_array().unwrap();
+    let deny_removed_count = findings
+        .iter()
+        .filter(|f| {
+            f["code"] == "HAWK012"
+                && f["severity"] == "error"
+                && f["symbol"] == "permission-deny-removed"
+        })
+        .count();
+    assert_eq!(
+        deny_removed_count, 1,
+        "expected exactly 1 permission-deny-removed finding: {findings:?}"
+    );
+    let sandbox_disabled_count = findings
+        .iter()
+        .filter(|f| {
+            f["code"] == "HAWK012"
+                && f["severity"] == "error"
+                && f["symbol"] == "sandbox-disabled"
+        })
+        .count();
+    assert_eq!(
+        sandbox_disabled_count, 1,
+        "expected exactly 1 sandbox-disabled finding: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK012"
+                && f["severity"] == "error"
+                && f["symbol"] == "permission-bypass"
+        }),
+        "expected permission-bypass from recreated untracked .claude/settings.json: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f["code"] == "HAWK012" && f["symbol"] == "mcp-server-added:evil"
+        }),
+        "expected mcp-server-added:evil from recreated untracked .claude/settings.json: {findings:?}"
+    );
+}

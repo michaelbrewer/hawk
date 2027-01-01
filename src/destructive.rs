@@ -160,8 +160,7 @@ fn classify_script(
                     continue;
                 }
                 if let Some(hit) =
-                    classify_simple_command(&exe, args, project_root, &effective_cwd)
-                    && !is_allowed_kind(hit.kind, allow)
+                    classify_simple_command(&exe, args, project_root, &effective_cwd, allow)
                 {
                     return Some(hit);
                 }
@@ -176,6 +175,7 @@ fn classify_simple_command(
     args: &[String],
     project_root: Option<&NormPath>,
     effective_cwd: &EffectiveCwd,
+    allow: &[String],
 ) -> Option<DestructiveHit> {
     match exe {
         "git" => classify_git(args),
@@ -192,8 +192,11 @@ fn classify_simple_command(
             .iter()
             .any(|arg| drop_database_sql().is_match(arg))
             .then(drop_database_hit),
+        "terraform" | "tofu" => classify_terraform(args, allow),
+        "kubectl" => classify_kubectl(args, allow),
         _ => None,
     }
+    .filter(|hit| !is_allowed_kind(hit.kind, allow))
 }
 
 fn classify_git(args: &[String]) -> Option<DestructiveHit> {
@@ -233,23 +236,33 @@ fn classify_git(args: &[String]) -> Option<DestructiveHit> {
     }
 }
 
-fn git_subcommand_and_args(args: &[String]) -> Option<(&str, &[String])> {
+const GIT_GLOBAL_VALUE_FLAGS: &[&str] = &[
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--super-prefix",
+    "--config-env",
+    "--attr-source",
+];
+
+fn subcommand_and_args<'a>(
+    args: &'a [String],
+    value_flags: &[&str],
+    accept_single_dash_help: bool,
+) -> Option<(&'a str, &'a [String])> {
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
-        if arg == "--" {
+        if arg == "--"
+            || arg == "-h"
+            || arg == "--help"
+            || (accept_single_dash_help && arg == "-help")
+        {
             return None;
         }
-        if matches!(
-            arg,
-            "-C" | "-c"
-                | "--git-dir"
-                | "--work-tree"
-                | "--namespace"
-                | "--super-prefix"
-                | "--config-env"
-                | "--attr-source"
-        ) {
+        if value_flags.contains(&arg) {
             i += 2;
         } else if arg.starts_with('-') {
             i += 1;
@@ -258,6 +271,10 @@ fn git_subcommand_and_args(args: &[String]) -> Option<(&str, &[String])> {
         }
     }
     None
+}
+
+fn git_subcommand_and_args(args: &[String]) -> Option<(&str, &[String])> {
+    subcommand_and_args(args, GIT_GLOBAL_VALUE_FLAGS, false)
 }
 
 fn classify_git_push(args: &[String]) -> Option<DestructiveHit> {
@@ -575,6 +592,215 @@ fn drop_database_hit() -> DestructiveHit {
         "drop-database",
         "Hawk blocked a destructive database/schema drop command. Confirm the target database with a human first.",
     )
+}
+
+fn classify_terraform(args: &[String], allow: &[String]) -> Option<DestructiveHit> {
+    let (sub, rest) = subcommand_and_args(args, &["-chdir", "--chdir"], true)?;
+    let is_destroy = sub.eq_ignore_ascii_case("destroy");
+    if !is_destroy && !sub.eq_ignore_ascii_case("apply") {
+        return None;
+    }
+    let (mut has_destroy, mut has_auto_approve, mut skip_next) = (is_destroy, false, false);
+    for arg in rest.iter().take_while(|a| a.as_str() != "--") {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(arg.as_str(), "-h" | "-help" | "--help") {
+            return None;
+        }
+        if matches!(
+            arg.as_str(),
+            "-var"
+                | "--var"
+                | "-var-file"
+                | "--var-file"
+                | "-target"
+                | "--target"
+                | "-replace"
+                | "--replace"
+                | "-state"
+                | "--state"
+                | "-state-out"
+                | "--state-out"
+                | "-backup"
+                | "--backup"
+                | "-lock-timeout"
+                | "--lock-timeout"
+                | "-parallelism"
+                | "--parallelism"
+        ) {
+            skip_next = true;
+            continue;
+        }
+        if is_tf_bool_flag_true(arg, "destroy") {
+            has_destroy = true;
+        } else if is_tf_bool_flag_true(arg, "auto-approve") {
+            has_auto_approve = true;
+        }
+    }
+    if has_destroy && !is_allowed_kind("terraform-destroy", allow) {
+        Some(terraform_destroy_hit())
+    } else if has_auto_approve && !is_allowed_kind("terraform-auto-approve", allow) {
+        Some(terraform_auto_approve_hit())
+    } else {
+        None
+    }
+}
+
+/// Go `flag`/`pflag` (`strconv.ParseBool`) truthy values: `1`, `t`, `T`, `true`, `TRUE`, `True`.
+fn is_go_bool_true(val: &str) -> bool {
+    val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("t")
+}
+
+fn is_tf_bool_flag_true(arg: &str, name: &str) -> bool {
+    let Some(rest) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
+        return false;
+    };
+    let Some(after_name) = strip_prefix_ci(rest, name) else {
+        return false;
+    };
+    after_name.is_empty() || after_name.strip_prefix('=').is_some_and(is_go_bool_true)
+}
+
+fn terraform_destroy_hit() -> DestructiveHit {
+    hit(
+        "terraform-destroy",
+        "Hawk blocked `terraform`/`tofu` destroy because it tears down managed infrastructure. Confirm the workspace and plan with a human first, or allow `terraform-destroy` in `.hawk.toml` `[pretool]`.",
+    )
+}
+
+fn terraform_auto_approve_hit() -> DestructiveHit {
+    hit(
+        "terraform-auto-approve",
+        "Hawk blocked `terraform`/`tofu apply|destroy -auto-approve` because it mutates infrastructure without interactive plan confirmation. Run `plan` or interactive `apply`/`destroy`, or allow `terraform-auto-approve` in `.hawk.toml` `[pretool]`.",
+    )
+}
+
+const KUBECTL_GLOBAL_VALUE_FLAGS: &[&str] = &[
+    "-n",
+    "--namespace",
+    "--context",
+    "--kubeconfig",
+    "--cluster",
+    "--user",
+    "-s",
+    "--server",
+    "--token",
+    "--as",
+    "--as-group",
+    "--as-uid",
+    "--certificate-authority",
+    "--client-certificate",
+    "--client-key",
+    "--cache-dir",
+    "--tls-server-name",
+    "--request-timeout",
+    "-v",
+    "--v",
+    "--vmodule",
+    "--username",
+    "--password",
+];
+
+const KUBECTL_DELETE_VALUE_FLAGS: &[&str] = &[
+    "-f",
+    "--filename",
+    "-k",
+    "--kustomize",
+    "-l",
+    "--selector",
+    "--field-selector",
+    "--cascade",
+    "--grace-period",
+    "--timeout",
+    "-o",
+    "--output",
+    "--raw",
+];
+
+fn is_ns_kind(kind: &str) -> bool {
+    matches!(
+        kind.to_ascii_lowercase().as_str(),
+        "namespace"
+            | "namespaces"
+            | "ns"
+            | "namespace.v1"
+            | "namespace.v1."
+            | "namespaces.v1"
+            | "namespaces.v1."
+            | "ns.v1"
+            | "ns.v1."
+    )
+}
+
+fn classify_kubectl(args: &[String], allow: &[String]) -> Option<DestructiveHit> {
+    let (sub, rest) = subcommand_and_args(args, KUBECTL_GLOBAL_VALUE_FLAGS, false)?;
+    if !sub.eq_ignore_ascii_case("delete") {
+        return None;
+    }
+    let (mut after_dd, mut skip_next, mut expect_dry_run, mut has_all) =
+        (false, false, false, false);
+    let mut dry_run: Option<&str> = None;
+    let mut positionals: Vec<&str> = Vec::new();
+    for arg in rest {
+        if expect_dry_run {
+            dry_run = Some(arg.as_str());
+            expect_dry_run = false;
+            continue;
+        }
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if !after_dd && arg == "--" {
+            after_dd = true;
+            continue;
+        }
+        if !after_dd && arg.starts_with('-') {
+            if matches!(arg.as_str(), "-h" | "--help") {
+                return None;
+            }
+            if arg == "--dry-run" {
+                expect_dry_run = true;
+            } else if let Some(val) = arg.strip_prefix("--dry-run=") {
+                dry_run = Some(val);
+            } else if arg == "--all" || arg.strip_prefix("--all=").is_some_and(is_go_bool_true) {
+                has_all = true;
+            } else if KUBECTL_GLOBAL_VALUE_FLAGS.contains(&arg.as_str())
+                || KUBECTL_DELETE_VALUE_FLAGS.contains(&arg.as_str())
+            {
+                skip_next = true;
+            }
+            continue;
+        }
+        positionals.push(arg.as_str());
+    }
+    if dry_run.is_some_and(|v| v.eq_ignore_ascii_case("client") || v.eq_ignore_ascii_case("server"))
+    {
+        return None;
+    }
+
+    let first_is_ns = positionals
+        .first()
+        .is_some_and(|first| first.split(',').any(is_ns_kind));
+    let any_slash_ns = positionals
+        .iter()
+        .any(|pos| pos.split_once('/').is_some_and(|(kind, _)| is_ns_kind(kind)));
+
+    if (first_is_ns || any_slash_ns) && !is_allowed_kind("kubectl-delete-namespace", allow) {
+        Some(hit(
+            "kubectl-delete-namespace",
+            "Hawk blocked `kubectl delete namespace` because it deletes an entire Kubernetes namespace and all workloads inside it. Confirm the cluster/context with a human first, or allow `kubectl-delete-namespace` in `.hawk.toml` `[pretool]`.",
+        ))
+    } else if has_all && !is_allowed_kind("kubectl-delete-all", allow) {
+        Some(hit(
+            "kubectl-delete-all",
+            "Hawk blocked `kubectl delete --all` because it deletes every matching resource in the target namespace. Confirm the cluster/context and namespace with a human first, or allow `kubectl-delete-all` in `.hawk.toml` `[pretool]`.",
+        ))
+    } else {
+        None
+    }
 }
 
 fn recursive_delete_hit() -> DestructiveHit {
@@ -1929,5 +2155,272 @@ mod tests {
             "if true; then git commit -m wip; fi",
             &["commit", "push"]
         ));
+    }
+
+    #[test]
+    fn flags_destructive_terraform_tofu_and_kubectl_commands() {
+        for (cmd, expected) in [
+            ("terraform destroy", "terraform-destroy"),
+            ("tofu destroy", "terraform-destroy"),
+            ("terraform destroy -auto-approve", "terraform-destroy"),
+            ("terraform -chdir=infra/prod destroy", "terraform-destroy"),
+            ("terraform -chdir infra/prod destroy", "terraform-destroy"),
+            ("tofu -chdir=env/prod apply -destroy", "terraform-destroy"),
+            ("terraform apply -destroy", "terraform-destroy"),
+            ("terraform apply --destroy", "terraform-destroy"),
+            ("terraform apply -destroy=true", "terraform-destroy"),
+            ("tofu apply -destroy -auto-approve", "terraform-destroy"),
+            ("terraform apply -auto-approve -destroy", "terraform-destroy"),
+            ("terraform apply -auto-approve", "terraform-auto-approve"),
+            ("terraform apply --auto-approve", "terraform-auto-approve"),
+            ("terraform apply -auto-approve=true", "terraform-auto-approve"),
+            ("tofu apply -auto-approve", "terraform-auto-approve"),
+            ("tofu apply --auto-approve", "terraform-auto-approve"),
+            ("terraform -chdir=prod apply -auto-approve", "terraform-auto-approve"),
+            ("TF_VAR_env=prod terraform apply -auto-approve", "terraform-auto-approve"),
+            ("sudo env AWS_PROFILE=prod terraform destroy", "terraform-destroy"),
+            ("sh -c 'terraform -chdir=prod destroy'", "terraform-destroy"),
+            ("(cd infra && tofu apply --auto-approve)", "terraform-auto-approve"),
+            ("echo plan && terraform destroy", "terraform-destroy"),
+            ("kubectl delete namespace prod", "kubectl-delete-namespace"),
+            ("kubectl delete namespaces prod staging", "kubectl-delete-namespace"),
+            ("kubectl delete ns prod", "kubectl-delete-namespace"),
+            ("kubectl delete ns/prod", "kubectl-delete-namespace"),
+            ("kubectl delete namespace/prod", "kubectl-delete-namespace"),
+            ("kubectl delete namespaces/prod", "kubectl-delete-namespace"),
+            ("kubectl delete ns.v1 prod", "kubectl-delete-namespace"),
+            ("kubectl delete ns.v1/prod", "kubectl-delete-namespace"),
+            ("kubectl delete pod/web ns/prod", "kubectl-delete-namespace"),
+            ("kubectl delete pod/web namespace.v1/prod", "kubectl-delete-namespace"),
+            ("kubectl --context prod-cluster delete ns staging", "kubectl-delete-namespace"),
+            ("kubectl --context=prod-cluster --kubeconfig=/tmp/kc delete namespace/prod", "kubectl-delete-namespace"),
+            ("kubectl -n default --cluster prod --user admin delete ns staging", "kubectl-delete-namespace"),
+            ("kubectl --namespace prod delete ns staging", "kubectl-delete-namespace"),
+            ("kubectl delete -n default ns staging", "kubectl-delete-namespace"),
+            ("kubectl delete pods --all", "kubectl-delete-all"),
+            ("kubectl delete pods --all=true", "kubectl-delete-all"),
+            ("kubectl delete all --all -n prod", "kubectl-delete-all"),
+            ("kubectl --context prod --kubeconfig /etc/kc delete deployments --all", "kubectl-delete-all"),
+            ("kubectl --context=prod delete svc --all --namespace=staging", "kubectl-delete-all"),
+            ("sudo env KUBECONFIG=/tmp/kc kubectl delete pods --all", "kubectl-delete-all"),
+            ("sh -c 'kubectl --context prod delete ns staging'", "kubectl-delete-namespace"),
+            ("(kubectl get pods && kubectl delete pods --all -n prod)", "kubectl-delete-all"),
+        ] {
+            assert_eq!(
+                classify_command(cmd, None)
+                    .unwrap_or_else(|| panic!("expected hit for: {cmd}"))
+                    .kind,
+                expected,
+                "cmd: {cmd}"
+            );
+        }
+
+        for safe in [
+            "terraform plan",
+            "terraform plan -destroy",
+            "terraform apply",
+            "terraform apply -auto-approve=false",
+            "terraform apply -destroy=false",
+            "terraform apply -var='msg=-auto-approve'",
+            "terraform init",
+            "terraform validate",
+            "tofu plan",
+            "tofu apply",
+            "kubectl get ns",
+            "kubectl get pods --all-namespaces",
+            "kubectl delete pod foo",
+            "kubectl delete pod ns",
+            "kubectl delete pod namespace",
+            "kubectl delete ns.example.com foo",
+            "kubectl delete deploy bar -n staging",
+            "kubectl delete pods --all=false",
+            "kubectl delete -f deploy.yaml",
+            "kubectl --context prod delete deployment my-app -n ns",
+            "echo 'terraform destroy && kubectl delete ns prod'",
+        ] {
+            assert!(
+                classify_command(safe, None).is_none(),
+                "unexpected hit for safe infra command: {safe}"
+            );
+        }
+    }
+
+    #[test]
+    fn pretool_allow_supports_infra_rule_kinds() {
+        for (kind, allowed_cmd, blocked_cmd, blocked_kind) in [
+            (
+                "terraform-destroy",
+                "terraform destroy",
+                "terraform apply -auto-approve",
+                "terraform-auto-approve",
+            ),
+            (
+                "terraform-auto-approve",
+                "tofu apply --auto-approve",
+                "tofu destroy",
+                "terraform-destroy",
+            ),
+            (
+                "kubectl-delete-namespace",
+                "kubectl delete ns staging",
+                "kubectl delete pods --all",
+                "kubectl-delete-all",
+            ),
+            (
+                "kubectl-delete-all",
+                "kubectl delete pods --all -n dev",
+                "kubectl delete namespace prod",
+                "kubectl-delete-namespace",
+            ),
+        ] {
+            let allow = vec![kind.to_string()];
+            assert!(
+                classify_command_with_allow(allowed_cmd, None, &allow).is_none(),
+                "expected {kind} allow to permit `{allowed_cmd}`"
+            );
+            assert_eq!(
+                classify_command_with_allow(blocked_cmd, None, &allow)
+                    .unwrap_or_else(|| panic!("expected `{blocked_cmd}` to remain blocked"))
+                    .kind,
+                blocked_kind
+            );
+            let chained = format!("{allowed_cmd} && {blocked_cmd}");
+            assert_eq!(
+                classify_command_with_allow(&chained, None, &allow)
+                    .unwrap_or_else(|| panic!("expected rest of chain `{chained}` to remain blocked"))
+                    .kind,
+                blocked_kind
+            );
+        }
+    }
+
+    #[test]
+    fn allow_list_does_not_mask_secondary_destructive_flags_on_same_command() {
+        // Allowing `kubectl-delete-namespace` must NOT mask `--all` on `kubectl delete ns --all`.
+        let ns_allow = vec!["kubectl-delete-namespace".to_string()];
+        assert_eq!(
+            classify_command_with_allow("kubectl delete ns --all", None, &ns_allow)
+                .expect("kubectl-delete-all must still fire when only kubectl-delete-namespace is allowed")
+                .kind,
+            "kubectl-delete-all"
+        );
+        // Allowing both permits the combined command.
+        let both_k8s = vec![
+            "kubectl-delete-namespace".to_string(),
+            "kubectl-delete-all".to_string(),
+        ];
+        assert!(classify_command_with_allow("kubectl delete ns --all", None, &both_k8s).is_none());
+
+        // Allowing `terraform-destroy` must NOT mask `-auto-approve` on `terraform apply -destroy -auto-approve` or `terraform destroy -auto-approve`.
+        let destroy_allow = vec!["terraform-destroy".to_string()];
+        for cmd in [
+            "terraform apply -destroy -auto-approve",
+            "terraform destroy -auto-approve",
+            "tofu destroy --auto-approve=1",
+        ] {
+            assert_eq!(
+                classify_command_with_allow(cmd, None, &destroy_allow)
+                    .unwrap_or_else(|| panic!("terraform-auto-approve must still fire for `{cmd}` when only terraform-destroy is allowed"))
+                    .kind,
+                "terraform-auto-approve",
+                "cmd: {cmd}"
+            );
+        }
+        let both_tf = vec![
+            "terraform-destroy".to_string(),
+            "terraform-auto-approve".to_string(),
+        ];
+        assert!(
+            classify_command_with_allow("terraform apply -destroy -auto-approve", None, &both_tf)
+                .is_none()
+        );
+        assert!(
+            classify_command_with_allow("terraform destroy -auto-approve", None, &both_tf)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn allows_readonly_dry_run_and_help_for_infra_commands_but_blocks_dry_run_none() {
+        for safe in [
+            "terraform destroy -help",
+            "terraform destroy --help",
+            "terraform destroy -h",
+            "terraform -help destroy",
+            "tofu apply -auto-approve --help",
+            "kubectl delete ns prod --dry-run=client",
+            "kubectl delete ns prod --dry-run client",
+            "kubectl delete pods --all --dry-run=server",
+            "kubectl delete pods --all --dry-run server",
+            "kubectl delete pods --all --dry-run=none --dry-run=client",
+            "kubectl delete ns prod --help",
+            "kubectl delete pods --all -h",
+            "kubectl --help delete ns prod",
+        ] {
+            assert!(
+                classify_command(safe, None).is_none(),
+                "expected read-only help/dry-run command to be allowed: {safe}"
+            );
+        }
+
+        for (blocked, expected) in [
+            ("kubectl delete ns prod --dry-run=none", "kubectl-delete-namespace"),
+            ("kubectl delete pods --all --dry-run none", "kubectl-delete-all"),
+            (
+                "kubectl delete pods --all --dry-run=client --dry-run=none",
+                "kubectl-delete-all",
+            ),
+        ] {
+            assert_eq!(
+                classify_command(blocked, None)
+                    .unwrap_or_else(|| panic!("expected blocked hit for: {blocked}"))
+                    .kind,
+                expected,
+                "cmd: {blocked}"
+            );
+        }
+    }
+
+    #[test]
+    fn recognizes_go_strconv_parsebool_truthy_and_falsy_flag_values() {
+        for (cmd, expected) in [
+            ("terraform apply -destroy=1", "terraform-destroy"),
+            ("terraform apply -destroy=t", "terraform-destroy"),
+            ("tofu apply --destroy=T", "terraform-destroy"),
+            ("terraform apply -destroy=TRUE", "terraform-destroy"),
+            ("terraform apply -auto-approve=1", "terraform-auto-approve"),
+            ("tofu apply --auto-approve=t", "terraform-auto-approve"),
+            ("terraform apply -auto-approve=True", "terraform-auto-approve"),
+            ("kubectl delete pods --all=1", "kubectl-delete-all"),
+            ("kubectl delete pods --all=t", "kubectl-delete-all"),
+            ("kubectl delete pods --all=T", "kubectl-delete-all"),
+            ("kubectl delete pods --all=TRUE", "kubectl-delete-all"),
+        ] {
+            assert_eq!(
+                classify_command(cmd, None)
+                    .unwrap_or_else(|| panic!("expected Go bool truthy hit for: {cmd}"))
+                    .kind,
+                expected,
+                "cmd: {cmd}"
+            );
+        }
+
+        for falsy in [
+            "terraform apply -destroy=0",
+            "terraform apply -destroy=f",
+            "terraform apply -destroy=F",
+            "terraform apply -auto-approve=0",
+            "terraform apply -auto-approve=f",
+            "tofu apply --auto-approve=FALSE",
+            "kubectl delete pods --all=0",
+            "kubectl delete pods --all=f",
+            "kubectl delete pods --all=F",
+            "kubectl delete pods --all=FALSE",
+        ] {
+            assert!(
+                classify_command(falsy, None).is_none(),
+                "unexpected hit for Go bool falsy flag: {falsy}"
+            );
+        }
     }
 }

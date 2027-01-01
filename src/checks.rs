@@ -1788,7 +1788,7 @@ fn check_no_secrets(
         return;
     }
 
-    let extra = collect_extra_agent_changes(ctx, secrets::is_agent_secret_path);
+    let extra = collect_extra_agent_changes(ctx, secrets::is_agent_secret_path, false);
     for ch in changes.iter().chain(extra.iter()) {
         if matches!(ch.status, FileStatus::Deleted) {
             continue;
@@ -1828,22 +1828,72 @@ fn check_no_secrets(
 
 /// Collect git changes in default-ignored agent paths (e.g. `.claude/`, `.vscode/`),
 /// mirroring `scope_changes` (strip `sub_prefix`, respect `user_ignores`, preserve renames, dedup).
+/// When `include_removed_or_renamed` is true, deletions and renames away from matching non-ignored
+/// paths are also preserved even when the rename destination is ignored or outside `root`.
 fn collect_extra_agent_changes(
     ctx: &ScanCtx<'_>,
     pred: impl Fn(&str) -> bool,
+    include_removed_or_renamed: bool,
 ) -> Vec<ScopedChange> {
     let Some(git_root) = ctx.git_root else {
         return Vec::new();
     };
+    let sub_prefix = repo_sub_prefix(&ctx.opts.root, git_root);
     let mut seen: HashSet<String> = ctx.changes.iter().map(|c| c.git_path.clone()).collect();
-    scope_changes(&ctx.opts.root, git_root, ctx.raw_changes, &[], &ctx.cfg.ignore)
-        .into_iter()
-        .filter(|ch| {
-            !matches!(ch.status, FileStatus::Deleted)
-                && pred(&ch.rel_path)
-                && seen.insert(ch.git_path.clone())
-        })
-        .collect()
+    let mut synthesized_deletions: HashSet<String> = HashSet::new();
+    let mut out = Vec::new();
+
+    for ch in ctx.raw_changes {
+        let git_path = ch.path.replace('\\', "/");
+        let old_git_path = match &ch.status {
+            FileStatus::Renamed { old_path } => Some(old_path.replace('\\', "/")),
+            _ => None,
+        };
+        let old_rel = old_git_path
+            .as_deref()
+            .and_then(|p| strip_sub_prefix(p, sub_prefix.as_deref()));
+
+        if let Some(rel_path) = strip_sub_prefix(&git_path, sub_prefix.as_deref())
+            && !is_ignored(&rel_path, &[], &ctx.cfg.ignore)
+        {
+            if !include_removed_or_renamed && matches!(ch.status, FileStatus::Deleted) {
+                continue;
+            }
+            let dest_matches = pred(&rel_path);
+            let old_matches = include_removed_or_renamed
+                && old_rel
+                    .as_deref()
+                    .is_some_and(|o| !is_ignored(o, &[], &ctx.cfg.ignore) && pred(o));
+            if (dest_matches || old_matches) && seen.insert(git_path.clone()) {
+                out.push(ScopedChange {
+                    rel_path,
+                    git_path,
+                    old_git_path,
+                    status: ch.status.clone(),
+                });
+            }
+            continue;
+        }
+
+        // Destination is ignored or outside `root`; if an unignored matching agent config was
+        // renamed away, synthesize a deletion for the old path without blocking a newly created
+        // untracked file at the same path from being collected separately.
+        if include_removed_or_renamed
+            && let (Some(old_git), Some(old_rel)) = (old_git_path, old_rel)
+            && !is_ignored(&old_rel, &[], &ctx.cfg.ignore)
+            && pred(&old_rel)
+            && synthesized_deletions.insert(old_git.clone())
+        {
+            out.push(ScopedChange {
+                rel_path: old_rel,
+                git_path: old_git,
+                old_git_path: None,
+                status: FileStatus::Deleted,
+            });
+        }
+    }
+
+    out
 }
 
 fn check_backend_exposure(
@@ -1976,26 +2026,55 @@ fn check_agent_config(ctx: &ScanCtx<'_>, has_base: bool, findings: &mut Vec<Find
         changes,
         ..
     } = *ctx;
-    let extra = collect_extra_agent_changes(ctx, agent_cfg::is_agent_config_path);
+    let sub_prefix = git_root.and_then(|gr| repo_sub_prefix(&opts.root, gr));
+    let extra = collect_extra_agent_changes(ctx, agent_cfg::is_agent_config_path, true);
     for ch in changes.iter().chain(extra.iter()) {
-        if matches!(ch.status, FileStatus::Deleted) || !agent_cfg::is_agent_config_path(&ch.rel_path)
+        // Any rename away from an agent config path (`old != new`) removes that old config
+        // (even if the destination is another agent config or skill file). Diff the old path
+        // against empty and treat the destination as newly added.
+        if let Some(old_git) = ch.old_git_path.as_deref()
+            && old_git != ch.git_path
         {
+            if has_base
+                && let Some(gr) = git_root
+                && let Some(old_rel) = strip_sub_prefix(old_git, sub_prefix.as_deref())
+                && !is_ignored(&old_rel, &[], &ctx.cfg.ignore)
+                && agent_cfg::is_agent_config_path(&old_rel)
+                && let Some(old) = git::file_at_ref(gr, &opts.base_ref, old_git)
+            {
+                findings.extend(agent_cfg::scan_agent_config_diff(&old_rel, &old, ""));
+            }
+            if agent_cfg::is_agent_config_path(&ch.rel_path)
+                && let Some(curr) =
+                    read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
+            {
+                findings.extend(agent_cfg::scan_agent_config_diff(&ch.rel_path, "", &curr));
+            }
             continue;
         }
-        let Some(curr) =
-            read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
-        else {
+        if !agent_cfg::is_agent_config_path(&ch.rel_path) {
             continue;
-        };
-        let old = if has_base && let Some(gr) = git_root {
-            git::file_at_ref(
-                gr,
-                &opts.base_ref,
-                ch.old_git_path.as_deref().unwrap_or(&ch.git_path),
-            )
-            .unwrap_or_default()
+        }
+        let old = if !matches!(ch.status, FileStatus::Added)
+            && has_base
+            && let Some(gr) = git_root
+        {
+            git::file_at_ref(gr, &opts.base_ref, &ch.git_path).unwrap_or_default()
         } else {
             String::new()
+        };
+        let curr = if matches!(ch.status, FileStatus::Deleted) {
+            if old.is_empty() {
+                continue;
+            }
+            String::new()
+        } else {
+            let Some(c) =
+                read_current_file(&opts.root, git_root, opts.staged, &ch.rel_path, &ch.git_path)
+            else {
+                continue;
+            };
+            c
         };
         findings.extend(agent_cfg::scan_agent_config_diff(&ch.rel_path, &old, &curr));
     }
@@ -2382,6 +2461,24 @@ fn walk_repo_files<'a>(
     files
 }
 
+fn repo_sub_prefix(root: &Path, git_root: &Path) -> Option<String> {
+    root.canonicalize()
+        .ok()
+        .zip(git_root.canonicalize().ok())
+        .and_then(|(r, g)| r.strip_prefix(&g).ok().map(normalize_rel))
+        .filter(|p| !p.is_empty())
+}
+
+fn strip_sub_prefix(git_path: &str, sub_prefix: Option<&str>) -> Option<String> {
+    match sub_prefix {
+        Some(prefix) => {
+            let with_slash = format!("{prefix}/");
+            git_path.strip_prefix(&with_slash).map(str::to_string)
+        }
+        None => Some(git_path.to_string()),
+    }
+}
+
 fn scope_changes(
     root: &Path,
     git_root: &Path,
@@ -2389,25 +2486,13 @@ fn scope_changes(
     default_ignores: &[&str],
     user_ignores: &[String],
 ) -> Vec<ScopedChange> {
-    let sub_prefix = root
-        .canonicalize()
-        .ok()
-        .zip(git_root.canonicalize().ok())
-        .and_then(|(r, g)| r.strip_prefix(&g).ok().map(normalize_rel))
-        .filter(|p| !p.is_empty());
+    let sub_prefix = repo_sub_prefix(root, git_root);
 
     let mut out = Vec::new();
     for ch in raw {
         let git_path = ch.path.replace('\\', "/");
-        let rel_path = match &sub_prefix {
-            Some(prefix) => {
-                let with_slash = format!("{prefix}/");
-                match git_path.strip_prefix(&with_slash) {
-                    Some(rest) => rest.to_string(),
-                    None => continue,
-                }
-            }
-            None => git_path.clone(),
+        let Some(rel_path) = strip_sub_prefix(&git_path, sub_prefix.as_deref()) else {
+            continue;
         };
 
         if is_ignored(&rel_path, default_ignores, user_ignores) {

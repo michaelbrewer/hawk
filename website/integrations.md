@@ -14,7 +14,7 @@ For cross-agent repository guidance in `AGENTS.md`, opt in with `hawk init --age
 ## Agent and Git hooks
 
 - **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`. On failure the adapter returns `{"decision":"continue","reason":"..."}`. Currently uses `Stop` hooks only (destructive-command pre-tool guard tracked in Issue #18).
-- **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk hook-stop --agent claude` + `PreToolUse` hook with matcher `Bash|PowerShell` running `hawk hook-pretool --agent claude`). Stop returns `{"decision":"block","reason":"..."}`; PreToolUse returns `ask` on destructive commands.
+- **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk hook-stop --agent claude` + `PreToolUse` hook with matcher `Bash|PowerShell` running `hawk hook-pretool --agent claude`). Stop returns `{"decision":"block","reason":"..."}`; PreToolUse returns `ask` on destructive commands. Pass `--harden-claude` (with `--target claude` or `--target all`) to also idempotently merge baseline `permissions.deny` rules for `.env*`, `**/*.pem`, `**/*.key`, and `**/*.tfstate*` without overwriting existing settings.
 - **Cursor:** `.cursor/hooks.json` (`stop` hook running `hawk hook-stop --agent cursor` + `beforeShellExecution` hook running `hawk hook-pretool --agent cursor`) + `.cursor/rules/hawk.mdc`. Cursor continues only when `stop` prints a non-empty `followup_message`, and `beforeShellExecution` returns `ask` on destructive commands.
 - **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` with matcher `Bash|run_terminal_command` and `failClosed: true` running `hawk hook-pretool --agent grok` + `Stop`) + `.grok/rules/hawk.md`. The Terminal UI loads every `*.md` in `.grok/rules/`; a compatibility copy is also written to `.grok/hawk-agent.md`. Trust the folder with `/hooks-trust` before project hooks run. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate, and `Stop` stdout is ignored, so Hawk denies destructive commands and denies `git commit` / `git push` on `PreToolUse` when the working-tree `hawk check` fails. Agents Window / Grok Build desktop also get a Cursor-style `stop` hook in `.cursor/hooks.json`.
 - **OpenAI Codex:** `.codex/hooks.json` (`Stop` hook running `hawk hook-stop --agent codex` + `PreToolUse` hook with matcher `Bash|shell|exec_command` running `hawk hook-pretool --agent codex`, returning `deny` on destructive commands). Review and trust the hook with `/hooks` before Codex will run it.
@@ -45,6 +45,10 @@ Caught destructive commands (and their `.hawk.toml` `[pretool]` rule IDs):
 - `supabase-db-reset`: `supabase db reset`
 - `supabase-db-push`: `supabase db push` targeting remote/linked databases (excluding `--local`, `--dry-run`, and `--help`)
 - `drop-database`: `DROP DATABASE` / `DROP SCHEMA ... CASCADE` / `dropdb`
+- `terraform-destroy`: `terraform destroy`, `tofu destroy`, `terraform apply -destroy`, and `tofu apply -destroy` (excluding `-help` / `--help`)
+- `terraform-auto-approve`: `terraform`/`tofu apply -auto-approve` / `--auto-approve` and `destroy -auto-approve` (excluding `-help` / `--help`)
+- `kubectl-delete-namespace`: `kubectl delete namespace|namespaces|ns <name>` and `kubectl delete ns/<name>` / `namespace/<name>` (excluding `--dry-run=client|server` and `--help`)
+- `kubectl-delete-all`: `kubectl delete ... --all` (safe single-resource deletes such as `kubectl delete pod my-pod`, `--dry-run=client|server`, and `--help` stay allowed)
 
 Teams that routinely use specific commands (for example, lease-checked force pushes or local Supabase resets) can opt out individual rule IDs in `.hawk.toml`:
 
@@ -53,7 +57,7 @@ Teams that routinely use specific commands (for example, lease-checked force pus
 allow = ["git-force-with-lease", "supabase-db-reset"]
 ```
 
-All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-force-push`, `git-force-with-lease`, `schema-reset`, `schema-push`, `supabase-db-reset`, `supabase-db-push`, `drop-database` (plus `"all"`). Matching is case-insensitive, and allowing one rule still checks any remaining commands in a shell chain.
+All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-force-push`, `git-force-with-lease`, `schema-reset`, `schema-push`, `supabase-db-reset`, `supabase-db-push`, `drop-database`, `terraform-destroy`, `terraform-auto-approve`, `kubectl-delete-namespace`, `kubectl-delete-all` (plus `"all"`). Matching is case-insensitive, and allowing one rule still checks any remaining commands in a shell chain.
 
 `hawk hook-pretool` is a pattern-matching guardrail, not a sandbox: obfuscated commands can still run, and hosts without a blocking pre-tool hook are unprotected. Removing `hawk hook-pretool` from watched hook files or adding new `[pretool].allow` entries in PR diffs is flagged by `HAWK010`.
 
