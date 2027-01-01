@@ -5,7 +5,7 @@ description: .hawk.toml checks, ignores, policy overrides, frameworks, custom la
 
 # Configuration
 
-Hawk runs with zero config. `hawk init` writes a starter `.hawk.toml`. `hawk init --detect` fills languages, monorepo roots, and installed plugins.
+Hawk runs with zero config. `hawk init` writes a starter `.hawk.toml`. `hawk init --detect` fills languages, monorepo roots, and installed plugins. Pass `--dry-run` to preview changes before writing, and `--agents-md` to opt into adding Hawk guidance to `AGENTS.md`.
 
 ## Checks and ignores
 

@@ -134,6 +134,14 @@ enum Commands {
         /// Run the interactive onboarding wizard (implies --detect)
         #[arg(long, short = 'i')]
         interactive: bool,
+
+        /// Preview generated configuration and agent guidance without writing files
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Also write or update Hawk guardrail guidance in AGENTS.md (opt-in)
+        #[arg(long)]
+        agents_md: bool,
     },
 
     /// Generate deduplicated, agent-ready GitHub or Linear issues from guardrail findings
@@ -565,16 +573,43 @@ fn main() -> ExitCode {
             force,
             detect,
             interactive,
+            dry_run,
+            agents_md,
         } => {
+            let root = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
             if detect || interactive {
-                let root = path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| PathBuf::from("."));
-                match wizard::run_interactive_wizard(&root, &path, force, !interactive) {
+                let opts = wizard::InitOptions {
+                    force,
+                    non_interactive: !interactive,
+                    dry_run,
+                    agents_md,
+                };
+                match wizard::run_init_wizard(&root, &path, &opts) {
                     Ok(summary) => {
                         println!("{summary}");
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(e) => {
+                        eprintln!("hawk error: {e}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            let agents_path = root.join("AGENTS.md");
+            if dry_run {
+                match wizard::format_init_preview(
+                    &path,
+                    config::starter_toml(),
+                    force,
+                    agents_md.then_some(agents_path.as_path()),
+                    true,
+                ) {
+                    Ok(preview) => {
+                        print!("{preview}");
                         return ExitCode::SUCCESS;
                     }
                     Err(e) => {
@@ -590,11 +625,30 @@ fn main() -> ExitCode {
                 );
                 return ExitCode::from(2);
             }
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+                && let Err(e) = fs::create_dir_all(parent)
+            {
+                eprintln!(
+                    "hawk error: failed to create directory {}: {e}",
+                    parent.display()
+                );
+                return ExitCode::from(2);
+            }
             if let Err(e) = fs::write(&path, config::starter_toml()) {
                 eprintln!("hawk error: failed to write {}: {e}", path.display());
                 return ExitCode::from(2);
             }
             println!("Created {}", path.display());
+            if agents_md {
+                match hooks::write_agents_md_guidance(&agents_path) {
+                    Ok(action) => println!("AGENTS.md ({}): {action}", agents_path.display()),
+                    Err(e) => {
+                        eprintln!("hawk error: {e}");
+                        return ExitCode::from(2);
+                    }
+                }
+            }
             ExitCode::SUCCESS
         }
 

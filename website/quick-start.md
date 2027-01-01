@@ -47,8 +47,10 @@ Open `hawk-report.html` in a browser to filter findings and copy Agent Fix Promp
 ## First-time setup
 
 ```bash
-hawk init --detect        # non-interactive auto-detection
-hawk init --interactive   # guided wizard
+hawk init --detect --dry-run   # preview tailored .hawk.toml without writing
+hawk init --detect             # non-interactive auto-detection
+hawk init --detect --agents-md # also append/update opt-in guidance in AGENTS.md
+hawk init --interactive        # guided wizard (previews before writing)
 hawk hooks install --target all
 hawk check --base origin/main
 ```

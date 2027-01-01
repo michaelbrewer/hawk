@@ -1,4 +1,5 @@
 use crate::config::{self, Config};
+use crate::hooks;
 use crate::lang::LanguageRegistry;
 use crate::plugins::{self, PluginPreset};
 use std::collections::{BTreeSet, HashSet};
@@ -188,14 +189,81 @@ pub fn render_tailored_toml(
     out
 }
 
-/// Inspect `root`, optionally prompt on stdin, write `target_path`, and return a summary.
-pub fn run_interactive_wizard(
+/// Options controlling `run_init_wizard`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InitOptions {
+    pub force: bool,
+    pub non_interactive: bool,
+    pub dry_run: bool,
+    pub agents_md: bool,
+}
+
+/// Format a preview of `.hawk.toml` and optional `AGENTS.md` changes without writing files.
+pub fn format_init_preview(
+    target_path: &Path,
+    config_content: &str,
+    force: bool,
+    agents_path: Option<&Path>,
+    dry_run: bool,
+) -> Result<String, String> {
+    let config_action = if target_path.exists() {
+        if force {
+            "overwrite"
+        } else {
+            "overwrite (requires --force)"
+        }
+    } else {
+        "create"
+    };
+    let prefix = if dry_run { "[dry-run] " } else { "" };
+    let mut out = format!(
+        "{prefix}--- {} ({config_action}) ---\n{config_content}",
+        target_path.display()
+    );
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+
+    if let Some(agents) = agents_path {
+        let existing = if agents.exists() {
+            Some(
+                fs::read_to_string(agents)
+                    .map_err(|e| format!("failed to read {}: {e}", agents.display()))?,
+            )
+        } else {
+            None
+        };
+        let (_merged, action) = hooks::preview_agents_md_merge(existing.as_deref());
+        if action == "unchanged" {
+            let _ = writeln!(
+                out,
+                "\n{prefix}--- {} (unchanged — no modifications will be made) ---",
+                agents.display()
+            );
+        } else {
+            let _ = write!(
+                out,
+                "\n{prefix}--- {} ({action}) ---\n{}",
+                agents.display(),
+                hooks::render_agents_md_block()
+            );
+            if !out.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+/// Inspect `root`, optionally prompt on stdin, preview/write `target_path` and optional
+/// `AGENTS.md` guidance, and return a summary.
+pub fn run_init_wizard(
     root: &Path,
     target_path: &Path,
-    force: bool,
-    non_interactive: bool,
+    opts: &InitOptions,
 ) -> Result<String, String> {
-    if target_path.exists() && !force {
+    if target_path.exists() && !opts.force && !opts.dry_run {
         return Err(format!(
             "{} already exists (re-run with --force to overwrite)",
             target_path.display()
@@ -207,8 +275,8 @@ pub fn run_interactive_wizard(
 
     println!("{}", format_detected_summary(&profile));
 
-    let (enable_plugins, strict_dead_code) = if non_interactive {
-        (!profile.installed_plugins.is_empty(), false)
+    let (enable_plugins, strict_dead_code, include_agents_md) = if opts.non_interactive {
+        (!profile.installed_plugins.is_empty(), false, opts.agents_md)
     } else {
         let enable_plugins = if profile.installed_plugins.is_empty() {
             false
@@ -225,10 +293,38 @@ pub fn run_interactive_wizard(
             "Use strict dead-code mode (\"error\") instead of legacy-friendly \"warn\"?",
             false,
         )?;
-        (enable_plugins, strict_dead_code)
+        let include_agents_md = prompt_yes_no(
+            "Add/update Hawk guardrail guidance in AGENTS.md?",
+            opts.agents_md,
+        )?;
+        (enable_plugins, strict_dead_code, include_agents_md)
     };
 
     let content = render_tailored_toml(&profile, enable_plugins, strict_dead_code);
+    let agents_path = root.join("AGENTS.md");
+    let preview_agents = include_agents_md.then_some(agents_path.as_path());
+
+    if opts.dry_run {
+        return format_init_preview(target_path, &content, opts.force, preview_agents, true);
+    }
+
+    if !opts.non_interactive {
+        let preview = format_init_preview(target_path, &content, opts.force, preview_agents, false)?;
+        print!("{preview}");
+        let confirm_prompt = if include_agents_md {
+            format!(
+                "Write {} and update {}?",
+                target_path.display(),
+                agents_path.display()
+            )
+        } else {
+            format!("Write {}?", target_path.display())
+        };
+        if !prompt_yes_no(&confirm_prompt, true)? {
+            return Ok("Aborted — no files written.".to_string());
+        }
+    }
+
     if let Some(parent) = target_path.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -237,6 +333,13 @@ pub fn run_interactive_wizard(
     }
     fs::write(target_path, content)
         .map_err(|e| format!("failed to write {}: {e}", target_path.display()))?;
+
+    let agents_status = if include_agents_md {
+        let action = hooks::write_agents_md_guidance(&agents_path)?;
+        format!("\nAGENTS.md ({}): {action}.", agents_path.display())
+    } else {
+        String::new()
+    };
 
     let hook_target = match profile.detected_agents.as_slice() {
         [] => "git",
@@ -251,13 +354,32 @@ pub fn run_interactive_wizard(
     let dead_code_mode = if strict_dead_code { "error" } else { "warn" };
 
     Ok(format!(
-        "Wrote {} (dead-code = \"{dead_code_mode}\", plugins: {plugins_status}).\n\
+        "Wrote {} (dead-code = \"{dead_code_mode}\", plugins: {plugins_status}).{agents_status}\n\
          Next steps:\n  \
          1. hawk hooks install --target {hook_target}\n  \
          2. hawk baseline\n  \
          3. hawk check",
         target_path.display()
     ))
+}
+
+/// Inspect `root`, optionally prompt on stdin, write `target_path`, and return a summary.
+pub fn run_interactive_wizard(
+    root: &Path,
+    target_path: &Path,
+    force: bool,
+    non_interactive: bool,
+) -> Result<String, String> {
+    run_init_wizard(
+        root,
+        target_path,
+        &InitOptions {
+            force,
+            non_interactive,
+            dry_run: false,
+            agents_md: false,
+        },
+    )
 }
 
 fn format_detected_summary(profile: &RepoProfile) -> String {
@@ -633,5 +755,110 @@ mod tests {
 
         assert!(run_interactive_wizard(dir.path(), &target, false, true).is_err());
         assert!(run_interactive_wizard(dir.path(), &target, true, true).is_ok());
+    }
+
+    #[test]
+    fn run_init_wizard_dry_run_writes_nothing_even_when_config_exists() {
+        let dir = TempDir::new("wizard-dry-run");
+        write_file(&dir.path().join("src/lib.rs"), "pub fn hi() {}\n");
+        let target = dir.path().join(".hawk.toml");
+        let agents_path = dir.path().join("AGENTS.md");
+
+        let preview = run_init_wizard(
+            dir.path(),
+            &target,
+            &InitOptions {
+                force: false,
+                non_interactive: true,
+                dry_run: true,
+                agents_md: true,
+            },
+        )
+        .unwrap();
+        assert!(preview.contains("[checks]"));
+        assert!(preview.contains("create"));
+        assert!(preview.contains(hooks::AGENTS_MD_START_MARKER));
+        assert!(!target.exists());
+        assert!(!agents_path.exists());
+
+        // Existing .hawk.toml with force: false must still succeed in dry-run and remain untouched.
+        write_file(&target, "# existing config\n");
+        write_file(&agents_path, "# Team Guide\nKeep tests fast.\n");
+        let overwrite_preview = run_init_wizard(
+            dir.path(),
+            &target,
+            &InitOptions {
+                force: false,
+                non_interactive: true,
+                dry_run: true,
+                agents_md: true,
+            },
+        )
+        .unwrap();
+        assert!(overwrite_preview.contains("overwrite (requires --force)"));
+        assert!(overwrite_preview.contains("append"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "# existing config\n");
+        assert_eq!(
+            fs::read_to_string(&agents_path).unwrap(),
+            "# Team Guide\nKeep tests fast.\n"
+        );
+
+        // When AGENTS.md already has legacy marker, dry-run preview reports unchanged without printing a new block.
+        write_file(&agents_path, "<!-- hawk-guardrail -->\nKeep custom.\n");
+        let unchanged_preview = run_init_wizard(
+            dir.path(),
+            &target,
+            &InitOptions {
+                force: true,
+                non_interactive: true,
+                dry_run: true,
+                agents_md: true,
+            },
+        )
+        .unwrap();
+        assert!(unchanged_preview.contains("unchanged — no modifications will be made"));
+        assert!(!unchanged_preview.contains(hooks::AGENTS_MD_START_MARKER));
+    }
+
+    #[test]
+    fn run_init_wizard_agents_md_appends_and_is_idempotent() {
+        let dir = TempDir::new("wizard-agents-md");
+        write_file(&dir.path().join("src/lib.rs"), "pub fn hi() {}\n");
+        let target = dir.path().join(".hawk.toml");
+        let agents_path = dir.path().join("AGENTS.md");
+        let existing = "# Team Guide\n\nFollow repo conventions.\n";
+        write_file(&agents_path, existing);
+
+        let first = run_init_wizard(
+            dir.path(),
+            &target,
+            &InitOptions {
+                force: false,
+                non_interactive: true,
+                dry_run: false,
+                agents_md: true,
+            },
+        )
+        .unwrap();
+        assert!(first.contains("append"));
+        assert!(Config::load(&target).is_ok());
+
+        let after_first = fs::read_to_string(&agents_path).unwrap();
+        assert!(after_first.starts_with(existing));
+        assert!(after_first.contains(hooks::render_agents_md_block()));
+
+        let second = run_init_wizard(
+            dir.path(),
+            &target,
+            &InitOptions {
+                force: true,
+                non_interactive: true,
+                dry_run: false,
+                agents_md: true,
+            },
+        )
+        .unwrap();
+        assert!(second.contains("unchanged"));
+        assert_eq!(fs::read_to_string(&agents_path).unwrap(), after_first);
     }
 }
