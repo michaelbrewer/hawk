@@ -122,7 +122,104 @@ Flags newly added type-escape hatches on diff lines (or whole files with `--all`
 
 ## KEEN021 — swallowed errors
 
-Flags newly added empty `catch` blocks and empty promise `.catch(() => {})` / `.catch(function() {})` handlers (TypeScript, JavaScript, Java, C#), Python `except: pass` / `...`, and unambiguous ignored Go errors (`_ = err`, empty `if err != nil {}`, `if err := f(); err != nil {}`). A nearby explanatory comment waives the finding. Defaults to **warning**.
+Flags newly added error handlers that silently discard failures without handling, logging, rethrowing, or explaining why ignoring the error is safe. Diff-scoped to newly added lines on PR/working-tree scans and whole-file on `--all` (or non-git trees). Defaults to **warning** (`swallowed-errors`).
+
+### Why this rule exists
+
+Silently swallowing an error is one of the fastest ways for both humans and AI coding agents to turn a loud, obvious bug into silent data corruption or hours of debugging later:
+
+- **Agents use empty catches as a shortcut:** when a test, script, or helper throws unexpectedly, adding `catch {}`, `.catch(() => {})`, `except Exception: pass`, or `_ = err` makes the immediate failure disappear without fixing the underlying cause.
+- **Failures lose context at the boundary:** once an exception or Go `error` is dropped, stack traces, status codes, and root causes vanish—causing downstream code to fail far from the real fault (or succeed with half-written state).
+- **Intentional ignores should be explicit and reviewable:** sometimes ignoring an error *is* valid (for example, best-effort cleanup when the caller already captured the primary error, or probing an optional resource). Requiring a short comment explaining **why** forces the author or agent to justify ignoring the failure and makes the trade-off obvious in code review.
+
+### What it catches
+
+| Language | Symbol | Patterns flagged |
+| --- | --- | --- |
+| **TypeScript / JavaScript** | `empty-catch` | Empty `catch {}` / `catch (e) {}` clauses (including semicolon-only bodies) and empty promise handlers: `.catch(() => {})`, `.catch(e => {})`, `.catch(async () => {})`, `.catch(function() {})`. |
+| **Java / C#** | `empty-catch` | Empty `catch (...) {}` clauses, including C# `catch (...) when (...) {}` filters. |
+| **Python** | `except-pass` | Bare `except:` and broad `except Exception:` / `except BaseException:` blocks whose body contains only `pass` or `...` (single-line or multi-line). |
+| **Go** | `ignored-error`, `empty-err-check` | Unambiguous discards (`_ = err`) and empty `if err != nil {}` / `if err := f(); err != nil {}` blocks. |
+
+### What stays quiet
+
+- **Handled errors:** any block that logs, wraps, returns, rethrows, or recovers from the error.
+- **Narrow Python exceptions:** specific catches such as `except ImportError: pass` or `except KeyError: pass` are not flagged.
+- **Strings, docstrings, and comments:** comment- and string-stripping runs first, so `"catch {}"`, `"_ = err"`, or example snippets inside docstrings never trigger findings.
+- **Explained intentional ignores:** a human-readable comment inside the empty block, on the opening `catch`/`except`/`if` line, or on the immediately adjacent comment-only line around that opening line waives the finding (comments placed *after* a multi-line block's closing `}` do not). Bare tool directives (`// eslint-disable`, `// @ts-ignore`, `// nolint`, `// pragma warning`, `// keenrule:ignore`) and URLs inside strings (`"https://..."`) do **not** count as explanations.
+
+### How to fix
+
+1. **Preferred — handle, log, or propagate the failure** (or narrow the caught exception type in Python).
+2. **When ignoring is genuinely intentional — explain why in a comment** rather than adding `keenrule:ignore`. A real rationale satisfies `KEEN021` directly, stays clear for future readers, and avoids triggering `KEEN010` suppression warnings.
+
+```ts
+// Flagged (KEEN021)
+try {
+  await cleanupTempFile(path);
+} catch (err) {}
+
+fetchMetrics(url).catch(() => {});
+
+// Preferred: handle or log
+try {
+  await cleanupTempFile(path);
+} catch (err) {
+  logger.warn("failed to remove temp file", { path, err });
+}
+
+// Allowed when intentional: explain why swallowing is safe
+try {
+  await cleanupTempFile(path);
+} catch {
+  // Best-effort cleanup; OS reaps temp files on restart and primary result already succeeded.
+}
+```
+
+```python
+# Flagged (KEEN021)
+try:
+    load_optional_cache()
+except Exception:
+    pass
+
+# Allowed: catch a specific exception, or document why broad ignore is safe
+try:
+    import readline
+except ImportError:
+    pass
+
+try:
+    load_optional_cache()
+except Exception:
+    # Cache warm-up is optional; callers fall back to primary storage.
+    pass
+```
+
+```go
+// Flagged (KEEN021)
+if err := conn.Close(); err != nil {}
+
+// Preferred: return or log; or explain why discarding is intentional
+if err := conn.Close(); err != nil {
+    // Connection is already torn down after response flush; nothing actionable to recover.
+}
+```
+
+### Configuration
+
+`KEEN021` defaults to `warn`. Escalate it to a blocking error globally, or scope overrides (for example in throwaway E2E harness helpers) in `.keenrule.toml`:
+
+```toml
+[policy.rules]
+swallowed-errors = "error"
+
+[[policy.overrides]]
+paths = ["apps/*/e2e/**"]
+rules = { swallowed-errors = "warn" }
+```
+
+On diff scans, newly added `keenrule:ignore` markers are flagged by `KEEN010` and stripped before `KEEN021` runs so a same-PR suppression cannot hide new findings (even at default `warn`); pre-existing committed ignores and `--all` scans still honor them locally. Prefer handling the error or writing a real explanatory comment instead.
 
 ## KEEN022 — over-mocking
 
