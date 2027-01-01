@@ -190,7 +190,7 @@ fn is_ternary_branch(line: &str, match_start: usize, matched: &str) -> bool {
     before[..before.len() - 1].trim_end().ends_with('?')
 }
 
-fn has_placeholder(matched: &str) -> bool {
+pub(crate) fn has_placeholder(matched: &str) -> bool {
     let body = matched
         .strip_prefix("sk_live_")
         .or_else(|| matched.strip_prefix("rk_live_"))
@@ -1501,5 +1501,19 @@ mod tests {
         assert!(skipped.is_empty());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn has_placeholder_distinguishes_example_tokens_from_real_keys() {
+        let placeholder_sb = format!("sb_secret_{}", "your_key_here");
+        let example_sb = format!("sb_secret_{}", "example_value");
+        let placeholder_sk = format!("sk_live_{}", "placeholder_123456");
+        let real_sb = format!("sb_secret_{}", "abcdefghijklmnop");
+        let real_sk = format!("sk_live_{}", "51AbCdEfGhIjKlMnOpQrStUvWx");
+        assert!(has_placeholder(&placeholder_sb));
+        assert!(has_placeholder(&example_sb));
+        assert!(has_placeholder(&placeholder_sk));
+        assert!(!has_placeholder(&real_sb));
+        assert!(!has_placeholder(&real_sk));
     }
 }

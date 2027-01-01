@@ -78,7 +78,7 @@ Diff scans evaluate checks (including `HAWK011`–`HAWK018` and `HAWK020`–`HAW
 Catches backend exposure mistakes common in AI-built web and mobile apps:
 
 - Secret-bearing public client env prefixes (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`, `PUBLIC_`), while keeping intentionally public values such as Supabase anon/publishable keys and Firebase database URLs allowed.
-- Supabase service-role or `sb_secret_` credential usage in client code (server routes, Edge Functions, and Next.js `getStaticProps`/`getServerSideProps` stay allowed).
+- Supabase service-role or `sb_secret_` credential usage in client code (server routes, Edge Functions, and Next.js `getStaticProps`/`getServerSideProps` blocks in Pages Router files stay allowed while component code in the same page file is still checked).
 - Supabase migration tables created without `ENABLE ROW LEVEL SECURITY` (**warning**) or migrations that run `DISABLE ROW LEVEL SECURITY` (**error**).
 - Wide-open Firebase rules (`allow read, write: if true` / `".write": true` as **error**; unauthenticated read rules as **warning**).
 
