@@ -174,6 +174,20 @@ pub fn file_at_ref(root: &Path, git_ref: &str, rel_path: &str) -> Option<String>
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// Lists all tracked files under `root` via a single `git ls-files -z` call.
+pub fn list_tracked_files(root: &Path) -> Option<Vec<String>> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["-c", "core.quotepath=false", "ls-files", "-z"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(parse_nul_paths(&out.stdout))
+}
+
 /// Lists all tracked and non-ignored untracked files under `root` respecting `.gitignore`.
 pub fn list_non_ignored_files(root: &Path) -> Option<Vec<String>> {
     let out = Command::new("git")
@@ -193,15 +207,15 @@ pub fn list_non_ignored_files(root: &Path) -> Option<Vec<String>> {
     if !out.status.success() {
         return None;
     }
-    let mut files = Vec::new();
-    for raw in out.stdout.split(|&b| b == 0) {
-        if raw.is_empty() {
-            continue;
-        }
-        let s = String::from_utf8_lossy(raw).replace('\\', "/");
-        files.push(s);
-    }
-    Some(files)
+    Some(parse_nul_paths(&out.stdout))
+}
+
+fn parse_nul_paths(stdout: &[u8]) -> Vec<String> {
+    stdout
+        .split(|&b| b == 0)
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| String::from_utf8_lossy(raw).replace('\\', "/"))
+        .collect()
 }
 
 pub fn added_line_map(
@@ -684,6 +698,15 @@ index 1111111..2222222 100644
         assert_eq!(working.get("new name.rs"), Some(&(Some(0), Some(0))));
         assert_eq!(working.get("Cargo.lock"), Some(&(Some(1), Some(0))));
         assert_eq!(working.get("blob.bin"), Some(&(None, None)));
+
+        let tracked = list_tracked_files(&base).unwrap();
+        assert!(tracked.contains(&"new name.rs".to_string()));
+        assert!(tracked.contains(&"blob.bin".to_string()));
+        fs::write(base.join("untracked.txt"), "hi\n").unwrap();
+        let tracked_after = list_tracked_files(&base).unwrap();
+        assert!(!tracked_after.contains(&"untracked.txt".to_string()));
+        let non_ignored = list_non_ignored_files(&base).unwrap();
+        assert!(non_ignored.contains(&"untracked.txt".to_string()));
     }
 
     #[test]

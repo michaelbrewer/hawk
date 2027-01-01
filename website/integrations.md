@@ -94,6 +94,19 @@ hawk lsp
 
 `hawk lsp` publishes diagnostics on open/change/save and offers `WorkspaceEdit` quick-fixes. Editor setup lives in [`editors/vscode/`](https://github.com/michaelbrewer/hawk/blob/main/editors/vscode/README.md).
 
+## Repository readiness
+
+```bash
+hawk readiness
+hawk readiness --format json
+hawk readiness --min-tier 2
+```
+
+`hawk readiness` runs offline and assesses static local repository posture for safe AI coding agent workflows across 6 pillars (`agent-containment`, `secret-state-hygiene`, `verification-loop`, `ci-gate-integrity`, `reproducibility`, and stack-conditional `operational-signals`), grading repositories into concrete prerequisite tiers (**Tier 0** through **Tier 3**).
+
+- **Strictly non-blocking by default:** exits `0` unless you pass `--min-tier <0..3>` as an explicit onboarding gate, and never runs inside `hawk check`, `hawk hook-stop`, or `hawk hook-pretool`.
+- **Honest local boundary:** emits a sibling versioned `ReadinessReport` JSON schema (`schema_version: "1.0"`, leaving `CheckReport` unchanged) and explicitly lists controls that cannot be verified locally (SCM branch protection / required reviewers, developer `~/.claude/settings.json`, live cloud / AWS Well-Architected posture, and DB backups / rollback alarms).
+
 ## Issue queues
 
 ```bash

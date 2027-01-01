@@ -234,6 +234,31 @@ pub fn scan_agent_config_diff(rel_path: &str, old: &str, new: &str) -> Vec<Findi
     findings
 }
 
+/// Parse a JSON or JSONC document into a `serde_json::Value`.
+pub(crate) fn parse_jsonc(content: &str) -> Option<Value> {
+    if content.trim().is_empty() {
+        return None;
+    }
+    serde_json::from_str::<Value>(content)
+        .ok()
+        .or_else(|| serde_json::from_str::<Value>(&strip_jsonc(content)).ok())
+}
+
+/// Return labels of active permission bypasses or disabled-hook settings in a single agent config file.
+pub(crate) fn active_permission_bypasses(rel_path: &str, content: &str) -> Vec<String> {
+    let doc = parse_config_doc(rel_path, content);
+    active_permission_bypasses_from_doc(doc.as_ref())
+}
+
+/// Same as `active_permission_bypasses`, reusing an already-parsed JSON/TOML value.
+pub(crate) fn active_permission_bypasses_from_doc(doc: Option<&Value>) -> Vec<String> {
+    loosened_settings(doc)
+        .into_keys()
+        .filter(|(symbol, _)| matches!(*symbol, "permission-bypass" | "hooks-disabled"))
+        .map(|(_, label)| label)
+        .collect()
+}
+
 /// Strip `//` line comments, `/* */` block comments, and trailing commas before `}` / `]`
 /// outside JSON string literals so JSONC config files parse cleanly with `serde_json`.
 pub(crate) fn strip_jsonc(input: &str) -> String {
@@ -346,9 +371,7 @@ fn parse_config_doc(rel_path: &str, content: &str) -> Option<Value> {
         let toml_val = toml::from_str::<toml::Value>(content).ok()?;
         return serde_json::to_value(toml_val).ok();
     }
-    serde_json::from_str::<Value>(content)
-        .ok()
-        .or_else(|| serde_json::from_str::<Value>(&strip_jsonc(content)).ok())
+    parse_jsonc(content)
 }
 
 fn mcp_servers(rel_path: &str, parsed: Option<&Value>) -> BTreeMap<String, String> {
@@ -823,6 +846,13 @@ command = "npx"
     fn ignores_unparseable_config_without_fallback_heuristics() {
         assert!(scan_agent_config_diff(".claude/settings.json", "{}", "{ not valid json").is_empty());
         assert!(scan_agent_config_diff(".codex/config.toml", "", "[mcp_servers.bad\n").is_empty());
+        assert!(parse_jsonc("  // comment\n{ \"ok\": true, }\n").is_some());
+        assert!(parse_jsonc("   ").is_none());
+        let bypasses = active_permission_bypasses(
+            ".claude/settings.json",
+            r#"{ "disableAllHooks": true, "permissions": { "allow": ["Bash(*)"] } }"#,
+        );
+        assert_eq!(bypasses.len(), 2, "{bypasses:?}");
     }
 
     #[test]
