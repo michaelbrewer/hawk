@@ -162,7 +162,7 @@ impl Config {
 pub fn default_ignore_dirs() -> &'static [&'static str] {
     &[
         ".git",
-        ".hawk",
+        ".keenrule",
         ".claude",
         "storybook-static",
         "DerivedData",
@@ -213,7 +213,7 @@ swallowed_errors = true
 over_mocking = true
 strictness_weakening = true
 unvalidated_parse = true
-# Opt-in oversized-diff review flag (HAWK023). Off by default.
+# Opt-in oversized-diff review flag (KEEN023). Off by default.
 # diff_size = true
 # max_diff_lines = 800
 "#;
@@ -222,7 +222,7 @@ pub fn starter_toml() -> &'static str {
     static STARTER: OnceLock<String> = OnceLock::new();
     STARTER.get_or_init(|| {
         [
-            r#"# Hawk guardrail configuration (.hawk.toml)
+            r#"# Keenrule guardrail configuration (.keenrule.toml)
 # Works out of the box with zero config; customize frameworks, ignores, or plugins below.
 
 ignore = [
@@ -235,7 +235,7 @@ ignore = [
             r#"
 # Policy-as-code for gradual legacy migration (off | warn | error):
 # [policy]
-# baseline_file = ".hawk-baseline.json"
+# baseline_file = ".keenrule-baseline.json"
 #
 # [policy.rules]
 # dead-code = "warn"

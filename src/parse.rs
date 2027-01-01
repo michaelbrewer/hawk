@@ -1,5 +1,5 @@
 // shortcut: lexical comment/string-aware block analyzer rather than full compiler AST/LSP;
-// upgrade to tree-sitter or external compiler plugins in .hawk.toml if overload/dynamic dispatch precision is needed.
+// upgrade to tree-sitter or external compiler plugins in .keenrule.toml if overload/dynamic dispatch precision is needed.
 
 use crate::lang::{BlockStyle, CommentStyle, LanguageSpec};
 use std::collections::HashMap;
@@ -871,7 +871,7 @@ pub fn extract_symbols_in(
             class_brace_depth = brace_depth;
         }
 
-        let has_inline_ignore = raw_line.contains("hawk:ignore") || prev_raw.contains("hawk:ignore");
+        let has_inline_ignore = raw_line.contains("keenrule:ignore") || prev_raw.contains("keenrule:ignore");
         let is_test_ann = pending_annotations.iter().any(|a| lang.is_test_annotation(a))
             || lang.is_test_annotation(trimmed);
         let is_entry_ann = pending_annotations

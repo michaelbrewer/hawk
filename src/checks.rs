@@ -264,7 +264,7 @@ pub fn run_checks(
 
     let mut findings = Vec::new();
 
-    // 1. HAWK001: require-tests
+    // 1. KEEN001: require-tests
     if run_require_tests && in_git_repo && let Some(ref gr) = git_root {
         check_require_tests(
             opts,
@@ -277,7 +277,7 @@ pub fn run_checks(
         );
     }
 
-    // 2. HAWK002 & HAWK003: no-removed-tests
+    // 2. KEEN002 & KEEN003: no-removed-tests
     if run_no_removed_tests && has_base && let Some(ref gr) = git_root {
         check_no_removed_tests(opts, gr, &changes, registry, &mut findings);
     }
@@ -294,8 +294,8 @@ pub fn run_checks(
         registry,
     };
 
-    // Single-pass incremental disk cache (.hawk/cache.json) shared across full-repo phases.
-    let use_disk_cache = !opts.no_cache && std::env::var_os("HAWK_NO_CACHE").is_none();
+    // Single-pass incremental disk cache (.keenrule/cache.json) shared across full-repo phases.
+    let use_disk_cache = !opts.no_cache && std::env::var_os("KEENRULE_NO_CACHE").is_none();
     let needs_repo_cache = !repo_files.is_empty()
         && (run_dead_code
             || ((opts.all || !in_git_repo) && (run_require_assertions || run_no_secrets)));
@@ -317,22 +317,22 @@ pub fn run_checks(
         None
     };
 
-    // 3. HAWK004 & HAWK005: require-assertions
+    // 3. KEEN004 & KEEN005: require-assertions
     if run_require_assertions {
         check_require_assertions(&scan_ctx, scan_cache.as_ref(), &mut findings);
     }
 
-    // 4. HAWK006: dead-code (parallel repo-wide identifier scan)
+    // 4. KEEN006: dead-code (parallel repo-wide identifier scan)
     if run_dead_code {
         check_dead_code(&scan_ctx, scan_cache.as_ref(), &mut findings);
     }
 
-    // 5. HAWK007: no-secrets
+    // 5. KEEN007: no-secrets
     if run_no_secrets {
         check_no_secrets(&scan_ctx, scan_cache.as_ref(), &mut findings);
     }
 
-    // 5b. HAWK011: backend-exposure (public secret env vars, client service-role, RLS, Firebase)
+    // 5b. KEEN011: backend-exposure (public secret env vars, client service-role, RLS, Firebase)
     let mut detected_supabase_ctx: Option<exposure::SupabaseContext> = None;
     let mut cached_added_lines: Option<HashMap<String, BTreeSet<usize>>> = None;
     if run_backend_exposure {
@@ -344,7 +344,7 @@ pub fn run_checks(
         );
     }
 
-    // 5c. HAWK012 / HAWK013: diff-aware agent config and dependency review
+    // 5c. KEEN012 / KEEN013: diff-aware agent config and dependency review
     if run_agent_config {
         check_agent_config(&scan_ctx, has_base, &mut findings);
     }
@@ -352,7 +352,7 @@ pub fn run_checks(
         check_dependency_review(&scan_ctx, has_base, &mut findings);
     }
 
-    // 6. HAWK008: ci-supply-chain (GitHub Actions, GitLab CI, Dockerfiles, Kubernetes)
+    // 6. KEEN008: ci-supply-chain (GitHub Actions, GitLab CI, Dockerfiles, Kubernetes)
     let mut ci_files_scanned = 0usize;
     let mut ci_bytes_scanned = 0u64;
     if run_ci_supply_chain {
@@ -360,7 +360,7 @@ pub fn run_checks(
             check_ci_supply_chain(&scan_ctx, has_base, &mut findings);
     }
 
-    // 7. HAWK009: diff-coverage (when --coverage <path> is supplied)
+    // 7. KEEN009: diff-coverage (when --coverage <path> is supplied)
     if let Some(ref cov_path) = opts.coverage_file
         && check_enabled("diff-coverage", true, opts)
     {
@@ -376,7 +376,7 @@ pub fn run_checks(
         ));
     }
 
-    // 8. HAWK014–HAWK018: Python test integrity, settings, special-casing, analyzers
+    // 8. KEEN014–KEEN018: Python test integrity, settings, special-casing, analyzers
     if has_base && let Some(ref gr) = git_root {
         if run_integrity || run_settings {
             let mut production_tokens = BTreeSet::new();
@@ -459,7 +459,7 @@ pub fn run_checks(
         }
     }
 
-    // 9. HAWK020–HAWK025: AI-slop checks on newly added lines (or the whole tree with --all).
+    // 9. KEEN020–KEEN025: AI-slop checks on newly added lines (or the whole tree with --all).
     if run_type_escape || run_swallowed || run_over_mocking || run_unvalidated || run_strictness {
         let change_rows: Vec<slop::SlopChange> = changes
             .iter()
@@ -523,7 +523,7 @@ pub fn run_checks(
         }
     }
 
-    // HAWK024: compiler/type-checker strictness weakenings in config diffs (Python tool config skipped).
+    // KEEN024: compiler/type-checker strictness weakenings in config diffs (Python tool config skipped).
     if run_strictness
         && in_git_repo
         && let Some(ref gr) = git_root
@@ -544,7 +544,7 @@ pub fn run_checks(
         ));
     }
 
-    // HAWK023: opt-in oversized diff review flag.
+    // KEEN023: opt-in oversized diff review flag.
     if run_diff_size
         && !opts.all
         && let Some(ref gr) = git_root
@@ -559,7 +559,7 @@ pub fn run_checks(
         ));
     }
 
-    // 10. HAWK010: tamper-detection (diff-aware; evaluated against the base revision)
+    // 10. KEEN010: tamper-detection (diff-aware; evaluated against the base revision)
     if run_tamper && let Some(ref snap) = base_snapshot {
         let has_sql = raw_changes
             .iter()
@@ -638,7 +638,7 @@ pub fn run_checks(
 
     let report = CheckReport {
         schema_version: "1.0".to_string(),
-        tool: "hawk".to_string(),
+        tool: "keenrule".to_string(),
         repo_name,
         base_ref: if has_base {
             Some(opts.base_ref.clone())
@@ -674,7 +674,7 @@ fn detect_project_root(root: &Path, rel_path: &str) -> String {
         "dbt_project.yml",
         "Package.swift",
         "Gemfile",
-        ".hawk.toml",
+        ".keenrule.toml",
     ];
 
     let mut cur = Path::new(rel_path).parent();
@@ -801,7 +801,7 @@ fn check_require_tests(
         };
 
         findings.push(Finding {
-            code: "HAWK001".to_string(),
+            code: "KEEN001".to_string(),
             check: "require-tests".to_string(),
             severity: Severity::Error,
             language: Some(lang.id.clone()),
@@ -1258,7 +1258,7 @@ fn check_no_removed_tests(
                 for ct in &curr_tests {
                     if ct.skipped && !base_skipped.get(ct.name.as_str()).copied().unwrap_or(false) {
                         findings.push(Finding {
-                            code: "HAWK003".to_string(),
+                            code: "KEEN003".to_string(),
                             check: "no-removed-tests".to_string(),
                             severity: Severity::Error,
                             language: Some(lang.id.clone()),
@@ -1306,7 +1306,7 @@ fn check_no_removed_tests(
             continue;
         }
         findings.push(Finding {
-            code: "HAWK002".to_string(),
+            code: "KEEN002".to_string(),
             check: "no-removed-tests".to_string(),
             severity: Severity::Error,
             language: Some(old.lang_id.clone()),
@@ -1329,7 +1329,7 @@ fn check_no_removed_tests(
         }
         if remaining == 0 && *count == 0 {
             findings.push(Finding {
-                code: "HAWK002".to_string(),
+                code: "KEEN002".to_string(),
                 check: "no-removed-tests".to_string(),
                 severity: Severity::Error,
                 language: Some(lang_id.clone()),
@@ -1344,7 +1344,7 @@ fn check_no_removed_tests(
             continue;
         }
         findings.push(Finding {
-            code: "HAWK002".to_string(),
+            code: "KEEN002".to_string(),
             check: "no-removed-tests".to_string(),
             severity: Severity::Error,
             language: Some(lang_id.clone()),
@@ -1537,7 +1537,7 @@ fn check_require_assertions(
             }
             if !test.has_assertion {
                 findings.push(Finding {
-                    code: "HAWK004".to_string(),
+                    code: "KEEN004".to_string(),
                     check: "require-assertions".to_string(),
                     severity: Severity::Error,
                     language: Some(lang.id.clone()),
@@ -1558,7 +1558,7 @@ fn check_require_assertions(
                 });
             } else if test.tautological_only {
                 findings.push(Finding {
-                    code: "HAWK005".to_string(),
+                    code: "KEEN005".to_string(),
                     check: "require-assertions".to_string(),
                     severity: Severity::Error,
                     language: Some(lang.id.clone()),
@@ -1733,7 +1733,7 @@ fn check_dead_code(
             let decl_count = decl_counts.get(&sym.name).copied().unwrap_or(1);
             if total_occurrences <= decl_count {
                 findings.push(Finding {
-                    code: "HAWK006".to_string(),
+                    code: "KEEN006".to_string(),
                     check: "dead-code".to_string(),
                     severity: Severity::Error,
                     language: Some(lang_id.clone()),
@@ -1745,7 +1745,7 @@ fn check_dead_code(
                         sym.name, rel_path, sym.line
                     ),
                     fix: format!(
-                        "Symbol '{}' has 0 references anywhere in the repo. Wire it up in production code, delete it if unused, or if invoked dynamically by a framework, add its annotation/name to `.hawk.toml` or mark it with `hawk:ignore`.",
+                        "Symbol '{}' has 0 references anywhere in the repo. Wire it up in production code, delete it if unused, or if invoked dynamically by a framework, add its annotation/name to `.keenrule.toml` or mark it with `keenrule:ignore`.",
                         sym.name
                     ),
                 });
@@ -2769,7 +2769,7 @@ mod tests {
 
     #[test]
     fn end_to_end_guardrails_and_plugins() {
-        let tmp = std::env::temp_dir().join(format!("hawk_e2e_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("keenrule_e2e_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("src")).unwrap();
         fs::create_dir_all(tmp.join("tests")).unwrap();
@@ -2804,16 +2804,16 @@ mod tests {
         git_cmd(&tmp, &["commit", "-q", "-m", "init"]);
 
         // Introduce violations:
-        // 1) Modify src/inline.rs without updating inline tests -> HAWK001, plus dead helper -> HAWK006
+        // 1) Modify src/inline.rs without updating inline tests -> KEEN001, plus dead helper -> KEEN006
         fs::write(
             tmp.join("src/inline.rs"),
             "pub fn live() -> i32 { 1 }\nfn unused_helper() -> i32 { 99 }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn it_works() {\n        assert_eq!(live(), 1);\n    }\n}\n",
         )
         .unwrap();
-        // 2) Delete tests/test_old.py -> HAWK002 (1 test)
+        // 2) Delete tests/test_old.py -> KEEN002 (1 test)
         fs::remove_file(tmp.join("tests/test_old.py")).unwrap();
-        // 3) Modify tests/test_calc.py: remove test_keep (HAWK002), skip test_add (HAWK003),
-        //    add test_empty (HAWK004) and test_tautology (HAWK005)
+        // 3) Modify tests/test_calc.py: remove test_keep (KEEN002), skip test_add (KEEN003),
+        //    add test_empty (KEEN004) and test_tautology (KEEN005)
         fs::write(
             tmp.join("tests/test_calc.py"),
             "import pytest\nfrom src.calc import add\n\n@pytest.mark.skip\ndef test_add():\n    assert add(1, 2) == 3\n\ndef test_empty():\n    add(1, 2)\n\ndef test_tautology():\n    assert True\n",
@@ -2851,13 +2851,13 @@ mod tests {
         let codes: Vec<&str> = report.findings.iter().map(|f| f.code.as_str()).collect();
 
         assert!(!report.passed);
-        assert!(codes.contains(&"HAWK001"), "missing HAWK001: {codes:?}");
-        assert!(codes.contains(&"HAWK002"), "missing HAWK002: {codes:?}");
-        assert!(codes.contains(&"HAWK003"), "missing HAWK003: {codes:?}");
-        assert!(codes.contains(&"HAWK004"), "missing HAWK004: {codes:?}");
-        assert!(codes.contains(&"HAWK005"), "missing HAWK005: {codes:?}");
-        assert!(codes.contains(&"HAWK006"), "missing HAWK006: {codes:?}");
-        assert!(codes.contains(&"HAWK_PLUGIN"), "missing HAWK_PLUGIN: {codes:?}");
+        assert!(codes.contains(&"KEEN001"), "missing KEEN001: {codes:?}");
+        assert!(codes.contains(&"KEEN002"), "missing KEEN002: {codes:?}");
+        assert!(codes.contains(&"KEEN003"), "missing KEEN003: {codes:?}");
+        assert!(codes.contains(&"KEEN004"), "missing KEEN004: {codes:?}");
+        assert!(codes.contains(&"KEEN005"), "missing KEEN005: {codes:?}");
+        assert!(codes.contains(&"KEEN006"), "missing KEEN006: {codes:?}");
+        assert!(codes.contains(&"KEEN_PLUGIN"), "missing KEEN_PLUGIN: {codes:?}");
         assert!(report.checks_run.contains(&"plugin:fail-py".to_string()));
         assert!(!report.checks_run.contains(&"plugin:skip-go".to_string()));
 
@@ -2869,7 +2869,7 @@ mod tests {
         let only_report = run_checks(&only_opts, &Config::default(), &registry).unwrap();
         assert_eq!(only_report.checks_run, vec!["dead-code"]);
         assert_eq!(only_report.findings.len(), 1);
-        assert_eq!(only_report.findings[0].code, "HAWK006");
+        assert_eq!(only_report.findings[0].code, "KEEN006");
         assert_eq!(
             only_report.findings[0].symbol.as_deref(),
             Some("unused_helper")
@@ -2880,7 +2880,7 @@ mod tests {
 
     #[test]
     fn require_tests_rejects_comment_blank_and_shrinking_test_edits() {
-        let tmp = std::env::temp_dir().join(format!("hawk_substantive_tests_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("keenrule_substantive_tests_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("src")).unwrap();
         fs::create_dir_all(tmp.join("tests")).unwrap();
@@ -2939,7 +2939,7 @@ mod tests {
         let files: Vec<&str> = report.findings.iter().map(|f| f.file.as_str()).collect();
         assert_eq!(files, vec!["src/calc.py", "src/inline.rs"]);
 
-        // Deleting a test from test_calc.py must not satisfy HAWK001 either.
+        // Deleting a test from test_calc.py must not satisfy KEEN001 either.
         fs::write(
             tmp.join("tests/test_calc.py"),
             "from src.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n",
@@ -2949,7 +2949,7 @@ mod tests {
         let shrunk_files: Vec<&str> = shrunk.findings.iter().map(|f| f.file.as_str()).collect();
         assert_eq!(shrunk_files, vec!["src/calc.py", "src/inline.rs"]);
 
-        // Comment-only newly added test file must not satisfy HAWK001 either.
+        // Comment-only newly added test file must not satisfy KEEN001 either.
         fs::write(
             tmp.join("tests/test_calc.py"),
             "from src.calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n\ndef test_zero():\n    assert add(0, 0) == 0\n",
@@ -2960,7 +2960,7 @@ mod tests {
         let blank_files: Vec<&str> = blank_added.findings.iter().map(|f| f.file.as_str()).collect();
         assert_eq!(blank_files, vec!["src/calc.py", "src/inline.rs"]);
 
-        // Adding a real test clears HAWK001 for src/calc.py while src/inline.rs stays flagged.
+        // Adding a real test clears KEEN001 for src/calc.py while src/inline.rs stays flagged.
         fs::write(
             tmp.join("tests/test_calc.py"),
             "from src.calc import add, sub\n\ndef test_add():\n    assert add(1, 2) == 3\n\ndef test_zero():\n    assert add(0, 0) == 0\n\ndef test_sub():\n    assert sub(3, 1) == 2\n",
@@ -2977,13 +2977,13 @@ mod tests {
     fn detects_homebrew_manifests_without_skipping_ruby_app_code() {
         let cask_double = "cask \"elsewhen\" do\n  version \"1.1.0\"\nend\n";
         let cask_single = "cask 'md-previewer' do\n  version '0.4.0'\nend\n";
-        let formula = "class Hawk < Formula\n  desc \"Guardrail CLI\"\nend\n";
+        let formula = "class Keenrule < Formula\n  desc \"Guardrail CLI\"\nend\n";
         let ruby_app = "class Billing\n  def charge(amount)\n    amount\n  end\nend\n";
 
         assert!(is_homebrew_manifest("Casks/elsewhen.rb", cask_double));
         assert!(is_homebrew_manifest("Casks/md-previewer.rb", cask_single));
-        assert!(is_homebrew_manifest("Formula/hawk.rb", formula));
-        assert!(is_homebrew_manifest("packaging/homebrew/hawk.rb", formula));
+        assert!(is_homebrew_manifest("Formula/keenrule.rb", formula));
+        assert!(is_homebrew_manifest("packaging/homebrew/keenrule.rb", formula));
         assert!(is_homebrew_manifest("tap\\Casks\\elsewhen.rb", cask_double));
 
         assert!(!is_homebrew_manifest("lib/app.rb", ruby_app));

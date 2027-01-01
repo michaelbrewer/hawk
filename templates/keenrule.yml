@@ -1,7 +1,7 @@
-# Hawk GitLab CI/CD component.
+# Keenrule GitLab CI/CD component.
 # Include from another project with:
 #   include:
-#     - component: $CI_SERVER_FQDN/michaelbrewer/hawk/hawk@0.5.0
+#     - component: $CI_SERVER_FQDN/michaelbrewer/keenrule/keenrule@0.6.0
 #       inputs:
 #         stage: test
 # Until the component is published to a GitLab instance, copy this file or use
@@ -10,36 +10,36 @@ spec:
   inputs:
     stage:
       default: test
-      description: Pipeline stage for the Hawk guardrail job.
-    hawk_version:
+      description: Pipeline stage for the Keenrule guardrail job.
+    keenrule_version:
       default: latest
-      description: Hawk release tag to download (for example v0.5.0), or latest.
-    hawk_args:
+      description: Keenrule release tag to download (for example v0.6.0), or latest.
+    keenrule_args:
       default: ""
-      description: Optional extra flags passed to `hawk check`.
+      description: Optional extra flags passed to `keenrule check`.
     fail_on_error:
       default: "true"
-      description: Fail the job when `hawk check` reports blocking findings.
+      description: Fail the job when `keenrule check` reports blocking findings.
 ---
-hawk_guardrails:
+keenrule_guardrails:
   stage: $[[ inputs.stage ]]
   image: debian:bookworm-slim
   variables:
     GIT_DEPTH: "0"
-    HAWK_VERSION: $[[ inputs.hawk_version ]]
-    HAWK_ARGS: $[[ inputs.hawk_args ]]
-    HAWK_FAIL_ON_ERROR: $[[ inputs.fail_on_error ]]
+    KEENRULE_VERSION: $[[ inputs.keenrule_version ]]
+    KEENRULE_ARGS: $[[ inputs.keenrule_args ]]
+    KEENRULE_FAIL_ON_ERROR: $[[ inputs.fail_on_error ]]
   before_script:
     - apt-get update
     - apt-get install -y --no-install-recommends ca-certificates curl git
     - |
       set -eu
       TARGET="x86_64-unknown-linux-gnu"
-      ARCHIVE="hawk-${TARGET}.tar.gz"
-      if [ "$HAWK_VERSION" = "latest" ]; then
-        BASE_URL="https://github.com/michaelbrewer/hawk/releases/latest/download"
+      ARCHIVE="keenrule-${TARGET}.tar.gz"
+      if [ "$KEENRULE_VERSION" = "latest" ]; then
+        BASE_URL="https://github.com/michaelbrewer/keenrule/releases/latest/download"
       else
-        BASE_URL="https://github.com/michaelbrewer/hawk/releases/download/${HAWK_VERSION}"
+        BASE_URL="https://github.com/michaelbrewer/keenrule/releases/download/${KEENRULE_VERSION}"
       fi
       DL_DIR="$(mktemp -d)"
       curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}"
@@ -47,11 +47,11 @@ hawk_guardrails:
       EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")"
       ACTUAL="$(sha256sum "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')"
       if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
-        echo "Hawk checksum verification failed" >&2
+        echo "Keenrule checksum verification failed" >&2
         exit 1
       fi
       tar -xzf "${DL_DIR}/${ARCHIVE}" -C "$DL_DIR"
-      install -m 755 "${DL_DIR}/hawk" /usr/local/bin/hawk
+      install -m 755 "${DL_DIR}/keenrule" /usr/local/bin/keenrule
   script:
     - |
       set -eu
@@ -62,10 +62,10 @@ hawk_guardrails:
       fi
       set +e
       # shellcheck disable=SC2086
-      hawk check --base "$BASE_REF" $HAWK_ARGS
+      keenrule check --base "$BASE_REF" $KEENRULE_ARGS
       EXIT_CODE=$?
       set -e
-      if [ "$EXIT_CODE" -ne 0 ] && [ "$HAWK_FAIL_ON_ERROR" = "true" ]; then
+      if [ "$EXIT_CODE" -ne 0 ] && [ "$KEENRULE_FAIL_ON_ERROR" = "true" ]; then
         exit "$EXIT_CODE"
       fi
   rules:

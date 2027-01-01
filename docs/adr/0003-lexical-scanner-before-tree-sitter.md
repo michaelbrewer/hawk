@@ -8,5 +8,5 @@ v0.1 parses all 15 supported languages using a shared, comment- and string-aware
 
 ## Consequences
 
-- Dead-code detection (`HAWK006`) can miss unused functions whose names collide with common identifiers elsewhere (false negatives) and relies on framework entrypoint lists for reflection-wired methods.
+- Dead-code detection (`KEEN006`) can miss unused functions whose names collide with common identifiers elsewhere (false negatives) and relies on framework entrypoint lists for reflection-wired methods.
 - All parsing sits behind `src/parse.rs` so individual languages can graduate to Tree-sitter incrementally without changing `src/checks.rs` or `CheckReport`.

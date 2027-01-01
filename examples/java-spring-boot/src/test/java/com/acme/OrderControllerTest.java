@@ -17,7 +17,7 @@ class OrderControllerTest {
         assertThat(summary.status()).isEqualTo("CONFIRMED");
     }
 
-    // Intentional assertion-free test to exercise HAWK004.
+    // Intentional assertion-free test to exercise KEEN004.
     @Test
     void smokeCallsEndpointWithoutVerifyingResult() {
         controller.getOrder("ord-202");

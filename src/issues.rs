@@ -5,7 +5,7 @@ use std::process::Command;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IssueDraft {
-    /// Deterministic deduplication key embedded in the issue body (`<!-- hawk-issue-key: ... -->`).
+    /// Deterministic deduplication key embedded in the issue body (`<!-- keenrule-issue-key: ... -->`).
     pub key: String,
     pub title: String,
     pub labels: Vec<String>,
@@ -32,27 +32,27 @@ pub fn build_issue_drafts(report: &CheckReport, max_issues: usize) -> Vec<IssueD
 
     let mut drafts = Vec::new();
     for ((check, scope), items) in groups {
-        let key = format!("hawk:{check}:{scope}");
+        let key = format!("keenrule:{check}:{scope}");
         let n = items.len();
         let plural = if n == 1 { "" } else { "s" };
         let title = match check.as_str() {
-            "dead-code" => format!("[hawk] Clean up {n} unused symbol{plural} in `{scope}`"),
+            "dead-code" => format!("[keenrule] Clean up {n} unused symbol{plural} in `{scope}`"),
             "require-assertions" => {
-                format!("[hawk] Add meaningful assertions to {n} test{plural} in `{scope}`")
+                format!("[keenrule] Add meaningful assertions to {n} test{plural} in `{scope}`")
             }
             "no-secrets" => {
-                format!("[hawk] Remove {n} hardcoded secret{plural} in `{scope}`")
+                format!("[keenrule] Remove {n} hardcoded secret{plural} in `{scope}`")
             }
             "no-removed-tests" => {
-                format!("[hawk] Restore {n} removed or skipped test{plural} in `{scope}`")
+                format!("[keenrule] Restore {n} removed or skipped test{plural} in `{scope}`")
             }
             "require-tests" => {
-                format!("[hawk] Add missing test coverage for {n} file{plural} in `{scope}`")
+                format!("[keenrule] Add missing test coverage for {n} file{plural} in `{scope}`")
             }
-            _ => format!("[hawk] Resolve {n} `{check}` finding{plural} in `{scope}`"),
+            _ => format!("[keenrule] Resolve {n} `{check}` finding{plural} in `{scope}`"),
         };
 
-        let mut labels = vec!["hawk".to_string(), "agent-ready".to_string()];
+        let mut labels = vec!["keenrule".to_string(), "agent-ready".to_string()];
         let check_label = match check.as_str() {
             "dead-code" => "dead-code",
             "no-secrets" | "backend-exposure" | "agent-config" | "dependency-review" => "security",
@@ -63,10 +63,10 @@ pub fn build_issue_drafts(report: &CheckReport, max_issues: usize) -> Vec<IssueD
         labels.push(check_label.to_string());
 
         let mut body = String::new();
-        body.push_str(&format!("<!-- hawk-issue-key: {key} -->\n"));
+        body.push_str(&format!("<!-- keenrule-issue-key: {key} -->\n"));
         body.push_str("## Summary\n\n");
         body.push_str(&format!(
-            "Detected **{n}** `{check}` finding{plural} in `{scope}` via `hawk` (scanned {} files in {} ms; estimated ~{} tokens saved vs. full LLM scan).\n\n",
+            "Detected **{n}** `{check}` finding{plural} in `{scope}` via `keenrule` (scanned {} files in {} ms; estimated ~{} tokens saved vs. full LLM scan).\n\n",
             report.files_scanned, report.elapsed_ms, report.tokens_saved_estimate
         ));
 
@@ -91,9 +91,9 @@ pub fn build_issue_drafts(report: &CheckReport, max_issues: usize) -> Vec<IssueD
         }
 
         body.push_str("\n## Agent Execution Checklist\n\n");
-        body.push_str("- [ ] Verify each flagged symbol/test against real callers (skip and add `hawk:ignore` with justification if genuinely invoked dynamically).\n");
+        body.push_str("- [ ] Verify each flagged symbol/test against real callers (skip and add `keenrule:ignore` with justification if genuinely invoked dynamically).\n");
         body.push_str("- [ ] Apply the minimal fix without deleting or skipping existing tests.\n");
-        body.push_str("- [ ] Run the repository test suite and confirm `hawk check --base origin/main` passes with `0` errors.\n");
+        body.push_str("- [ ] Run the repository test suite and confirm `keenrule check --base origin/main` passes with `0` errors.\n");
 
         drafts.push(IssueDraft {
             key,
@@ -128,7 +128,7 @@ pub fn render_markdown(drafts: &[IssueDraft]) -> String {
     out
 }
 
-/// Creates deduplicated GitHub issues using the local `gh` CLI (skips any open issue with matching `hawk-issue-key`).
+/// Creates deduplicated GitHub issues using the local `gh` CLI (skips any open issue with matching `keenrule-issue-key`).
 pub fn create_github_issues(
     drafts: &[IssueDraft],
     repo: Option<&str>,
@@ -234,7 +234,7 @@ fn linear_graphql(api_key: &str, payload: &serde_json::Value) -> Result<serde_js
     let body = serde_json::to_string(payload)
         .map_err(|e| format!("failed to serialize Linear GraphQL payload: {e}"))?;
     let body_path = std::env::temp_dir().join(format!(
-        "hawk_linear_body_{}.json",
+        "keenrule_linear_body_{}.json",
         std::process::id()
     ));
     std::fs::write(&body_path, &body)
@@ -320,7 +320,7 @@ fn fetch_existing_keys(repo: Option<&str>) -> Result<HashSet<String>, String> {
 }
 
 fn extract_issue_key(body: &str) -> Option<String> {
-    let marker = "<!-- hawk-issue-key:";
+    let marker = "<!-- keenrule-issue-key:";
     let start = body.find(marker)? + marker.len();
     let end = body[start..].find("-->")?;
     let key = body[start..start + end].trim();
@@ -348,7 +348,7 @@ mod tests {
     fn sample_report() -> CheckReport {
         CheckReport {
             schema_version: "1.0".into(),
-            tool: "hawk".into(),
+            tool: "keenrule".into(),
             repo_name: "demo".into(),
             base_ref: Some("HEAD".into()),
             passed: false,
@@ -361,7 +361,7 @@ mod tests {
             summary: ReportSummary::default(),
             findings: vec![
                 Finding {
-                    code: "HAWK006".into(),
+                    code: "KEEN006".into(),
                     check: "dead-code".into(),
                     severity: Severity::Error,
                     language: Some("typescript".into()),
@@ -372,7 +372,7 @@ mod tests {
                     fix: "Remove or wire up defaultBrandTheme.".into(),
                 },
                 Finding {
-                    code: "HAWK004".into(),
+                    code: "KEEN004".into(),
                     check: "require-assertions".into(),
                     severity: Severity::Error,
                     language: Some("typescript".into()),
@@ -391,11 +391,11 @@ mod tests {
     fn groups_findings_into_deduped_agent_ready_issues() {
         let drafts = build_issue_drafts(&sample_report(), 10);
         assert_eq!(drafts.len(), 2);
-        assert_eq!(drafts[0].key, "hawk:dead-code:packages/brand");
+        assert_eq!(drafts[0].key, "keenrule:dead-code:packages/brand");
         assert!(drafts[0].title.contains("packages/brand"));
-        assert!(drafts[0].body.contains("<!-- hawk-issue-key: hawk:dead-code:packages/brand -->"));
+        assert!(drafts[0].body.contains("<!-- keenrule-issue-key: keenrule:dead-code:packages/brand -->"));
         assert!(drafts[0].body.contains("Agent Execution Checklist"));
-        assert_eq!(extract_issue_key(&drafts[0].body).as_deref(), Some("hawk:dead-code:packages/brand"));
+        assert_eq!(extract_issue_key(&drafts[0].body).as_deref(), Some("keenrule:dead-code:packages/brand"));
     }
 
     #[test]

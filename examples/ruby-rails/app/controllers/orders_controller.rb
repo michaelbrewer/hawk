@@ -18,7 +18,7 @@ class OrdersController
     { id: id, total: format("$%.2f", amount_cents / 100.0) }
   end
 
-  # Intentional dead helper to exercise HAWK006.
+  # Intentional dead helper to exercise KEEN006.
   def legacy_fee_calc(amount_cents)
     (amount_cents * 0.03).round
   end

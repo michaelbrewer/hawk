@@ -1,118 +1,213 @@
-# Hawk Launch Kit
+# Keenrule Launch Kit
 
-Reproducible terminal demo, 15-second LinkedIn clip guide, and grounded builder-to-builder posts for **Hawk** — *sub-second Rust guardrails that keep AI coding agents honest*.
+Reproducible demos, three high-impact viral launch plays, and grounded builder-to-builder drafts for **Keenrule** — *Your coding agent writes fast. Keenrule watches its hands.*
 
-Every number, rule code, and CLI flag below is verified against `hawk 0.5.0` (macOS arm64 release binary `~6.5 MB`, 6 direct Cargo crates, zero runtime dependencies).
+Every number, rule code (`KEEN001`–`KEEN018`, `KEEN020`–`KEEN025`, `KEEN_PLUGIN`), and CLI flag below is verified against `keenrule 0.6.0` (macOS arm64 release binary `~6.5 MB`, 6 direct Cargo crates, zero runtime dependencies, MIT license).
 
 ---
 
-## Reproducible Demo Command
+## Reproducible 60-Second Terminal Demo
 
 ```bash
-bash scripts/demo.sh --dashboard hawk-demo-report.html
+bash scripts/demo.sh --dashboard keenrule-demo-report.html
 ```
 
-Measured local run (`hawk 0.1.0`, macOS arm64):
+Measured local run (macOS arm64):
 - **Step 1** (clean 2-service Python monorepo + SHA-pinned GitHub Actions): **49 ms** — `PASS`
-- **Step 3** (6 simulated AI-agent shortcuts): **116 ms** — `FAIL`, **9 errors** across `HAWK001`, `HAWK002`, `HAWK005`, `HAWK006`, `HAWK007`, `HAWK008` with redacted `AKIA****` and deterministic `Fix:` prompts
-- **Step 4** (after applying fixes): **88 ms** — `PASS` (0 errors, 0 warnings) + offline `hawk-demo-report.html`
+- **Step 3** (6 simulated AI-agent shortcuts): **116 ms** — `FAIL`, **9 errors** across `KEEN001`, `KEEN002`, `KEEN005`, `KEEN006`, `KEEN007`, `KEEN008` with redacted `AKIA****` and deterministic `Fix:` prompts
+- **Step 4** (after applying fixes): **88 ms** — `PASS` (0 errors, 0 warnings) + offline `keenrule-demo-report.html`
 
 Use `--keep` to inspect the generated temp repo afterward.
 
 ---
 
-## 15-Second Silent-Friendly LinkedIn Clip (`⌘⇧5`)
+## Viral Play 1 — Show HN Kit
 
-Short native videos auto-play silently in the LinkedIn feed and outperform static images or long narrated walkthroughs. Record a clean high-contrast terminal (`~120×34`, large font):
-
-| Time | On Screen |
-| --- | --- |
-| **0:00–0:03** | Run `bash scripts/demo.sh` — **Step 1 PASS (`49ms`)** flashes green. |
-| **0:03–0:10** | Hold on **Step 3 FAIL (`116ms`, 9 errors)** — scroll cleanly over `HAWK008` (`actions/checkout@v4` + `continue-on-error`), `HAWK001` (monorepo-scoped `services/auth`), `HAWK007` (`AKIA****`), `HAWK002` (deleted test), `HAWK005` (`assert True`), and the `Fix:` prompt lines. |
-| **0:10–0:15** | Land on **Step 4 PASS (`88ms`, 0 errors, 0 warnings)** (optionally 2s flash of `hawk fix --pin-actions --dry-run` pinning `@v4` → 40-char SHA). |
-
-**Static fallback / GitHub Social Preview:** Attach [hawk-social-preview.png](./assets/hawk-social-preview.png) (`1280×640`, built programmatically from real `scripts/demo.sh` output).
-
----
-
-## Ready-to-Post LinkedIn Drafts
-
-### Option 1 — Balanced builder post (recommended)
+**Exact Submission Title (71 chars — under HN's 80-char limit):**
 
 ```text
-Spend enough time reviewing AI-generated PRs and you start catching the same quiet shortcuts:
+Show HN: Keenrule – Guardrails for AI coding agents in 100ms (0 tokens)
+```
 
-- Production code edited in one service while tests only changed in another
-- A failing test deleted or marked .skip instead of fixed
-- A new "smoke test" whose only assertion is assert True
-- Dead helper functions left behind after retries
-- A credential pasted inline to make a script pass
-- A CI workflow edited to continue-on-error: true or left on an unpinned @v4 tag
+**Submission URL:** `https://github.com/michaelbrewer/keenrule`
 
-Asking another LLM to police the first LLM is slow, noisy, and burns tokens on deterministic checks.
+**Maker First Comment (post within 60 seconds of submitting):**
 
-So I built Hawk — a single ~5.9 MB Rust binary (MIT, zero runtime dependencies) that catches those shortcuts locally in milliseconds and prints exact Agent Fix Prompts meant to be fed straight back to the coding agent.
+```text
+Hi HN — I built Keenrule (MIT, single ~6.5 MB Rust binary, 6 direct crates, zero runtime dependencies) after getting tired of catching the same quiet AI-agent shortcuts during PR review:
 
-What v0.3+ ships out of the box:
-- HAWK001–HAWK018 & HAWK020–HAWK025 (24 built-in rules): monorepo-scoped require-tests, deleted/skipped test blocking, empty/tautological assertion checks, lexical dead-code detection, redacted secret scanning (including agent configs & transcripts), CI/Docker/K8s supply-chain + anti-weakening checks, LCOV/Cobertura/JaCoCo diff coverage, base-revision tamper detection, backend exposure & dependency typosquat guards, Python test integrity, and AI-slop guardrails
-- Pre-tool destructive-command guard (`hawk hook-pretool`) blocking accidental `rm -rf`, `git push --force`, `DROP TABLE`, and ORM/Supabase schema pushes before execution
-- 16 languages & IaC stacks (TS/JS, Python, Java, Kotlin, C#, Go, Rust, PHP, C/C++, SQL, Terraform, Swift, Ruby, Bash, PowerShell) + 17 opt-in parallel SARIF/JSON presets (ruff, oxlint, knip, jscpd, golangci-lint, trivy, zizmor, shellcheck, hadolint, and more)
-- `hawk review-prompt` (CLI + MCP) to hand deterministic findings and blind spots to a cross-model reviewer, `hawk fix --pin-actions`, `hawk init --detect --dry-run --agents-md`, `hawk baseline`, offline HTML dashboard, read-only `hawk mcp`, native `hawk lsp`, and one-command hooks for Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, Copilot, and Git
+- Editing production code in one monorepo service while only updating tests in another (KEEN001)
+- Deleting a failing test or dropping in .skip / #[ignore] / @pytest.mark.skip (KEEN002–003)
+- Writing assertion-free "smoke" tests or tautologies like `assert True` (KEEN004–005)
+- Leaving behind dead helper functions or pasting credentials into code / .claude / .cursor configs (KEEN006–007)
+- Weakening CI (`continue-on-error: true`, unpinned `@v4` actions) or mutating the guardrail config itself in the same PR (KEEN008, KEEN010)
+- Running `rm -rf`, `git push --force`, `DROP TABLE`, or `prisma db push` mid-session
 
-A few real details from dogfooding it:
-- Scanned a 7,500+ file Go/Terraform/TS monorepo locally (`coder/coder` `HEAD~10` caught real assertion-free test bugs), a 1,032-file TypeScript/Bash monorepo in under 1 second, and my own Swift/Rust repos in under a second
-- Strictly offline by default (no telemetry, untrusted repo plugins disabled in MCP/LSP unless explicitly opted in)
-- Honest tradeoff: Hawk uses a fast comment/string-aware lexical scanner instead of heavy AST/taint engines (so it complements Semgrep/CodeQL/SonarQube rather than replacing them)
+Asking a second LLM to review the first LLM is slow, flaky, and burns tokens on checks that should be deterministic. So Keenrule runs offline in ~100ms for 0 tokens across 4 lifecycle stages:
 
-Open-sourced under MIT if anyone else wants faster guardrails for agent PRs:
-https://github.com/michaelbrewer/hawk
-Live overview & interactive demo: https://michaelbrewer.github.io/hawk/
+1. Realtime hooks + LSP/MCP: `keenrule hooks install --target all` wires Stop + PreToolUse destructive-command guards across Claude Code, Cursor, Codex, Gemini CLI, Grok CLI, Copilot, Antigravity, and Git, plus `keenrule lsp` and read-only `keenrule mcp`.
+2. Repo onboarding: `keenrule readiness` grades local repo hygiene into Tier 0–3 across 6 static pillars without blocking PRs; `keenrule init --detect --dry-run --agents-md` scaffolds `.keenrule.toml` + `AGENTS.md`; `keenrule baseline` ratchets legacy debt once.
+3. PR gates: `keenrule check --base origin/main` enforces 24 built-in rules (KEEN001–KEEN018, KEEN020–KEEN025) across 16 languages, 17 opt-in argv-only SARIF/JSON plugins, and base-revision `KEEN010` tamper detection so working-tree edits can't silence findings in the same diff.
+4. Cross-model audits: `keenrule review-prompt` packages diff stats, deterministic findings, and unjudged static blind spots into a clean Markdown packet so a frontier reviewer spends its tokens on architecture and business logic instead of lint.
 
-What's the sneakiest shortcut an AI coding agent has tried to slip into your repo?
+Try it in 60 seconds with a throwaway repo:
+  ./scripts/demo.sh
+
+Honest tradeoffs:
+- Keenrule uses a fast comment/string-aware lexical scanner (ADR 0003) instead of bundling 16 Tree-sitter grammars by default (opt-in `--features ast` seam is in ADR 0006), so it complements Semgrep/CodeQL/typecheckers rather than replacing deep taint analysis.
+- Pre-tool hooks are pattern matching, not a kernel sandbox; CI (`keenrule check --base <pr-base>`) remains the authoritative gate.
+- Zero telemetry, zero source uploads, and untrusted repo plugins are disabled over MCP unless `KEENRULE_TRUST_PLUGINS=1` is set.
+
+Live site & interactive demo: https://michaelbrewer.github.io/keenrule/
+Happy to answer questions on the scanner architecture, base-revision tamper detection, or rule false-positive tuning!
 ```
 
 ---
 
-### Option 2 — Short & punchy
+## Viral Play 2 — "Agent-Readiness Report Card" Across Top 25 OSS Repos (`keenrule readiness`)
+
+Developers love concrete, reproducible empirical benchmarks—and **nobody has graded famous open-source repos on how safe they are for autonomous coding agents**.
+
+### Reproducible Batch Runner
+
+```bash
+# Clone shallow snapshots of 25 popular OSS repos (TS, Python, Go, Rust, Terraform, Java)
+# into ./oss-audit/<org>__<repo>, then grade every repo offline in seconds:
+for dir in ./oss-audit/*; do
+  keenrule readiness "$dir" --format json > "${dir}.readiness.json"
+done
+```
+
+### Framing Rules (Keep It Constructive & Credible)
+
+- **Never shame maintainers:** Emphasize that these repos were built for *human* contributors; autonomous agents fail differently (missing PreToolUse containment, missing `CODEOWNERS`, unpinned CI actions, tracked `.env` examples vs. `.gitignore` gaps, missing sub-project tests).
+- **Publish the full `unverifiable_locally` caveat:** Explicitly note that static checkout scans cannot verify GitHub branch protection, required reviewers, or live cloud posture (ADR 0009).
+- **Release the JSON dataset + 1-line repro command** so anyone can run `keenrule readiness` on their own repo in <100 ms.
+
+### Ready-to-Post Report Card Thread / LinkedIn Opener
 
 ```text
-Open-sourced a small Rust CLI I built to keep AI coding agents honest: Hawk (MIT, ~5.9 MB, zero runtime dependencies).
+We ran `keenrule readiness` (offline, 0 LLM tokens, ~80 ms/repo) across 25 of the most popular open-source repos on GitHub to ask one question:
 
-When an agent deletes a failing test, adds .skip, writes assert True, leaves dead helpers, hardcodes a key, slips in `as any` / empty catches, or weakens CI (continue-on-error: true / unpinned @v4 actions), Hawk catches it locally across 16 languages and prints exact Fix Prompts to send straight back to the agent.
+If you point an autonomous coding agent at a world-class repo today, what guardrails are actually in the checkout?
 
-Includes 24 built-in rules (HAWK001–HAWK018, HAWK020–HAWK025), pre-tool destructive-command hooks, diff-coverage (LCOV/Cobertura/JaCoCo), `hawk review-prompt`, `hawk fix --pin-actions`, baseline ratcheting, 17 opt-in SARIF/JSON plugin presets, read-only MCP, native LSP, and one-command hooks for Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, Copilot, and Git.
+Breakdown by Keenrule Tier (0 = Unsafe for Autonomous Agents → 3 = Hardened Repo Posture):
+- Tier 0: [X]/25 — missing basic test loop or secret/ignore hygiene
+- Tier 1: [X]/25 — tests exist, but zero agent containment hooks or PR CI hardening
+- Tier 2: [X]/25 — strong verification + CI, missing repo-level agent containment / strictness
+- Tier 3: [X]/25 — hardened end-to-end
 
-Repo & prebuilt binaries: https://github.com/michaelbrewer/hawk
-Overview: https://michaelbrewer.github.io/hawk/
+The #1 gap wasn't test coverage. Even elite engineering teams with 90%+ CI coverage had:
+1. Unpinned GitHub Actions (`@v4` tags instead of 40-char SHAs)
+2. Zero pre-tool guardrails against destructive shell/schema commands
+3. No machine-readable agent instructions or diff-size/tamper boundaries
 
-What's one guardrail you refuse to let coding agents bypass?
+Note on honesty: static local checks can't see branch protection or cloud IAM (Keenrule prints that boundary explicitly under `unverifiable_locally`).
+
+Want to grade your own repo in under 100ms?
+  cargo install keenrule && keenrule readiness
+
+Full methodology & MIT CLI: https://github.com/michaelbrewer/keenrule
 ```
 
 ---
 
-### Option 3 — AppSec & CI Supply-Chain follow-up (for a later post)
+## Viral Play 3 — "Caught Mid-`rm -rf`" 12-Second Silent Clip + Zero-Token & Cross-Model Ship Gate Drafts
+
+Short native videos auto-play silently in LinkedIn and X feeds and dramatically outperform static screenshots or narrated walkthroughs. Record a clean Obsidian Navy (`#060d1c`) terminal (`~115×32`, JetBrains Mono `tnum`, large font, `⌘⇧5`):
+
+### 12-Second Silent Storyboard ("Caught Mid-`rm -rf`")
+
+| Time | On Screen | Visual Beat |
+| --- | --- | --- |
+| **0:00–0:03** | Coding agent attempts `rm -rf /tmp/prod-cache && git push --force` (or `prisma db push`). **`<▸> keenrule hook-pretool`** intercepts live in Burnt-Orange (`#f25422`): **`BLOCKED [recursive-delete / git-force-push]`**. | Immediate pattern-interrupt hook in first 2 seconds. |
+| **0:03–0:08** | Run `keenrule check` — **`FAIL (94ms · 0 tokens)`** scrolls cleanly over `KEEN008` (`actions/checkout@v4` + `continue-on-error`), `KEEN001` (`services/auth`), `KEEN007` (`AKIA****`), `KEEN002` (deleted test), `KEEN005` (`assert True`), `KEEN020` (`as any`), and deterministic `Fix:` lines. | Proves breadth + speed + zero token burn. |
+| **0:08–0:12** | Agent applies fixes → **`<▸> keenrule [PASS] 88ms · 0 errors`** flashes Emerald (`#10b981`), followed by a 2s flash of `keenrule review-prompt --base origin/main` handing the clean cross-model review packet to a frontier model. | Lands on the Zero-Token + Cross-Model Ship Gate payoff. |
+
+**Static fallback / GitHub Social Preview:** Attach [keenrule-social-preview.png](./assets/keenrule-social-preview.png) (`1280×640`).
+
+---
+
+### Draft A — Zero-Token + Cross-Model Ship Gate (LinkedIn Flagship — Recommended)
 
 ```text
-Most AI coding security conversations focus on vulnerable app code. The quieter risk in agent-authored PRs is guardrail erosion inside the diff itself:
+Your coding agent writes fast. Who's watching its hands?
 
-- Deleted or skipped tests (HAWK002 / HAWK003)
-- Empty or tautological assertions like assert True / expect(true).toBe(true) (HAWK004 / HAWK005)
-- Hardcoded keys, tokens, and DB URIs in code, .env, YAML, or Dockerfiles (HAWK007, redacted in output)
-- Unpinned GitHub Actions (@v4 instead of 40-char commit SHAs), pull_request_target + head checkout, run: expression injection, secret exfiltration, root Dockerfiles, privileged/wildcard-RBAC K8s manifests, and diff-aware CI weakening like continue-on-error: true or removed check steps (HAWK008)
+Spend a week reviewing agent-authored PRs and you catch the exact same quiet shortcuts:
+- Production code changed in one service while tests only changed in another
+- A failing test deleted or tagged .skip / #[ignore]
+- A "smoke test" whose only assertion is `assert True`
+- `as any` / empty `catch {}` / hardcoded keys slipped in to get past CI
+- `continue-on-error: true` added to a workflow — or worse, `rm -rf` / `prisma db push` fired mid-session
 
-Hawk runs these checks locally in milliseconds with zero auto-downloaded binaries, can auto-pin workflows with hawk fix --pin-actions, and ingests existing pinned analyzers (ruff, oxlint, golangci-lint, trivy, zizmor, checkov, shellcheck, hadolint, wiz) into one SARIF 2.1.0 report for GitHub Code Scanning or GitLab Security.
+Paying a second LLM to police the first LLM is slow, nondeterministic, and burns tokens on checks that belong in compiled code.
 
-For legacy repos, hawk baseline snapshots existing debt once so PRs only block new violations, with expiring YYYY-MM-DD waivers in .hawk.toml.
+So I built Keenrule — a single ~5.9 MB Rust binary (MIT, 6 direct crates, zero runtime dependencies) that owns the deterministic inner loop in ~100 ms for 0 LLM tokens, then hands a clean review packet to your frontier reviewer for the stuff that actually requires judgment.
 
-MIT open source: https://github.com/michaelbrewer/hawk
+How the 4-stage ship gate works:
+1. Realtime hooks (`keenrule hook-pretool` / `hook-stop` / `lsp` / `mcp`): intercepts destructive shell & schema commands before execution and feeds exact Fix Prompts straight back to Claude Code, Cursor, Codex, Gemini CLI, Grok CLI, Copilot, or Antigravity.
+2. Repo onboarding (`keenrule readiness` / `init --detect --dry-run --agents-md` / `baseline`): grades static agent readiness (Tier 0–3) and snapshots legacy debt once.
+3. PR gates (`keenrule check --base origin/main`): enforces 24 built-in rules (`KEEN001`–`KEEN018`, `KEEN020`–`KEEN025`) across 16 languages, 17 opt-in SARIF/JSON plugins, and base-revision `KEEN010` tamper detection so an agent can't disable rules in the same diff.
+4. Cross-model handoff (`keenrule review-prompt`): emits diff metadata + deterministic findings + static blind spots so your frontier-model reviewer spends tokens on architecture, edge cases, and security design — not chasing `as any` or deleted tests.
+
+Measured from dogfooding:
+- Scanned a 7,500+ file Go/Terraform/TS monorepo locally and caught real assertion-free test bugs
+- 1,032-file TS/Bash monorepo scanned in under 1 second, 0 tokens, zero telemetry
+- Honest tradeoff: fast comment/string-aware lexical scanner by default (complements Semgrep/CodeQL/typecheckers rather than replacing deep taint analysis)
+
+MIT open source & prebuilt binaries:
+https://github.com/michaelbrewer/keenrule
+Interactive demo & docs: https://michaelbrewer.github.io/keenrule/
+
+What's the sneakiest shortcut an AI coding agent has tried to slip past you?
+```
+
+---
+
+### Draft B — Short & Punchy (X / LinkedIn)
+
+```text
+Your coding agent writes fast. Keenrule watches its hands.
+
+Open-sourced a single ~5.9 MB Rust CLI (MIT, zero runtime deps) that catches AI coding shortcuts locally in ~100 ms for 0 LLM tokens:
+- Blocks `rm -rf`, `git push --force`, `DROP TABLE`, `prisma db push` mid-turn (`keenrule hook-pretool`)
+- Enforces 24 rules (`KEEN001`–`KEEN018`, `KEEN020`–`KEEN025`) across 16 languages: deleted/skipped tests, `assert True`, dead helpers, secrets, backend/RLS exposure, `as any`, empty catches, CI weakening, and base-revision tamper detection
+- Grades repo posture in 80 ms (`keenrule readiness`, Tier 0–3)
+- Hands a clean cross-model review packet to your frontier reviewer (`keenrule review-prompt`)
+
+Works with Claude Code, Cursor, Codex, Gemini CLI, Grok CLI, Copilot, Antigravity, MCP, LSP, GitHub Actions, and GitLab CI.
+
+`cargo install keenrule`
+https://github.com/michaelbrewer/keenrule
+```
+
+---
+
+### Draft C — AppSec & CI Supply-Chain Follow-Up (For a Later Post)
+
+```text
+Most AI-coding security talks focus on vulnerable app code. The quieter risk in agent-authored PRs is guardrail erosion inside the diff itself:
+
+- Deleted or skipped tests (`KEEN002` / `KEEN003`)
+- Empty or tautological assertions like `assert True` / `expect(true).toBe(true)` (`KEEN004` / `KEEN005`)
+- Hardcoded keys, Supabase `service_role` tokens, and tracked `.tfstate` or `.claude`/`.cursor` transcripts (`KEEN007`, redacted in output)
+- Unpinned GitHub Actions (`@v4` vs 40-char SHAs), `pull_request_target` + head checkout, `run:` expression injection, CI diff weakening (`continue-on-error: true`), root Dockerfiles, and wildcard-RBAC K8s manifests (`KEEN008`)
+- Policy tampering in the same PR (`KEEN010`, evaluated against the base revision so working-tree edits can't silence themselves)
+
+Keenrule runs all of this locally in milliseconds with zero auto-downloaded binaries, auto-pins workflows with `keenrule fix --pin-actions`, and folds pinned external analyzers (`ruff`, `oxlint`, `knip`, `jscpd`, `golangci-lint`, `trivy`, `zizmor`, `checkov`, `shellcheck`, `hadolint`, `wiz`) into one SARIF 2.1.0 report for GitHub Code Scanning or GitLab Security.
+
+For legacy repos, `keenrule baseline` snapshots existing debt once so PRs only block new violations, with expiring `YYYY-MM-DD` waivers in `.keenrule.toml`.
+
+MIT open source: https://github.com/michaelbrewer/keenrule
 ```
 
 *(Note on hashtags: LinkedIn doesn't reward hashtag blocks; keep 0–3 optional tags like `#Rust #DevSecOps #OpenSource` at the very bottom only if you want them.)*
 
 ---
 
-## Honest Scope & Tradeoffs (for Q&A in comments)
+## Honest Scope & Tradeoffs (for Q&A in Comments)
 
-- **Deep taint / cross-file dataflow SAST:** keep Semgrep, CodeQL, or SonarQube for injection/dataflow tracing — Hawk complements them as the sub-second local agent loop and ingests their SARIF output.
-- **CVE / SBOM databases:** Hawk never auto-downloads third-party scanners; wire explicitly pinned local binaries (`trivy`, `zizmor`, `hadolint`, `shellcheck`, `checkov`, `wiz`, etc.) via `[[plugins]]` in `.hawk.toml`.
-- **Lexical vs. AST dead-code precision:** Hawk uses a comment/string-aware lexical scanner (ADR 0003) to keep binary size small (`~5.9 MB`) and scans fast with zero C/grammar ABI overhead; `HAWK006` can miss colliding generic method names, and `src/parse.rs` isolates parsing so languages can opt into Tree-sitter behind `--features ast` (ADR 0006).
+- **Deep taint / cross-file dataflow SAST:** keep Semgrep, CodeQL, or SonarQube for injection/dataflow tracing — Keenrule complements them as the sub-second local agent loop and ingests their SARIF output.
+- **CVE / SBOM databases:** Keenrule never auto-downloads third-party scanners; wire explicitly pinned local binaries (`trivy`, `zizmor`, `hadolint`, `shellcheck`, `checkov`, `wiz`, etc.) via `[[plugins]]` in `.keenrule.toml`.
+- **Lexical vs. AST dead-code precision:** Keenrule uses a comment/string-aware lexical scanner (ADR 0003) to keep binary size small (`~5.9 MB`) and scans fast with zero C/grammar ABI overhead; `KEEN006` can miss colliding generic method names, and `src/parse.rs` isolates parsing so languages can opt into Tree-sitter behind `--features ast` (ADR 0006).
+- **Pre-tool hooks vs. sandboxes:** `keenrule hook-pretool` is a fast pattern-matching guardrail, not an OS container or kernel sandbox. Keep required CI (`keenrule check --base <pr-base>`) and branch protection as the authoritative merge gate (ADR 0007, ADR 0009).

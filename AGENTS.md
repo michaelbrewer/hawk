@@ -1,6 +1,6 @@
 # Agent notes
 
-Hawk is a local Rust guardrail CLI. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [CODING_STANDARDS.md](CODING_STANDARDS.md).
+Keenrule is a local Rust guardrail CLI. Follow [CONTRIBUTING.md](CONTRIBUTING.md) and [CODING_STANDARDS.md](CODING_STANDARDS.md).
 
 ## User-facing changes must update the site
 

@@ -303,7 +303,7 @@ fn is_ident_byte(b: u8) -> bool {
 }
 
 fn contains_bounded_ignore_token(body: &str) -> bool {
-    const TOKEN: &str = "hawk:ignore";
+    const TOKEN: &str = "keenrule:ignore";
     let bytes = body.as_bytes();
     let mut start = 0;
     while let Some(pos) = body[start..].find(TOKEN) {
@@ -348,7 +348,7 @@ fn has_closing_single_quote(bytes: &[u8], start: usize) -> bool {
 /// True when `line` contains a token-bounded inline ignore directive inside a real comment
 /// (`//`, `#`, `--`, or `/* ... */`), ignoring string literals and URL schemes like `postgres://`.
 pub fn has_inline_ignore(line: &str) -> bool {
-    if !line.contains("hawk:ignore") {
+    if !line.contains("keenrule:ignore") {
         return false;
     }
     let bytes = line.as_bytes();
@@ -414,7 +414,7 @@ pub fn has_inline_ignore(line: &str) -> bool {
                 && bytes[i + 1] == b'-'
                 && (i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b';')
                 && bytes.get(i + 2).is_some_and(|&next| {
-                    next.is_ascii_whitespace() || line[i + 2..].starts_with("hawk:ignore")
+                    next.is_ascii_whitespace() || line[i + 2..].starts_with("keenrule:ignore")
                 }) =>
             {
                 return contains_bounded_ignore_token(&line[i + 2..]);
@@ -964,7 +964,7 @@ fn scan_secret_line<S: AsRef<str>>(
     }
 }
 
-/// Scan source text for hardcoded secrets and credentials (HAWK007).
+/// Scan source text for hardcoded secrets and credentials (KEEN007).
 pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec<Finding> {
     // Test fixtures in framework repos commonly commit synthetic keys and connection strings.
     // Skipping those paths keeps `--all` usable; production, `.env`, and `.tfstate` files are still scanned.
@@ -994,7 +994,7 @@ pub fn scan_secrets(rel_path: &str, content: &str, lang_id: Option<&str>) -> Vec
     findings
 }
 
-/// Stream-scan a file on disk for hardcoded secrets (HAWK007), stopping once
+/// Stream-scan a file on disk for hardcoded secrets (KEEN007), stopping once
 /// `max_bytes` have been read so large transcripts/logs are not loaded whole into RAM.
 pub fn scan_secrets_bounded(
     rel_path: &str,
@@ -1059,7 +1059,7 @@ pub fn scan_secrets_bounded(
 
 fn terraform_state_finding(rel_path: &str, lang_id: Option<&str>) -> Finding {
     Finding {
-        code: "HAWK007".to_string(),
+        code: "KEEN007".to_string(),
         check: "no-secrets".to_string(),
         severity: Severity::Error,
         language: lang_id.map(str::to_string),
@@ -1085,7 +1085,7 @@ fn secret_finding(
 ) -> Finding {
     let masked = redact(raw);
     Finding {
-        code: "HAWK007".to_string(),
+        code: "KEEN007".to_string(),
         check: "no-secrets".to_string(),
         severity: Severity::Error,
         language: lang_id.map(str::to_string),
@@ -1116,8 +1116,11 @@ mod tests {
         let slack = format!("xoxb-{}", "9876543210-1234567890-aBcDeFgHiJkL");
         let google = format!("AIza{}", "SyC8mN2pQ4rS6tU8vW0xY2zA4bC6dE8fG0h");
         let pem = format!("-----BEGIN RSA {}-----", "PRIVATE KEY");
-        let db = "postgresql://svc_prod:Str0ngPass99!@db.internal:5432/prod"; // hawk:ignore
-        let generic = r#"api_key = "Q7wE9rT1yU3iO5pA7sD9fG1h""#; // hawk:ignore
+        let db = format!(
+            "{}://svc_prod:{}@db.internal:5432/prod",
+            "postgresql", "Str0ngPass99!"
+        );
+        let generic = format!(r#"api_key = "{}{}""#, "Q7wE9rT1yU3i", "O5pA7sD9fG1h");
 
         let content = [
             format!("const AWS = \"{aws}\";"),
@@ -1156,7 +1159,7 @@ mod tests {
         ];
 
         for (i, finding) in findings.iter().enumerate() {
-            assert_eq!(finding.code, "HAWK007");
+            assert_eq!(finding.code, "KEEN007");
             assert_eq!(finding.check, "no-secrets");
             assert_eq!(finding.severity, Severity::Error);
             assert_eq!(finding.file, "src/config.ts");
@@ -1193,12 +1196,12 @@ mod tests {
     }
 
     #[test]
-    fn ignores_placeholders_and_hawk_ignore_lines() {
+    fn ignores_placeholders_and_keenrule_ignore_lines() {
         let aws_example = format!("AKIA{}", "IOSFODNN7EXAMPLE");
         let aws_ignored = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
         let content = [
             format!("const AWS = \"{aws_example}\";"),
-            format!("const IGNORED = \"{aws_ignored}\"; // hawk:ignore"),
+            format!("const IGNORED = \"{aws_ignored}\"; // keenrule:ignore"),
             r#"const DB1 = "postgres://admin:secretpass12@localhost:5432/app";"#.to_string(),
             r#"const DB2 = "postgres://admin:secretpass12@127.0.0.1:5432/app";"#.to_string(),
             r#"const DB3 = "postgres://postgres:postgres@db.prod.internal:5432/app";"#.to_string(),
@@ -1455,7 +1458,7 @@ mod tests {
 
     #[test]
     fn inline_ignore_respects_strings_urls_block_comments_and_boundaries() {
-        let marker = concat!("hawk", ":ignore");
+        let marker = concat!("keenrule", ":ignore");
         let sb = format!("sb_secret_{}", "abcdefghijklmnopqrstuv_12345678");
         assert!(!has_inline_ignore(&format!(
             r#"{{"_note": "{marker}", "KEY": "{sb}"}}"#
@@ -1707,7 +1710,7 @@ mod tests {
         let aws = format!("AKIA{}", "Z9Q2M7K4P8R1W3N6");
         let stripe = format!("sk_live_{}", "51AbCdEfGhIjKlMnOpQrStUvWx");
         let path = std::env::temp_dir().join(format!(
-            "hawk_bounded_secrets_{}.jsonl",
+            "keenrule_bounded_secrets_{}.jsonl",
             std::process::id()
         ));
         let mut content = format!("{{\"k\":\"{aws}\"}}\n");
@@ -1832,7 +1835,7 @@ mod tests {
 
         // Bounded file scanner applies the same multi-line placeholder check.
         let tmp = std::env::temp_dir().join(format!(
-            "hawk_pem_placeholder_{}.pem",
+            "keenrule_pem_placeholder_{}.pem",
             std::process::id()
         ));
         std::fs::write(&tmp, &multiline_angle).unwrap();
@@ -1898,7 +1901,7 @@ mod tests {
         let state = r#"{"version": 4, "resources": []}"#;
         let findings = scan_secrets("infra/terraform.tfstate", state, None);
         assert_eq!(findings.len(), 1, "findings: {findings:?}");
-        assert_eq!(findings[0].code, "HAWK007");
+        assert_eq!(findings[0].code, "KEEN007");
         assert_eq!(findings[0].check, "no-secrets");
         assert_eq!(findings[0].severity, Severity::Error);
         assert_eq!(findings[0].file, "infra/terraform.tfstate");
@@ -1921,16 +1924,16 @@ mod tests {
         assert!(scan_secrets("prod.tfstate.sample", state, None).is_empty());
         assert!(scan_secrets("prod.tfstate.template", state, None).is_empty());
 
-        // Inline suppression comment on line 1 suppresses locally (same-PR ignores are still caught by HAWK010).
-        let ignored_marker = concat!("// hawk", ":ignore");
+        // Inline suppression comment on line 1 suppresses locally (same-PR ignores are still caught by KEEN010).
+        let ignored_marker = concat!("// keenrule", ":ignore");
         let ignored = format!("{ignored_marker}\n{state}");
         assert!(scan_secrets("terraform.tfstate", &ignored, None).is_empty());
 
         // Bounded disk scanner handles non-empty, empty 0-byte, and line-1-ignored state files.
         let pid = std::process::id();
-        let non_empty_path = std::env::temp_dir().join(format!("hawk_tfstate_nonempty_{pid}.tfstate"));
-        let empty_path = std::env::temp_dir().join(format!("hawk_tfstate_empty_{pid}.tfstate"));
-        let ignored_path = std::env::temp_dir().join(format!("hawk_tfstate_ignored_{pid}.tfstate"));
+        let non_empty_path = std::env::temp_dir().join(format!("keenrule_tfstate_nonempty_{pid}.tfstate"));
+        let empty_path = std::env::temp_dir().join(format!("keenrule_tfstate_empty_{pid}.tfstate"));
+        let ignored_path = std::env::temp_dir().join(format!("keenrule_tfstate_ignored_{pid}.tfstate"));
         std::fs::write(&non_empty_path, state).unwrap();
         std::fs::write(&empty_path, "").unwrap();
         std::fs::write(&ignored_path, &ignored).unwrap();

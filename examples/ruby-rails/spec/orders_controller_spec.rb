@@ -12,7 +12,7 @@ RSpec.describe OrdersController do
     expect(result[:total]).to eq("$19.50")
   end
 
-  # Intentional assertion-free test to exercise HAWK004.
+  # Intentional assertion-free test to exercise KEEN004.
   it "lists orders without verifying" do
     controller.index
   end

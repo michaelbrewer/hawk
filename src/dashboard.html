@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>__HAWK_TITLE__</title>
+  <title>__KEENRULE_TITLE__</title>
   <style>
     :root {
       color-scheme: dark light;
@@ -13,8 +13,8 @@
       --border: #253042;
       --text: #e6edf3;
       --muted: #8b98aa;
-      --accent: #38bdf8;
-      --accent-soft: rgba(56, 189, 248, 0.13);
+      --accent: #0ed2dc;
+      --accent-soft: rgba(14, 210, 220, 0.14);
       --pass: #22c55e;
       --pass-soft: rgba(34, 197, 94, 0.14);
       --fail: #ef4444;
@@ -38,8 +38,8 @@
         --border: #d8dee6;
         --text: #0f172a;
         --muted: #526071;
-        --accent: #0284c7;
-        --accent-soft: rgba(2, 132, 199, 0.10);
+        --accent: #087d8c;
+        --accent-soft: rgba(8, 125, 140, 0.11);
         --pass: #15803d;
         --pass-soft: rgba(21, 128, 61, 0.11);
         --fail: #dc2626;
@@ -112,16 +112,19 @@
       width: 36px;
       height: 36px;
       border-radius: 9px;
-      background: var(--surface);
-      border: 1px solid var(--border);
+      background: #060d1c;
+      border: 1px solid color-mix(in srgb, #0ed2dc 32%, var(--border));
       display: grid;
       place-items: center;
-      font-weight: 800;
-      font-size: 16px;
-      color: var(--accent);
-      letter-spacing: -0.04em;
       flex-shrink: 0;
       box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .logo svg {
+      width: 36px;
+      height: 36px;
+      display: block;
     }
 
     .brand-title {
@@ -572,10 +575,20 @@
   <div class="container">
     <header>
       <div class="brand">
-        <div class="logo" aria-hidden="true">HK</div>
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="120" height="120" rx="22" fill="#060d1c"/>
+            <path fill="#22d3ee" d="M28,22 L76,34 L88,48 L75,51 L63,40 L36,33 Z"/>
+            <path fill="#0ed2dc" d="M20,38 L61,44 L73,57 L58,64 L39,51 Z"/>
+            <path fill="#0ed2dc" d="M60,67 L75,59 L86,64 L64,74 L58,98 L49,88 L55,70 Z"/>
+            <path fill="#0a7f8f" d="M35,56 L51,67 L44,85 L27,96 L37,77 L26,77 Z"/>
+            <path fill="#f25422" d="M66,46 L78,49 L71,54 Z"/>
+            <path fill="#f25422" d="M78,56 L92,49 L102,57 L99,69 L92,60 L78,61 Z"/>
+          </svg>
+        </div>
         <div>
           <div class="brand-title">
-            <h1 id="repo-name">Hawk Guardrail Report</h1>
+            <h1 id="repo-name">Keenrule Guardrail Report</h1>
             <span class="meta-pill" id="tool-meta"></span>
             <span class="meta-pill" id="base-ref-pill" hidden></span>
             <span class="meta-pill" id="schema-pill"></span>
@@ -671,7 +684,7 @@
           <span class="cloud-tag" id="footer-schema-tag"></span>
         </div>
         <p class="cloud-desc">
-          Generated locally with zero telemetry from Hawk's canonical <code>CheckReport</code> JSON schema.
+          Generated locally with zero telemetry from Keenrule's canonical <code>CheckReport</code> JSON schema.
           The exact same payload powers this MIT offline dashboard and future hosted cloud ingestion
           (<code>POST /v1/reports</code>) for PR trendlines, org-wide policy enforcement, and historical AI agent compliance metrics.
         </p>
@@ -682,10 +695,10 @@
     </footer>
   </div>
 
-  <script id="hawk-report-data" type="application/json">__HAWK_REPORT_JSON__</script>
+  <script id="keenrule-report-data" type="application/json">__KEENRULE_REPORT_JSON__</script>
   <script>
     (function () {
-      const report = JSON.parse(document.getElementById("hawk-report-data").textContent);
+      const report = JSON.parse(document.getElementById("keenrule-report-data").textContent);
 
       const CHECK_COLORS = {
         "require-tests": "var(--accent)",
@@ -719,18 +732,18 @@
         themeBtn.textContent = effective === "dark" ? "Light mode" : "Dark mode";
       }
       let savedTheme = null;
-      try { savedTheme = localStorage.getItem("hawk-dashboard-theme"); } catch (_) {}
+      try { savedTheme = localStorage.getItem("keenrule-dashboard-theme"); } catch (_) {}
       applyTheme(savedTheme);
       themeBtn.addEventListener("click", () => {
         const current = root.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
         const next = current === "dark" ? "light" : "dark";
-        try { localStorage.setItem("hawk-dashboard-theme", next); } catch (_) {}
+        try { localStorage.setItem("keenrule-dashboard-theme", next); } catch (_) {}
         applyTheme(next);
       });
 
       // Header & status banner
-      document.getElementById("repo-name").textContent = report.repo_name || "Hawk Report";
-      document.getElementById("tool-meta").textContent = report.tool || "hawk";
+      document.getElementById("repo-name").textContent = report.repo_name || "Keenrule Report";
+      document.getElementById("tool-meta").textContent = report.tool || "keenrule";
       document.getElementById("schema-pill").textContent = "schema " + (report.schema_version || "1.0");
       document.getElementById("footer-schema-tag").textContent = "schema_version: " + (report.schema_version || "1.0");
       document.getElementById("download-footer-btn").textContent =
@@ -830,7 +843,7 @@
 
       function buildSinglePrompt(f) {
         const lines = [
-          `Fix Hawk guardrail violation [${f.code}] (${f.check}, ${f.severity}):`,
+          `Fix Keenrule guardrail violation [${f.code}] (${f.check}, ${f.severity}):`,
           `File: ${formatLocation(f)}`
         ];
         if (f.symbol) lines.push(`Symbol: ${f.symbol}`);
@@ -841,7 +854,7 @@
 
       function buildAllPrompt(findings) {
         const header = [
-          `Resolve the following ${findings.length} Hawk guardrail finding(s) in ${report.repo_name}:`,
+          `Resolve the following ${findings.length} Keenrule guardrail finding(s) in ${report.repo_name}:`,
           "Do not delete or skip existing tests; write real assertions and remove or wire up dead code.",
           ""
         ];
@@ -856,9 +869,9 @@
         const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
-        const slug = (report.repo_name || "hawk").replace(/[^a-zA-Z0-9._-]+/g, "-");
+        const slug = (report.repo_name || "keenrule").replace(/[^a-zA-Z0-9._-]+/g, "-");
         a.href = url;
-        a.download = `${slug}-hawk-report.json`;
+        a.download = `${slug}-keenrule-report.json`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);

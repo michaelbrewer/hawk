@@ -7,14 +7,14 @@ assignees: ""
 ---
 
 ## Environment
-- `hawk --version`:
+- `keenrule --version`:
 - OS / install method (e.g., macOS arm64, `cargo install --path .`, GitHub Release):
 - Language / stack:
-- Rule code (if applicable: `HAWK001`–`HAWK008`, `HAWK_PLUGIN`, or N/A):
+- Rule code (if applicable: `KEEN001`–`KEEN008`, `KEEN_PLUGIN`, or N/A):
 
 ## Command Run
 ```bash
-hawk check ...
+keenrule check ...
 ```
 
 ## Minimal Snippet / Repro

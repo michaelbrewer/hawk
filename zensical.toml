@@ -1,17 +1,17 @@
-# Hawk documentation site — https://zensical.org/
-# Source lives in website/ so docs/ can keep ADRs, brand assets, and the
-# legacy GitHub Pages landing page while other work lands.
+# Keenrule documentation site — https://zensical.org/
+# Source lives in website/ so docs/ can keep ADRs and brand assets cleanly
+# separated from site pages.
 
 [project]
-site_name = "Hawk"
-site_url = "https://michaelbrewer.github.io/hawk/"
-site_description = "Deterministic local guardrails HAWK001–HAWK018 and HAWK020–HAWK025 + Agent Fix Prompts across 16 languages, builder secret/backend protections, destructive-command hooks, AI-slop checks, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP."
-site_author = "Hawk"
-copyright = "Hawk · MIT License"
+site_name = "Keenrule"
+site_url = "https://michaelbrewer.github.io/keenrule/"
+site_description = "Deterministic local guardrails KEEN001–KEEN018 and KEEN020–KEEN025 + Agent Fix Prompts across 16 languages, builder secret/backend protections, destructive-command hooks, AI-slop checks, readiness posture, cross-model review prompts, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP."
+site_author = "Keenrule"
+copyright = "Keenrule · MIT License"
 docs_dir = "website"
 site_dir = "site"
-repo_url = "https://github.com/michaelbrewer/hawk"
-repo_name = "michaelbrewer/hawk"
+repo_url = "https://github.com/michaelbrewer/keenrule"
+repo_name = "michaelbrewer/keenrule"
 edit_uri = "edit/main/website/"
 watch = ["docs/adr", "docs/assets"]
 exclude_docs = """
@@ -39,6 +39,7 @@ nav = [
     "adr/0007-base-revision-tamper-detection.md",
     "adr/0008-python-integrity-inventory-and-external-analyzers.md",
     "adr/0009-readiness-posture-schema-and-tier-model.md",
+    "adr/0010-keenrule-brand-and-identifier-unification.md",
   ] },
 ]
 
@@ -46,8 +47,8 @@ nav = [
 variant = "modern"
 custom_dir = "overrides"
 language = "en"
-logo = "assets/hawk-logo.svg"
-favicon = "assets/hawk-logo.svg"
+logo = "assets/keenrule-logo.svg"
+favicon = "assets/keenrule-favicon.svg"
 features = [
   "announce.dismiss",
   "content.code.annotate",
@@ -100,8 +101,8 @@ accent = "custom"
 
 [[project.extra.social]]
 icon = "fontawesome/brands/github"
-link = "https://github.com/michaelbrewer/hawk"
-name = "Hawk on GitHub"
+link = "https://github.com/michaelbrewer/keenrule"
+name = "Keenrule on GitHub"
 
 [project.markdown_extensions]
 abbr = {}

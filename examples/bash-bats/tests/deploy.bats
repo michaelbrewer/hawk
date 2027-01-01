@@ -10,7 +10,7 @@ setup() {
   assert_equal "$output" "deploy-target:production"
 }
 
-# Intentional assertion-free test to exercise HAWK004.
+# Intentional assertion-free test to exercise KEEN004.
 @test "smoke run without assertion" {
   run check_env "staging"
 }

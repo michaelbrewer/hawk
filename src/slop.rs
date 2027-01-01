@@ -1,4 +1,4 @@
-//! Shared helpers for diff-scoped AI-slop checks (`HAWK020`–`HAWK022`).
+//! Shared helpers for diff-scoped AI-slop checks (`KEEN020`–`KEEN022`).
 //!
 //! These checks look at newly added lines when a git diff is available, and at
 //! whole files for `--all`. Comment-only explanations and inline ignore markers waive a
@@ -129,7 +129,7 @@ fn comment_explains(raw_line: &str, style: CommentStyle) -> bool {
         .trim_start_matches('-')
         .trim_end_matches("*/")
         .trim();
-    if text.is_empty() || text.eq_ignore_ascii_case("hawk:ignore") {
+    if text.is_empty() || text.eq_ignore_ascii_case("keenrule:ignore") {
         return false;
     }
     // Bare linter directives are the smell, not an explanation.
@@ -348,7 +348,7 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
         // Strip newly added inline ignore markers so suppressions cannot hide new slop findings
         // without review on the base branch.
         if let Some(gr) = git_root
-            && content.contains("hawk:ignore")
+            && content.contains("keenrule:ignore")
         {
             let old = match &ch.status {
                 FileStatus::Added => String::new(),
@@ -391,15 +391,15 @@ mod tests {
         fn new(name: &str) -> Self {
             let id = COUNTER.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!(
-                "hawk_slop_unit_{name}_{}_{}",
+                "keenrule_slop_unit_{name}_{}_{}",
                 std::process::id(),
                 id
             ));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             run_git(&dir, &["init", "-q"]);
-            run_git(&dir, &["config", "user.email", "test@hawk.dev"]);
-            run_git(&dir, &["config", "user.name", "Hawk Test"]);
+            run_git(&dir, &["config", "user.email", "test@keenrule.dev"]);
+            run_git(&dir, &["config", "user.name", "Keenrule Test"]);
             Self { dir }
         }
 
@@ -494,7 +494,7 @@ mod tests {
             CommentStyle::CStyle
         ));
         assert!(!has_explanatory_comment(
-            &["// hawk:ignore"],
+            &["// keenrule:ignore"],
             1,
             CommentStyle::CStyle
         ));
@@ -511,7 +511,7 @@ mod tests {
         let repo = TempGitRepo::new("collect");
         repo.write(
             "src/keep.ts",
-            "const a = 1;\nconst old = x as any; // hawk:ignore\nconst removeMe = 2;\n",
+            "const a = 1;\nconst old = x as any; // keenrule:ignore\nconst removeMe = 2;\n",
         );
         repo.write("src/staged.ts", "const base = 1;\n");
         repo.commit("init");
@@ -519,7 +519,7 @@ mod tests {
         // 1) Deletion-only edit must produce 0 files (never fall back to scanning whole file).
         repo.write(
             "src/keep.ts",
-            "const a = 1;\nconst old = x as any; // hawk:ignore\n",
+            "const a = 1;\nconst old = x as any; // keenrule:ignore\n",
         );
         let del_changes = slop_changes_from(&repo.dir, "HEAD", false);
         let del_files = collect_slop_files(CollectCtx {
@@ -542,10 +542,10 @@ mod tests {
 
         // 2) Untracked file scans all lines, and newly added inline ignore markers are stripped
         //    while pre-existing committed ones on another file are preserved.
-        repo.write("src/new.ts", "const n = 1;\nconst bad = y as any; // hawk:ignore\n");
+        repo.write("src/new.ts", "const n = 1;\nconst bad = y as any; // keenrule:ignore\n");
         repo.write(
             "src/keep.ts",
-            "const a = 1;\nconst old = x as any; // hawk:ignore\nconst added = z as any; // hawk:ignore\n",
+            "const a = 1;\nconst old = x as any; // keenrule:ignore\nconst added = z as any; // keenrule:ignore\n",
         );
         let changes = slop_changes_from(&repo.dir, "HEAD", false);
         let files = collect_slop_files(CollectCtx {
@@ -564,8 +564,8 @@ mod tests {
         let new_file = files.iter().find(|f| f.rel_path == "src/new.ts").unwrap();
         assert_eq!(new_file.added_lines, Some(BTreeSet::from([1, 2])));
         assert!(
-            !new_file.content.contains("hawk:ignore"),
-            "new file hawk:ignore must be stripped: {}",
+            !new_file.content.contains("keenrule:ignore"),
+            "new file keenrule:ignore must be stripped: {}",
             new_file.content
         );
 
@@ -573,13 +573,13 @@ mod tests {
         assert_eq!(keep_file.added_lines, Some(BTreeSet::from([3])));
         let keep_lines: Vec<&str> = keep_file.content.lines().collect();
         assert!(
-            keep_lines[1].contains("hawk:ignore"),
-            "pre-existing committed hawk:ignore must be preserved: {}",
+            keep_lines[1].contains("keenrule:ignore"),
+            "pre-existing committed keenrule:ignore must be preserved: {}",
             keep_lines[1]
         );
         assert!(
-            !keep_lines[2].contains("hawk:ignore"),
-            "newly added hawk:ignore must be stripped: {}",
+            !keep_lines[2].contains("keenrule:ignore"),
+            "newly added keenrule:ignore must be stripped: {}",
             keep_lines[2]
         );
 

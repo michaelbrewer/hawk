@@ -142,7 +142,7 @@ pub fn parse_unified_diff_added_lines(diff_text: &str) -> HashMap<String, BTreeS
     added
 }
 
-/// Evaluates diff coverage for a single file and emits `HAWK009` if below `min_pct`.
+/// Evaluates diff coverage for a single file and emits `KEEN009` if below `min_pct`.
 pub fn evaluate_file_diff_coverage(
     rel_path: &str,
     added_lines: &BTreeSet<usize>,
@@ -189,7 +189,7 @@ pub fn evaluate_file_diff_coverage(
     };
 
     Some(Finding {
-        code: "HAWK009".to_string(),
+        code: "KEEN009".to_string(),
         check: "diff-coverage".to_string(),
         severity: Severity::Error,
         language: None,
@@ -200,12 +200,12 @@ pub fn evaluate_file_diff_coverage(
             "diff coverage {covered}/{total} ({pct:.1}%) is below threshold {min_pct:.0}%; uncovered lines: {lines_display}"
         ),
         fix: format!(
-            "Add tests that execute uncovered line(s) {lines_display} in `{rel_path}`, regenerate the coverage report, and re-run `hawk check --coverage`."
+            "Add tests that execute uncovered line(s) {lines_display} in `{rel_path}`, regenerate the coverage report, and re-run `keenrule check --coverage`."
         ),
     })
 }
 
-/// Runs `git diff -U0` and emits `HAWK009` findings for changed files below `min_pct` line coverage.
+/// Runs `git diff -U0` and emits `KEEN009` findings for changed files below `min_pct` line coverage.
 pub fn check_diff_coverage(
     root: &Path,
     git_root: Option<&Path>,
@@ -775,7 +775,7 @@ diff --git a/src/b.rs b/src/b.rs
     }
 
     #[test]
-    fn evaluate_file_diff_coverage_passes_at_threshold_and_emits_hawk009_below() {
+    fn evaluate_file_diff_coverage_passes_at_threshold_and_emits_keen009_below() {
         let lcov = "\
 SF:/repo/src/lib.rs
 DA:1,1
@@ -792,11 +792,11 @@ end_of_record
         let passing_lines = BTreeSet::from([1, 2, 3, 4, 5, 99]);
         assert!(evaluate_file_diff_coverage("src/lib.rs", &passing_lines, &cov, 80.0).is_none());
 
-        // 4/6 = 66.7% < 80.0% -> HAWK009 with exact uncovered lines [5, 6]
+        // 4/6 = 66.7% < 80.0% -> KEEN009 with exact uncovered lines [5, 6]
         let failing_lines = BTreeSet::from([1, 2, 3, 4, 5, 6, 99]);
         let finding = evaluate_file_diff_coverage("src/lib.rs", &failing_lines, &cov, 80.0)
-            .expect("expected HAWK009");
-        assert_eq!(finding.code, "HAWK009");
+            .expect("expected KEEN009");
+        assert_eq!(finding.code, "KEEN009");
         assert_eq!(finding.check, "diff-coverage");
         assert_eq!(finding.severity, Severity::Error);
         assert_eq!(finding.file, "src/lib.rs");
@@ -814,7 +814,7 @@ end_of_record
             .expect("valid lcov");
         let many_added: BTreeSet<usize> = (1..=12).collect();
         let truncated = evaluate_file_diff_coverage("src/many.rs", &many_added, &many_cov, 80.0)
-            .expect("expected HAWK009");
+            .expect("expected KEEN009");
         assert!(truncated.message.contains("(+2 more)"));
     }
 }

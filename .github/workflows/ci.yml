@@ -58,8 +58,8 @@ jobs:
           cargo build --locked
           python3 scripts/ci_smoke_examples.py
 
-  hawk-pr-guardrail:
-    name: Hawk PR Guardrail
+  keenrule-pr-guardrail:
+    name: Keenrule PR Guardrail
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
@@ -71,19 +71,19 @@ jobs:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Build hawk (release)
+      - name: Build keenrule (release)
         run: cargo build --release --locked
-      - name: Run hawk PR guardrail
-        run: ./target/release/hawk check --base "origin/${{ github.base_ref }}" --format sarif > hawk.sarif
+      - name: Run keenrule PR guardrail
+        run: ./target/release/keenrule check --base "origin/${{ github.base_ref }}" --format sarif > keenrule.sarif
       - name: Upload SARIF to GitHub Code Scanning
-        if: always() && hashFiles('hawk.sarif') != ''
+        if: always() && hashFiles('keenrule.sarif') != ''
         uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
         with:
-          sarif_file: hawk.sarif
+          sarif_file: keenrule.sarif
 
   ci-gate:
     name: CI Gate
-    needs: [changes, test, hawk-pr-guardrail]
+    needs: [changes, test, keenrule-pr-guardrail]
     # Keep always() without !cancelled() so cancelling a run fails the gate instead of skipping it.
     if: always()
     runs-on: ubuntu-latest
@@ -94,10 +94,10 @@ jobs:
           RUN_RUST: ${{ needs.changes.outputs.rust }}
           CHANGES: ${{ needs.changes.result }}
           TEST: ${{ needs.test.result }}
-          GUARDRAIL: ${{ needs.hawk-pr-guardrail.result }}
+          GUARDRAIL: ${{ needs.keenrule-pr-guardrail.result }}
         run: |
           set -eu
-          echo "event=$EVENT_NAME run_rust=$RUN_RUST changes=$CHANGES test=$TEST hawk-pr-guardrail=$GUARDRAIL"
+          echo "event=$EVENT_NAME run_rust=$RUN_RUST changes=$CHANGES test=$TEST keenrule-pr-guardrail=$GUARDRAIL"
           if [ "$CHANGES" != success ]; then
             echo "::error::Detect changes failed ($CHANGES)"
             exit 1
@@ -108,7 +108,7 @@ jobs:
           esac
           case "$EVENT_NAME:$GUARDRAIL" in
             pull_request:success) ;;
-            pull_request:*) echo "::error::Hawk PR Guardrail did not succeed ($GUARDRAIL)"; exit 1 ;;
+            pull_request:*) echo "::error::Keenrule PR Guardrail did not succeed ($GUARDRAIL)"; exit 1 ;;
             *:skipped | *:success) ;;
-            *) echo "::error::unexpected Hawk PR Guardrail result ($GUARDRAIL)"; exit 1 ;;
+            *) echo "::error::unexpected Keenrule PR Guardrail result ($GUARDRAIL)"; exit 1 ;;
           esac

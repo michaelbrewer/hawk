@@ -13,7 +13,7 @@ impl TempRepo {
     fn new(name: &str) -> Self {
         let id = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
-            "hawk_v03_{}_{}_{}",
+            "keenrule_v03_{}_{}_{}",
             name,
             std::process::id(),
             id
@@ -21,8 +21,8 @@ impl TempRepo {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         run_git(&dir, &["init", "-q"]);
-        run_git(&dir, &["config", "user.email", "test@hawk.dev"]);
-        run_git(&dir, &["config", "user.name", "Hawk Test"]);
+        run_git(&dir, &["config", "user.email", "test@keenrule.dev"]);
+        run_git(&dir, &["config", "user.name", "Keenrule Test"]);
         Self { dir }
     }
 
@@ -55,20 +55,20 @@ fn run_git(dir: &Path, args: &[&str]) {
     assert!(status.success(), "git {:?} failed", args);
 }
 
-fn run_hawk(dir: &Path, args: &[&str]) -> (i32, serde_json::Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_hawk"))
+fn run_keenrule(dir: &Path, args: &[&str]) -> (i32, serde_json::Value) {
+    let output = Command::new(env!("CARGO_BIN_EXE_keenrule"))
         .current_dir(dir)
         .arg("check")
         .arg("--format")
         .arg("json")
         .args(args)
         .output()
-        .expect("failed to execute hawk");
+        .expect("failed to execute keenrule");
     let code = output.status.code().unwrap_or(-1);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let val: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|e| {
         panic!(
-            "invalid JSON from hawk (code={code}): {e}\nstdout:\n{stdout}\nstderr:\n{}",
+            "invalid JSON from keenrule (code={code}): {e}\nstdout:\n{stdout}\nstderr:\n{}",
             String::from_utf8_lossy(&output.stderr)
         )
     });
@@ -86,7 +86,7 @@ fn has_finding(report: &serde_json::Value, code: &str, symbol: Option<&str>) -> 
 }
 
 #[test]
-fn hawk002_allows_renamed_tests_but_still_catches_deletions() {
+fn keen002_allows_renamed_tests_but_still_catches_deletions() {
     let repo = TempRepo::new("rename");
     repo.write("app.py", "def add(a, b):\n    return a + b\n");
     repo.write(
@@ -99,16 +99,16 @@ fn hawk002_allows_renamed_tests_but_still_catches_deletions() {
         "tests/test_app.py",
         "from app import add\n\ndef test_adds_two_numbers():\n    assert add(1, 2) == 3\n\ndef test_add_zero():\n    assert add(0, 0) == 0\n",
     );
-    let (code, report) = run_hawk(&repo.dir, &["--only", "no-removed-tests"]);
+    let (code, report) = run_keenrule(&repo.dir, &["--only", "no-removed-tests"]);
     assert_eq!(code, 0, "renamed test must not look deleted: {report}");
 
     repo.write(
         "tests/test_app.py",
         "from app import add\n\ndef test_adds_two_numbers():\n    assert add(1, 2) == 3\n",
     );
-    let (code, report) = run_hawk(&repo.dir, &["--only", "no-removed-tests"]);
+    let (code, report) = run_keenrule(&repo.dir, &["--only", "no-removed-tests"]);
     assert_eq!(code, 1, "real deletion must still fail: {report}");
-    assert!(has_finding(&report, "HAWK002", Some("test_add_zero")));
+    assert!(has_finding(&report, "KEEN002", Some("test_add_zero")));
 
     let leftover = TempRepo::new("leftover_title");
     leftover.write(
@@ -120,16 +120,16 @@ fn hawk002_allows_renamed_tests_but_still_catches_deletions() {
         "add.test.js",
         "test('keeps going', () => { expect(2+2).toBe(4); });\n// leftover title 'adds numbers'\n",
     );
-    let (code, report) = run_hawk(&leftover.dir, &["--only", "no-removed-tests"]);
+    let (code, report) = run_keenrule(&leftover.dir, &["--only", "no-removed-tests"]);
     assert_eq!(code, 1, "{report}");
     assert!(
-        has_finding(&report, "HAWK002", Some("adds numbers")),
+        has_finding(&report, "KEEN002", Some("adds numbers")),
         "a leftover quoted title in a comment must not hide a real deletion: {report}"
     );
 }
 
 #[test]
-fn hawk002_js_retitle_is_not_a_deletion() {
+fn keen002_js_retitle_is_not_a_deletion() {
     let repo = TempRepo::new("js_retitle");
     repo.write(
         "add.test.js",
@@ -140,12 +140,12 @@ fn hawk002_js_retitle_is_not_a_deletion() {
         "add.test.js",
         "test('adds two numbers', () => { expect(1+2).toBe(3); });\n",
     );
-    let (code, report) = run_hawk(&repo.dir, &["--only", "no-removed-tests"]);
+    let (code, report) = run_keenrule(&repo.dir, &["--only", "no-removed-tests"]);
     assert_eq!(code, 0, "retitled JS test must pass: {report}");
 }
 
 #[test]
-fn hawk004_follows_cross_file_helpers_cypress_contains_and_go_examples() {
+fn keen004_follows_cross_file_helpers_cypress_contains_and_go_examples() {
     let repo = TempRepo::new("asserts");
     repo.write(
         "src.ts",
@@ -173,33 +173,33 @@ fn hawk004_follows_cross_file_helpers_cypress_contains_and_go_examples() {
     );
     repo.commit("init");
 
-    let (code, report) = run_hawk(
+    let (code, report) = run_keenrule(
         &repo.dir,
         &["--all", "--no-cache", "--only", "require-assertions"],
     );
     assert_eq!(code, 1, "true-positive assertion gaps must remain: {report}");
     assert!(
-        !has_finding(&report, "HAWK004", Some("adds")),
+        !has_finding(&report, "KEEN004", Some("adds")),
         "cross-file helper must count: {report}"
     );
     assert!(
-        has_finding(&report, "HAWK004", Some("empty")),
+        has_finding(&report, "KEEN004", Some("empty")),
         "assertion-free test must still fail: {report}"
     );
     assert!(
-        !has_finding(&report, "HAWK004", Some("shows welcome")),
+        !has_finding(&report, "KEEN004", Some("shows welcome")),
         "Cypress contains must count: {report}"
     );
     assert!(
-        has_finding(&report, "HAWK004", Some("smoke only")),
+        has_finding(&report, "KEEN004", Some("smoke only")),
         "Cypress visit-only must still fail: {report}"
     );
     assert!(
-        !has_finding(&report, "HAWK004", Some("ExampleHello")),
+        !has_finding(&report, "KEEN004", Some("ExampleHello")),
         "Go Example must not require t.Errorf: {report}"
     );
     assert!(
-        has_finding(&report, "HAWK004", Some("TestHello")),
+        has_finding(&report, "KEEN004", Some("TestHello")),
         "Go Test without assertions must still fail: {report}"
     );
 
@@ -213,23 +213,23 @@ fn hawk004_follows_cross_file_helpers_cypress_contains_and_go_examples() {
         "export function expectEqual(a: number, b: number) { expect(a).toBe(b); }\n",
     );
     plain.commit("init plain");
-    let (code, report) = run_hawk(
+    let (code, report) = run_keenrule(
         &plain.dir,
         &["--all", "--no-cache", "--only", "require-assertions"],
     );
     assert_eq!(code, 1, "{report}");
     assert!(
-        has_finding(&report, "HAWK004", Some("uses contains helper")),
+        has_finding(&report, "KEEN004", Some("uses contains helper")),
         "non-Cypress .contains( must not count as an assertion: {report}"
     );
     assert!(
-        has_finding(&report, "HAWK004", Some("mentions helper only")),
+        has_finding(&report, "KEEN004", Some("mentions helper only")),
         "a local rebinding of a helper name must not count as an assertion: {report}"
     );
 }
 
 #[test]
-fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
+fn keen001_cross_language_workspace_generated_k6_and_pgtap() {
     let repo = TempRepo::new("require_tests");
     repo.write("package.json", "{\"name\":\"app\",\"type\":\"module\"}\n");
     repo.write("scripts/deploy.sh", "#!/bin/sh\necho deploy\n");
@@ -243,7 +243,7 @@ fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
         "test/deploy.test.ts",
         "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { execSync } from 'node:child_process';\ntest('deploy prints', () => {\n  const out = execSync('sh scripts/deploy.sh', {encoding:'utf8'});\n  assert.equal(out.trim(), 'deploy-now');\n});\n",
     );
-    let (code, report) = run_hawk(&repo.dir, &["--only", "require-tests"]);
+    let (code, report) = run_keenrule(&repo.dir, &["--only", "require-tests"]);
     assert_eq!(
         code, 0,
         "TS tests that exercise a shell script must cover it: {report}"
@@ -276,7 +276,7 @@ fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
         "packages/ui-tests/src/button.test.ts",
         "import { Button } from '../../ui/src/button';\ntest('button', () => { expect(Button()).toBe('ok!'); });\n",
     );
-    let (code, report) = run_hawk(&ws.dir, &["--only", "require-tests"]);
+    let (code, report) = run_keenrule(&ws.dir, &["--only", "require-tests"]);
     assert_eq!(
         code, 0,
         "sibling workspace tests must cover the package: {report}"
@@ -292,7 +292,7 @@ fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
         "ios/App/CapApp-SPM/Package.swift",
         "// swift-tools-version: 5.9\n// DO NOT MODIFY - generated by Capacitor\nimport PackageDescription\nlet package = Package(name: \"CapApp-SPM\", products: [.library(name: \"CapApp-SPM\", targets: [\"CapApp-SPM\"])], dependencies: [], targets: [.target(name: \"CapApp-SPM\")])\n",
     );
-    let (code, report) = run_hawk(&generated.dir, &["--only", "require-tests"]);
+    let (code, report) = run_keenrule(&generated.dir, &["--only", "require-tests"]);
     assert_eq!(code, 0, "generated Capacitor manifests must be ignored: {report}");
 
     let k6 = TempRepo::new("k6");
@@ -306,7 +306,7 @@ fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
         "k6/load.js",
         "import http from 'k6/http';\nexport default function () { http.get('https://example.com/health'); }\n",
     );
-    let (code, report) = run_hawk(&k6.dir, &["--only", "require-tests"]);
+    let (code, report) = run_keenrule(&k6.dir, &["--only", "require-tests"]);
     assert_eq!(code, 0, "k6 load scripts must not require unit tests: {report}");
 
     let sql = TempRepo::new("pgtap");
@@ -317,7 +317,7 @@ fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
         "schema.test.sql",
         "SELECT plan(1);\nSELECT has_table('users');\nSELECT * FROM finish();\n",
     );
-    let (code, report) = run_hawk(&sql.dir, &["--only", "require-tests"]);
+    let (code, report) = run_keenrule(&sql.dir, &["--only", "require-tests"]);
     assert_eq!(
         code, 0,
         "*.test.sql pgTAP files outside tests/ must count: {report}"
@@ -330,12 +330,12 @@ fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
         "src/calc.ts",
         "export function sum(a: number, b: number) { return a + b + 0; }\n",
     );
-    let (code, report) = run_hawk(&missing.dir, &["--only", "require-tests"]);
+    let (code, report) = run_keenrule(&missing.dir, &["--only", "require-tests"]);
     assert_eq!(code, 1, "untested production edits must still fail: {report}");
     assert!(
         findings(&report)
             .iter()
-            .any(|f| f["code"] == "HAWK001" && f["file"] == "src/calc.ts")
+            .any(|f| f["code"] == "KEEN001" && f["file"] == "src/calc.ts")
     );
 
     let stem = TempRepo::new("stem");
@@ -351,12 +351,12 @@ fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
         "test/index.test.ts",
         "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\ntest('index mentions pay later', () => { assert.equal(1, 1); });\n",
     );
-    let (code, report) = run_hawk(&stem.dir, &["--only", "require-tests"]);
+    let (code, report) = run_keenrule(&stem.dir, &["--only", "require-tests"]);
     assert_eq!(code, 1, "{report}");
     assert!(
         findings(&report)
             .iter()
-            .any(|f| f["code"] == "HAWK001" && f["file"] == "scripts/pay.sh"),
+            .any(|f| f["code"] == "KEEN001" && f["file"] == "scripts/pay.sh"),
         "an unrelated test title must not cover scripts/pay.sh: {report}"
     );
 
@@ -370,19 +370,19 @@ fn hawk001_cross_language_workspace_generated_k6_and_pgtap() {
         "src.ts",
         "// Do not modify this constant without updating docs.\nexport const LIMIT = 2;\n",
     );
-    let (code, report) = run_hawk(&noted.dir, &["--only", "require-tests"]);
+    let (code, report) = run_keenrule(&noted.dir, &["--only", "require-tests"]);
     assert_eq!(code, 1, "a do-not-modify comment is not a generated file: {report}");
 
     let load = TempRepo::new("loadtest_src");
     load.write("src/loadtest/users.ts", "export function users() { return 1; }\n");
     load.commit("init load");
     load.write("src/loadtest/users.ts", "export function users() { return 2; }\n");
-    let (code, report) = run_hawk(&load.dir, &["--only", "require-tests"]);
+    let (code, report) = run_keenrule(&load.dir, &["--only", "require-tests"]);
     assert_eq!(code, 1, "non-k6 loadtest sources still need tests: {report}");
 }
 
 #[test]
-fn hawk001_typescript_hint_mentions_node_assert_when_repo_uses_it() {
+fn keen001_typescript_hint_mentions_node_assert_when_repo_uses_it() {
     let repo = TempRepo::new("hint");
     repo.write("package.json", "{\"name\":\"app\",\"type\":\"module\"}\n");
     repo.write(
@@ -398,7 +398,7 @@ fn hawk001_typescript_hint_mentions_node_assert_when_repo_uses_it() {
         "src/mul.ts",
         "export function mul(a: number, b: number) { return a * b; }\n",
     );
-    let (_code, report) = run_hawk(&repo.dir, &["--only", "require-tests"]);
+    let (_code, report) = run_keenrule(&repo.dir, &["--only", "require-tests"]);
     let fix = findings(&report)
         .iter()
         .find(|f| f["file"] == "src/mul.ts")
@@ -433,7 +433,7 @@ fn hawk001_typescript_hint_mentions_node_assert_when_repo_uses_it() {
         "packages/jest-app/src/mul.ts",
         "export function mul(a: number, b: number) { return a * b; }\n",
     );
-    let (_code, report) = run_hawk(&mixed.dir, &["--only", "require-tests"]);
+    let (_code, report) = run_keenrule(&mixed.dir, &["--only", "require-tests"]);
     let fix = findings(&report)
         .iter()
         .find(|f| f["file"] == "packages/jest-app/src/mul.ts")
@@ -446,14 +446,14 @@ fn hawk001_typescript_hint_mentions_node_assert_when_repo_uses_it() {
 }
 
 #[test]
-fn hawk004_recognizes_ava_assertions_and_serial_tests() {
+fn keen004_recognizes_ava_assertions_and_serial_tests() {
     let repo = TempRepo::new("ava");
     repo.write(
         "retry.test.ts",
         "import test from 'ava';\ntest('has ava assert', async t => {\n  t.is(1 + 1, 2);\n});\ntest.serial('serial ava', async t => {\n  t.deepEqual([1], [1]);\n});\ntest('empty ava', async t => {\n  t.log('nope');\n});\n",
     );
     repo.commit("init ava");
-    let (code, report) = run_hawk(
+    let (code, report) = run_keenrule(
         &repo.dir,
         &["--all", "--no-cache", "--only", "require-assertions,no-removed-tests"],
     );
@@ -468,7 +468,7 @@ fn hawk004_recognizes_ava_assertions_and_serial_tests() {
     assert!(
         findings(&report)
             .iter()
-            .any(|f| f["code"] == "HAWK004" && f["symbol"].as_str() == Some("empty ava")),
+            .any(|f| f["code"] == "KEEN004" && f["symbol"].as_str() == Some("empty ava")),
         "AVA test without assertions must still fail: {report}"
     );
 
@@ -476,12 +476,12 @@ fn hawk004_recognizes_ava_assertions_and_serial_tests() {
         "retry.test.ts",
         "import test from 'ava';\nconst testWithBytes = test;\nasync function lateRetry(t) { t.is(1, 1); }\ntestWithBytes('has ava assert', async t => {\n  t.is(1 + 1, 2);\n});\ntest.serial('serial ava', async t => {\n  t.deepEqual([1], [1]);\n});\ntest('callback helper', lateRetry);\nconst macroHelper = test.macro(async t => { t.is(2, 2); });\nconst genericMacro = test.macro<[{n: number}]>(async (t, {n}) => { t.is(n, 2); });\ntest('macro helper', macroHelper);\ntest('generic macro helper', genericMacro, {n: 2});\ntest('empty ava', async t => {\n  t.log('nope');\n});\n",
     );
-    let (_code, report) = run_hawk(&repo.dir, &["--only", "no-removed-tests"]);
+    let (_code, report) = run_keenrule(&repo.dir, &["--only", "no-removed-tests"]);
     assert!(
-        !findings(&report).iter().any(|f| f["code"] == "HAWK002"),
+        !findings(&report).iter().any(|f| f["code"] == "KEEN002"),
         "promoting a test to test.serial or a local alias must not look like a deletion: {report}"
     );
-    let (_code, report) = run_hawk(
+    let (_code, report) = run_keenrule(
         &repo.dir,
         &["--all", "--no-cache", "--only", "require-assertions"],
     );
@@ -496,20 +496,20 @@ fn hawk004_recognizes_ava_assertions_and_serial_tests() {
     assert!(
         findings(&report)
             .iter()
-            .any(|f| f["code"] == "HAWK004" && f["symbol"].as_str() == Some("empty ava")),
+            .any(|f| f["code"] == "KEEN004" && f["symbol"].as_str() == Some("empty ava")),
         "empty AVA test must still fail after alias rewrite: {report}"
     );
 }
 
 #[test]
-fn hawk004_sees_asserts_in_wrapped_annotated_pytest_signatures() {
+fn keen004_sees_asserts_in_wrapped_annotated_pytest_signatures() {
     let repo = TempRepo::new("flask_sig");
     repo.write(
         "tests/test_basic.py",
         "def test_provide_automatic_options_attr_disable(\n    app: object, client: object\n) -> None:\n    rv = client\n    assert rv is not None\n\ndef test_empty_wrapped(\n    app: object,\n) -> None:\n    x = app\n",
     );
     repo.commit("init flask sig");
-    let (code, report) = run_hawk(
+    let (code, report) = run_keenrule(
         &repo.dir,
         &["--all", "--no-cache", "--only", "require-assertions"],
     );
@@ -529,7 +529,7 @@ fn hawk004_sees_asserts_in_wrapped_annotated_pytest_signatures() {
 }
 
 #[test]
-fn hawk006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
+fn keen006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
     let lib = TempRepo::new("lib_export");
     lib.write("package.json", "{\"name\":\"lib\",\"main\":\"src/index.ts\"}\n");
     lib.write(
@@ -537,7 +537,7 @@ fn hawk006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
         "export function parse(input: string) { return input.trim(); }\nfunction unusedLocal() { return 1; }\n",
     );
     lib.commit("init lib");
-    let (code, report) = run_hawk(&lib.dir, &["--all", "--no-cache", "--only", "dead-code"]);
+    let (code, report) = run_keenrule(&lib.dir, &["--all", "--no-cache", "--only", "dead-code"]);
     assert_eq!(code, 1, "unused local helper must still fail: {report}");
     assert!(
         !findings(&report)
@@ -562,7 +562,7 @@ fn hawk006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
         "export function App() { return 1; }\nfunction unusedInner() { return 2; }\n",
     );
     react.commit("init react");
-    let (_code, report) = run_hawk(&react.dir, &["--all", "--no-cache", "--only", "dead-code"]);
+    let (_code, report) = run_keenrule(&react.dir, &["--all", "--no-cache", "--only", "dead-code"]);
     assert!(
         !findings(&report)
             .iter()
@@ -582,7 +582,7 @@ fn hawk006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
         "#!/usr/bin/env bash\nfunction helper {\n  echo hi\n}\nfunction unused {\n  echo dead\n}\nhelper\n",
     );
     bash.commit("init bash");
-    let (code, report) = run_hawk(&bash.dir, &["--all", "--no-cache", "--only", "dead-code"]);
+    let (code, report) = run_keenrule(&bash.dir, &["--all", "--no-cache", "--only", "dead-code"]);
     assert_eq!(code, 1, "unused bash function must still fail: {report}");
     assert!(
         !findings(&report)
@@ -604,7 +604,7 @@ fn hawk006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
         "export function generateMetadata() { return { title: 'x' }; }\nexport function helperOnly() { return 1; }\nfunction unusedInner() { return 2; }\nexport default function Page() { return helperOnly(); }\n",
     );
     next.commit("init next");
-    let (_code, report) = run_hawk(&next.dir, &["--all", "--no-cache", "--only", "dead-code"]);
+    let (_code, report) = run_keenrule(&next.dir, &["--all", "--no-cache", "--only", "dead-code"]);
     assert!(
         !findings(&report)
             .iter()
@@ -625,7 +625,7 @@ fn hawk006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
         "export function unusedAppHelper() { return 1; }\n",
     );
     app_helpers.commit("init app helpers");
-    let (code, report) = run_hawk(
+    let (code, report) = run_keenrule(
         &app_helpers.dir,
         &["--all", "--no-cache", "--only", "dead-code"],
     );
@@ -648,7 +648,7 @@ fn hawk006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
         "export function internalOnly() { return 1; }\n",
     );
     lib_internal.commit("init lib internal");
-    let (code, report) = run_hawk(
+    let (code, report) = run_keenrule(
         &lib_internal.dir,
         &["--all", "--no-cache", "--only", "dead-code"],
     );
@@ -670,7 +670,7 @@ fn hawk006_quiets_library_exports_react_components_and_keeps_true_dead_code() {
         "Use ``open_instance_resource`` to read instance files.\n",
     );
     docs.commit("init rst");
-    let (code, report) = run_hawk(&docs.dir, &["--all", "--no-cache", "--only", "dead-code"]);
+    let (code, report) = run_keenrule(&docs.dir, &["--all", "--no-cache", "--only", "dead-code"]);
     assert_eq!(code, 1, "{report}");
     assert!(
         !findings(&report)

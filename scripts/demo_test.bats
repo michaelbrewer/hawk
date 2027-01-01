@@ -2,24 +2,24 @@
 
 DEMO_SCRIPT="$BATS_TEST_DIRNAME/demo.sh"
 
-@test "demo script exits 0 and catches HAWK001 HAWK002 HAWK005 HAWK006 HAWK007 HAWK008" {
+@test "demo script exits 0 and catches KEEN001 KEEN002 KEEN005 KEEN006 KEEN007 KEEN008" {
   run bash "$DEMO_SCRIPT"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"HAWK001"* ]]
-  [[ "$output" == *"HAWK002"* ]]
-  [[ "$output" == *"HAWK005"* ]]
-  [[ "$output" == *"HAWK006"* ]]
-  [[ "$output" == *"HAWK007"* ]]
-  [[ "$output" == *"HAWK008"* ]]
+  [[ "$output" == *"KEEN001"* ]]
+  [[ "$output" == *"KEEN002"* ]]
+  [[ "$output" == *"KEEN005"* ]]
+  [[ "$output" == *"KEEN006"* ]]
+  [[ "$output" == *"KEEN007"* ]]
+  [[ "$output" == *"KEEN008"* ]]
   [[ "$output" == *"Demo PASS (0 errors, 0 warnings)"* ]]
 }
 
 @test "demo script writes offline HTML dashboard when --dashboard is passed" {
-  local report="$BATS_TEST_TMPDIR/hawk-demo-report.html"
+  local report="$BATS_TEST_TMPDIR/keenrule-demo-report.html"
   run bash "$DEMO_SCRIPT" --dashboard "$report"
   [ "$status" -eq 0 ]
   [ -f "$report" ]
-  run grep -q "HAWK007" "$report"
+  run grep -q "KEEN007" "$report"
   [ "$status" -eq 0 ]
 }
 
@@ -45,11 +45,11 @@ DEMO_SCRIPT="$BATS_TEST_DIRNAME/demo.sh"
   [[ "$output" == *"unknown option"* ]]
 }
 
-@test "demo script honors HAWK_BIN override" {
-  local stub="$BATS_TEST_TMPDIR/fake-hawk"
-  printf '#!/usr/bin/env bash\nif [ "$1" = "--version" ]; then echo "hawk 0.3.0-stub"; exit 0; fi\nexit 0\n' > "$stub"
+@test "demo script honors KEENRULE_BIN override" {
+  local stub="$BATS_TEST_TMPDIR/fake-keenrule"
+  printf '#!/usr/bin/env bash\nif [ "$1" = "--version" ]; then echo "keenrule 0.4.0-stub"; exit 0; fi\nexit 0\n' > "$stub"
   chmod +x "$stub"
-  run env HAWK_BIN="$stub" bash "$DEMO_SCRIPT" --help
+  run env KEENRULE_BIN="$stub" bash "$DEMO_SCRIPT" --help
   [ "$status" -eq 0 ]
   [[ "$output" == *"Usage: scripts/demo.sh"* ]]
 }

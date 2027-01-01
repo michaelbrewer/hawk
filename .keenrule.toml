@@ -1,0 +1,4 @@
+# Keenrule self-guarding configuration
+ignore = [
+  "examples/",
+]

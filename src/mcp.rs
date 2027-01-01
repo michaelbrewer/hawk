@@ -80,7 +80,7 @@ pub fn handle_jsonrpc_line(line: &str) -> Option<String> {
                 "tools": {}
             },
             "serverInfo": {
-                "name": "hawk",
+                "name": "keenrule",
                 "version": env!("CARGO_PKG_VERSION")
             }
         })),
@@ -156,26 +156,26 @@ fn tools_list() -> Value {
     json!({
         "tools": [
             {
-                "name": "hawk_check",
-                "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks, type-escape, swallowed-errors, over-mocking, diff-size, strictness-weakening, unvalidated-parse) on a repository path, applying base-revision policy and baseline ratcheting.",
+                "name": "keenrule_check",
+                "description": "Run keenrule guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks, type-escape, swallowed-errors, over-mocking, diff-size, strictness-weakening, unvalidated-parse) on a repository path, applying base-revision policy and baseline ratcheting.",
                 "inputSchema": schema
             },
             {
-                "name": "hawk_languages",
-                "description": "List all supported languages, file extensions, and frameworks/test runners (including custom languages/overrides from .hawk.toml).",
+                "name": "keenrule_languages",
+                "description": "List all supported languages, file extensions, and frameworks/test runners (including custom languages/overrides from .keenrule.toml).",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Optional repository directory or .hawk.toml path to load custom languages/frameworks from (default: \".\")"
+                            "description": "Optional repository directory or .keenrule.toml path to load custom languages/frameworks from (default: \".\")"
                         }
                     }
                 }
             },
             {
-                "name": "hawk_review_prompt",
-                "description": "Generate a deterministic cross-model Markdown review prompt containing the git diff summary, Hawk guardrail findings with Agent Fix Prompts, and areas static checks could not judge.",
+                "name": "keenrule_review_prompt",
+                "description": "Generate a deterministic cross-model Markdown review prompt containing the git diff summary, Keenrule guardrail findings with Agent Fix Prompts, and areas static checks could not judge.",
                 "inputSchema": schema
             }
         ]
@@ -210,9 +210,9 @@ fn handle_tools_call(params: Option<&Value>) -> Result<Value, (i64, String)> {
     };
 
     match name {
-        "hawk_check" => tool_hawk_check(args),
-        "hawk_languages" => tool_hawk_languages(args),
-        "hawk_review_prompt" => tool_hawk_review_prompt(args),
+        "keenrule_check" => tool_keenrule_check(args),
+        "keenrule_languages" => tool_keenrule_languages(args),
+        "keenrule_review_prompt" => tool_keenrule_review_prompt(args),
         _ => Err((ERR_INVALID_PARAMS, format!("Unknown tool: {name}"))),
     }
 }
@@ -232,7 +232,7 @@ fn parse_check_args(args: &Map<String, Value>) -> Result<ParsedCheckArgs, (i64, 
 
     // Never execute untrusted repo [[plugins]] automatically over MCP unless explicitly trusted.
     let plugins_skipped_for_mcp =
-        std::env::var("HAWK_TRUST_PLUGINS").ok().as_deref() != Some("1");
+        std::env::var("KEENRULE_TRUST_PLUGINS").ok().as_deref() != Some("1");
     if plugins_skipped_for_mcp && !skip.iter().any(|s| s.eq_ignore_ascii_case("plugins")) {
         skip.push("plugins".to_string());
     }
@@ -262,7 +262,7 @@ fn resolve_target_root(target: &Path) -> Result<PathBuf, Value> {
     Ok(fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf()))
 }
 
-fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
+fn tool_keenrule_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
     let mut parsed = parse_check_args(args)?;
     parsed.opts.root = match resolve_target_root(&parsed.opts.root) {
         Ok(root) => root,
@@ -295,7 +295,7 @@ fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
     }))
 }
 
-fn tool_hawk_review_prompt(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
+fn tool_keenrule_review_prompt(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
     let mut parsed = parse_check_args(args)?;
     parsed.opts.root = match resolve_target_root(&parsed.opts.root) {
         Ok(root) => root,
@@ -319,7 +319,7 @@ fn tool_hawk_review_prompt(args: &Map<String, Value>) -> Result<Value, (i64, Str
     }))
 }
 
-fn tool_hawk_languages(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
+fn tool_keenrule_languages(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
     let path_str = opt_string(args, "path")?.unwrap_or_else(|| ".".to_string());
     let target = PathBuf::from(&path_str);
 
@@ -369,18 +369,18 @@ fn tool_hawk_languages(args: &Map<String, Value>) -> Result<Value, (i64, String)
 
 fn tool_error(msg: String) -> Value {
     json!({
-        "content": [{ "type": "text", "text": format!("hawk error: {msg}") }],
+        "content": [{ "type": "text", "text": format!("keenrule error: {msg}") }],
         "isError": true
     })
 }
 
 fn load_config_and_registry(root: &Path) -> Result<(Config, LanguageRegistry), String> {
     let cfg_path = {
-        let local = root.join(".hawk.toml");
+        let local = root.join(".keenrule.toml");
         if local.exists() {
             local
         } else if let Some(gr) = git::repo_root(root) {
-            gr.join(".hawk.toml")
+            gr.join(".keenrule.toml")
         } else {
             local
         }
@@ -404,7 +404,7 @@ fn format_check_summary(
     };
 
     let mut out = format!(
-        "hawk [{status}] scanned {} files ({langs}) in {}ms — {} error(s), {} warning(s)",
+        "keenrule [{status}] scanned {} files ({langs}) in {}ms — {} error(s), {} warning(s)",
         report.files_scanned,
         report.elapsed_ms,
         report.summary.errors,
@@ -502,7 +502,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hawk-mcp-test-{}-{}-{}",
+            "keenrule-mcp-test-{}-{}-{}",
             label,
             std::process::id(),
             nanos
@@ -522,7 +522,7 @@ mod tests {
         assert_eq!(resp["id"], 1);
         assert_eq!(resp["result"]["protocolVersion"], "2024-11-05");
         assert!(resp["result"]["capabilities"]["tools"].is_object());
-        assert_eq!(resp["result"]["serverInfo"]["name"], "hawk");
+        assert_eq!(resp["result"]["serverInfo"]["name"], "keenrule");
         assert_eq!(
             resp["result"]["serverInfo"]["version"],
             env!("CARGO_PKG_VERSION")
@@ -557,7 +557,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["hawk_check", "hawk_languages", "hawk_review_prompt"]
+            vec!["keenrule_check", "keenrule_languages", "keenrule_review_prompt"]
         );
 
         for tool in tools {
@@ -567,13 +567,13 @@ mod tests {
     }
 
     #[test]
-    fn tools_call_hawk_languages_returns_builtin_languages() {
+    fn tools_call_keenrule_languages_returns_builtin_languages() {
         let req = json!({
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
             "params": {
-                "name": "hawk_languages",
+                "name": "keenrule_languages",
                 "arguments": {}
             }
         })
@@ -595,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_call_hawk_check_and_baseline_on_temp_dir() {
+    fn tools_call_keenrule_check_and_baseline_on_temp_dir() {
         let dir = make_temp_dir("check");
         fs::write(
             dir.join("test_sample.py"),
@@ -603,13 +603,13 @@ mod tests {
         )
         .expect("write test file");
 
-        // Initial check should fail with HAWK004 (missing assertion).
+        // Initial check should fail with KEEN004 (missing assertion).
         let check_req = json!({
             "jsonrpc": "2.0",
             "id": 4,
             "method": "tools/call",
             "params": {
-                "name": "hawk_check",
+                "name": "keenrule_check",
                 "arguments": {
                     "path": dir.to_string_lossy(),
                     "all": true
@@ -625,12 +625,12 @@ mod tests {
 
         let content = resp["result"]["content"].as_array().expect("content array");
         assert_eq!(content.len(), 2);
-        assert!(content[0]["text"].as_str().unwrap().contains("hawk [FAIL]"));
+        assert!(content[0]["text"].as_str().unwrap().contains("keenrule [FAIL]"));
 
         let report: CheckReport =
             serde_json::from_str(content[1]["text"].as_str().unwrap()).expect("valid CheckReport");
         assert!(!report.passed);
-        assert!(report.findings.iter().any(|f| f.code == "HAWK004"));
+        assert!(report.findings.iter().any(|f| f.code == "KEEN004"));
 
         // Agents must not be able to baseline away failures via MCP.
         let baseline_req = json!({
@@ -638,7 +638,7 @@ mod tests {
             "id": 5,
             "method": "tools/call",
             "params": {
-                "name": "hawk_baseline",
+                "name": "keenrule_baseline",
                 "arguments": {
                     "path": dir.to_string_lossy()
                 }
@@ -650,10 +650,10 @@ mod tests {
             serde_json::from_str(&handle_jsonrpc_line(&baseline_req).expect("should respond"))
                 .expect("valid JSON");
         assert_eq!(base_resp["error"]["code"], ERR_INVALID_PARAMS);
-        assert!(!dir.join(".hawk-baseline.json").exists());
+        assert!(!dir.join(".keenrule-baseline.json").exists());
 
-        // Human-created baseline file is still honored by hawk_check.
-        policy::save_baseline(&dir.join(".hawk-baseline.json"), &report).unwrap();
+        // Human-created baseline file is still honored by keenrule_check.
+        policy::save_baseline(&dir.join(".keenrule-baseline.json"), &report).unwrap();
 
         let recheck_resp: Value =
             serde_json::from_str(&handle_jsonrpc_line(&check_req).expect("should respond"))
@@ -668,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_call_hawk_review_prompt_returns_non_error_prompt_with_findings_and_blind_spots() {
+    fn tools_call_keenrule_review_prompt_returns_non_error_prompt_with_findings_and_blind_spots() {
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
@@ -695,13 +695,13 @@ mod tests {
         };
 
         run_git(&["init", "-q", "-b", "main"]);
-        run_git(&["config", "user.email", "test@hawk.dev"]);
-        run_git(&["config", "user.name", "Hawk Test"]);
+        run_git(&["config", "user.email", "test@keenrule.dev"]);
+        run_git(&["config", "user.name", "Keenrule Test"]);
         fs::write(dir.join("README.md"), "# demo\n").expect("write readme");
         run_git(&["add", "-A"]);
         run_git(&["commit", "-q", "-m", "init"]);
 
-        // Add an untested/assertion-less test file to trigger HAWK004 in the working-tree diff.
+        // Add an untested/assertion-less test file to trigger KEEN004 in the working-tree diff.
         fs::write(
             dir.join("test_sample.py"),
             "def test_missing_assertion():\n    x = 1 + 1\n",
@@ -713,7 +713,7 @@ mod tests {
             "id": 6,
             "method": "tools/call",
             "params": {
-                "name": "hawk_review_prompt",
+                "name": "keenrule_review_prompt",
                 "arguments": {
                     "path": dir.to_string_lossy()
                 }
@@ -732,11 +732,11 @@ mod tests {
 
         assert!(prompt.contains("## Diff Summary"));
         assert!(prompt.contains("`A` `test_sample.py` (+2/-0, python)"));
-        assert!(prompt.contains("## Hawk Findings & Agent Fix Prompts"));
-        assert!(prompt.contains("HAWK004"));
+        assert!(prompt.contains("## Keenrule Findings & Agent Fix Prompts"));
+        assert!(prompt.contains("KEEN004"));
         assert!(prompt.contains("**Fix prompt:**"));
         assert!(prompt.contains("## Areas Static Checks Could Not Judge"));
-        assert!(prompt.contains("HAWK_TRUST_PLUGINS=1"));
+        assert!(prompt.contains("KEENRULE_TRUST_PLUGINS=1"));
 
         // Non-existent path returns a tool error.
         let missing_req = json!({
@@ -744,7 +744,7 @@ mod tests {
             "id": 7,
             "method": "tools/call",
             "params": {
-                "name": "hawk_review_prompt",
+                "name": "keenrule_review_prompt",
                 "arguments": {
                     "path": dir.join("does-not-exist").to_string_lossy()
                 }
@@ -785,7 +785,7 @@ mod tests {
 
         let bad_arg_type: Value = serde_json::from_str(
             &handle_jsonrpc_line(
-                r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"hawk_check","arguments":{"all":"yes"}}}"#,
+                r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"keenrule_check","arguments":{"all":"yes"}}}"#,
             )
             .expect("should respond"),
         )

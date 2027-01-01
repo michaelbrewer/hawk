@@ -1,5 +1,5 @@
-name: "Hawk Guardrails"
-description: "Fast, zero-config Rust guardrails for AI coding agents (HAWK001-HAWK018, HAWK020-HAWK025) with optional SARIF upload."
+name: "Keenrule Guardrails"
+description: "Fast, zero-config Rust guardrails for AI coding agents (KEEN001-KEEN018, KEEN020-KEEN025) with optional SARIF upload."
 branding:
   icon: "shield"
   color: "orange"
@@ -14,11 +14,11 @@ inputs:
     required: false
     default: ""
   args:
-    description: "Optional extra flags passed to `hawk check`."
+    description: "Optional extra flags passed to `keenrule check`."
     required: false
     default: ""
   version:
-    description: "Hawk release tag to download (for example `v0.5.0`), or `latest`."
+    description: "Keenrule release tag to download (for example `v0.6.0`), or `latest`."
     required: false
     default: "latest"
   upload-sarif:
@@ -26,15 +26,15 @@ inputs:
     required: false
     default: "true"
   fail-on-error:
-    description: "Fail the workflow step when `hawk check` reports blocking findings."
+    description: "Fail the workflow step when `keenrule check` reports blocking findings."
     required: false
     default: "true"
 
 runs:
   using: "composite"
   steps:
-    - name: Install or build Hawk CLI
-      id: install-hawk
+    - name: Install or build Keenrule CLI
+      id: install-keenrule
       shell: bash
       env:
         INPUT_PATH: ${{ inputs.path }}
@@ -46,31 +46,31 @@ runs:
       run: |
         set -euo pipefail
 
-        is_hawk_cargo() {
-          [ -f "$1/Cargo.toml" ] && grep -Eq '^name[[:space:]]*=[[:space:]]*"hawk"' "$1/Cargo.toml"
+        is_keenrule_cargo() {
+          [ -f "$1/Cargo.toml" ] && grep -Eq '^name[[:space:]]*=[[:space:]]*"keenrule"' "$1/Cargo.toml"
         }
 
-        BIN_DIR="${TEMP_DIR}/hawk-bin"
+        BIN_DIR="${TEMP_DIR}/keenrule-bin"
         mkdir -p "$BIN_DIR"
 
-        if is_hawk_cargo "$INPUT_PATH" || is_hawk_cargo "."; then
+        if is_keenrule_cargo "$INPUT_PATH" || is_keenrule_cargo "."; then
           SRC_DIR="."
-          if is_hawk_cargo "$INPUT_PATH"; then
+          if is_keenrule_cargo "$INPUT_PATH"; then
             SRC_DIR="$INPUT_PATH"
           fi
           ABS_SRC="$(cd "$SRC_DIR" && pwd)"
-          echo "Building Hawk from local source in ${ABS_SRC}"
+          echo "Building Keenrule from local source in ${ABS_SRC}"
           cargo build --release --locked --manifest-path "${ABS_SRC}/Cargo.toml"
           if [ "$RUNNER_OS_NAME" = "Windows" ]; then
-            echo "HAWK_BIN=${ABS_SRC}/target/release/hawk.exe" >> "$GITHUB_ENV"
+            echo "KEENRULE_BIN=${ABS_SRC}/target/release/keenrule.exe" >> "$GITHUB_ENV"
           else
-            echo "HAWK_BIN=${ABS_SRC}/target/release/hawk" >> "$GITHUB_ENV"
+            echo "KEENRULE_BIN=${ABS_SRC}/target/release/keenrule" >> "$GITHUB_ENV"
           fi
           exit 0
         fi
 
         if [ -z "$ACTION_REPO" ]; then
-          echo "::error::Cannot determine release repository when running locally outside the Hawk repo."
+          echo "::error::Cannot determine release repository when running locally outside the Keenrule repo."
           exit 1
         fi
 
@@ -101,7 +101,7 @@ runs:
             ;;
         esac
 
-        ARCHIVE="hawk-${TARGET}.${EXT}"
+        ARCHIVE="keenrule-${TARGET}.${EXT}"
         if [ "$INPUT_VERSION" = "latest" ]; then
           BASE_URL="https://github.com/${ACTION_REPO}/releases/latest/download"
         else
@@ -133,15 +133,15 @@ runs:
 
         if [ "$EXT" = "tar.gz" ]; then
           tar -xzf "${DL_DIR}/${ARCHIVE}" -C "$BIN_DIR"
-          chmod 755 "${BIN_DIR}/hawk"
-          echo "HAWK_BIN=${BIN_DIR}/hawk" >> "$GITHUB_ENV"
+          chmod 755 "${BIN_DIR}/keenrule"
+          echo "KEENRULE_BIN=${BIN_DIR}/keenrule" >> "$GITHUB_ENV"
         else
           unzip -q "${DL_DIR}/${ARCHIVE}" -d "$BIN_DIR"
-          echo "HAWK_BIN=${BIN_DIR}/hawk.exe" >> "$GITHUB_ENV"
+          echo "KEENRULE_BIN=${BIN_DIR}/keenrule.exe" >> "$GITHUB_ENV"
         fi
 
-    - name: Run Hawk guardrails
-      id: run-hawk
+    - name: Run Keenrule guardrails
+      id: run-keenrule
       shell: bash
       env:
         INPUT_PATH: ${{ inputs.path }}
@@ -162,9 +162,9 @@ runs:
           BASE_REF="HEAD~1"
         fi
 
-        CMD=("$HAWK_BIN" check "$INPUT_PATH" --base "$BASE_REF")
+        CMD=("$KEENRULE_BIN" check "$INPUT_PATH" --base "$BASE_REF")
         if [ "$INPUT_UPLOAD_SARIF" = "true" ]; then
-          SARIF_FILE="${TEMP_DIR}/hawk.sarif"
+          SARIF_FILE="${TEMP_DIR}/keenrule.sarif"
           CMD+=(--format sarif)
         fi
 
@@ -195,7 +195,7 @@ runs:
         fi
 
     - name: Upload SARIF to GitHub Code Scanning
-      if: always() && inputs.upload-sarif == 'true' && steps.run-hawk.outputs.sarif-exists == 'true'
+      if: always() && inputs.upload-sarif == 'true' && steps.run-keenrule.outputs.sarif-exists == 'true'
       uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
       with:
-        sarif_file: ${{ steps.run-hawk.outputs.sarif-file }}
+        sarif_file: ${{ steps.run-keenrule.outputs.sarif-file }}

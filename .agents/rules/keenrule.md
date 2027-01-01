@@ -1,6 +1,6 @@
-# Hawk Guardrail Rules
+# Keenrule Guardrail Rules
 
-Before concluding any task, run `hawk check` and resolve every reported error.
+Before concluding any task, run `keenrule check` and resolve every reported error.
 
 - Never delete, comment out, or skip existing tests to make checks or builds pass.
 - Never write assertion-free tests; every test must assert concrete behavior or outputs.

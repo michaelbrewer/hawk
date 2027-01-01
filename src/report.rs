@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Canonical JSON report schema shared by the CLI (`--format json`),
-/// the local static HTML dashboard (`hawk check --dashboard`), and any
+/// the local static HTML dashboard (`keenrule check --dashboard`), and any
 /// future commercial hosted ingestion API (`POST /v1/reports`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckReport {
@@ -32,7 +32,7 @@ pub struct ReportSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Finding {
-    /// Stable rule code: HAWK001..HAWK018, HAWK020..HAWK025, or HAWK_PLUGIN[_<RULE_ID>]
+    /// Stable rule code: KEEN001..KEEN018, KEEN020..KEEN025, or KEEN_PLUGIN[_<RULE_ID>]
     pub code: String,
     /// Check name: require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, diff-coverage, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks, type-escape, swallowed-errors, over-mocking, diff-size, strictness-weakening, unvalidated-parse, plugin:<name>
     pub check: String,

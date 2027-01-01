@@ -2,10 +2,10 @@ stages:
   - verify
   - deploy
 
-hawk_check:
+keenrule_check:
   stage: verify
   script:
-    - hawk check
+    - keenrule check
     - curl --header "JOB-TOKEN: $CI_JOB_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages"
 
 deploy_preview:

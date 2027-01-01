@@ -8,7 +8,7 @@ variable "vpc_cidr" {
   default     = "10.0.0.0/16"
 }
 
-# Intentional unused variable to exercise HAWK006.
+# Intentional unused variable to exercise KEEN006.
 variable "stale_cidr" {
   type        = string
   description = "Deprecated CIDR block left over from a previous migration"

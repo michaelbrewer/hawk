@@ -6,7 +6,7 @@ use crate::report::{Finding, Severity};
 use std::path::Path;
 
 pub const CHECK_NAME: &str = "test-special-casing";
-pub const RULE_CODE: &str = "HAWK016";
+pub const RULE_CODE: &str = "KEEN016";
 
 const RUNNER_MARKERS: &[&str] = &[
     "PYTEST_CURRENT_TEST",

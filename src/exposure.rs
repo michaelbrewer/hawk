@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use walkdir::WalkDir;
 
-pub const RULE_CODE: &str = "HAWK011";
+pub const RULE_CODE: &str = "KEEN011";
 pub const CHECK_NAME: &str = "backend-exposure";
 
 fn is_skipped_project_dir(name: &str) -> bool {
@@ -809,12 +809,12 @@ fn mask_pages_server_exports(content: &str) -> String {
     out
 }
 
-/// Scan a file for backend exposure mistakes common in AI-built apps (HAWK011).
+/// Scan a file for backend exposure mistakes common in AI-built apps (KEEN011).
 pub fn scan_exposure(rel_path: &str, content: &str, supabase_repo: bool) -> Vec<Finding> {
     scan_exposure_with_schemas(rel_path, content, supabase_repo, &["public".to_string()])
 }
 
-/// Scan a file for backend exposure mistakes (HAWK011), scoping `table-without-rls`
+/// Scan a file for backend exposure mistakes (KEEN011), scoping `table-without-rls`
 /// warnings to unqualified tables and the given PostgREST-exposed schemas.
 pub fn scan_exposure_with_schemas(
     rel_path: &str,
@@ -2053,7 +2053,7 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
     #[test]
     fn detects_supabase_in_root_and_monorepo_but_skips_node_modules() {
         let base = std::env::temp_dir().join(format!(
-            "hawk_supabase_detect_{}",
+            "keenrule_supabase_detect_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -2129,7 +2129,7 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
         // Reading supabase/config.toml picks up custom_api and flags custom_api.widgets too.
         let base = std::env::temp_dir().join(format!(
-            "hawk_supabase_schemas_{}",
+            "keenrule_supabase_schemas_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -2344,15 +2344,15 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
         assert_eq!(
             summary,
             vec![
-                ("HAWK011", Severity::Warning, "destructive-migration", 1),
-                ("HAWK011", Severity::Warning, "destructive-migration", 2),
-                ("HAWK011", Severity::Warning, "destructive-migration", 3),
-                ("HAWK011", Severity::Warning, "destructive-migration", 4),
-                ("HAWK011", Severity::Warning, "destructive-migration", 5),
-                ("HAWK011", Severity::Warning, "destructive-migration", 7),
-                ("HAWK011", Severity::Warning, "destructive-migration", 8),
-                ("HAWK011", Severity::Warning, "destructive-migration", 9),
-                ("HAWK011", Severity::Warning, "destructive-migration", 10),
+                ("KEEN011", Severity::Warning, "destructive-migration", 1),
+                ("KEEN011", Severity::Warning, "destructive-migration", 2),
+                ("KEEN011", Severity::Warning, "destructive-migration", 3),
+                ("KEEN011", Severity::Warning, "destructive-migration", 4),
+                ("KEEN011", Severity::Warning, "destructive-migration", 5),
+                ("KEEN011", Severity::Warning, "destructive-migration", 7),
+                ("KEEN011", Severity::Warning, "destructive-migration", 8),
+                ("KEEN011", Severity::Warning, "destructive-migration", 9),
+                ("KEEN011", Severity::Warning, "destructive-migration", 10),
             ],
             "unexpected findings: {findings:?}"
         );
@@ -2392,9 +2392,9 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
             "END;",
             "$$ LANGUAGE plpgsql;",
             "DO $do$ BEGIN DELETE FROM scratch; END $do$;",
-            "DROP TABLE suppressed_local; -- hawk:ignore",
+            "DROP TABLE suppressed_local; -- keenrule:ignore",
             "ALTER TABLE users",
-            "  DROP COLUMN suppressed_multiline; -- hawk:ignore",
+            "  DROP COLUMN suppressed_multiline; -- keenrule:ignore",
         ]
         .join("\n");
 
@@ -2466,13 +2466,13 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
         // A pre-existing inline ignore on an earlier ADD COLUMN line must NOT mask a newly added DROP COLUMN.
         let old_alter = [
             "ALTER TABLE accounts",
-            "  ADD COLUMN col_a text, -- hawk:ignore",
+            "  ADD COLUMN col_a text, -- keenrule:ignore",
             "  ADD COLUMN col_b text;",
         ]
         .join("\n");
         let new_alter = [
             "ALTER TABLE accounts",
-            "  ADD COLUMN col_a text, -- hawk:ignore",
+            "  ADD COLUMN col_a text, -- keenrule:ignore",
             "  ADD COLUMN col_b text,",
             "  DROP COLUMN secret;",
         ]
@@ -2530,7 +2530,7 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
             scan_destructive_sql_migrations("migrations/014_bom.sql", "\u{feff}DROP TABLE users;\n", None);
         assert_eq!(bom_findings.len(), 1, "{bom_findings:?}");
         assert_eq!(bom_findings[0].line, Some(1));
-        assert_eq!(bom_findings[0].code, "HAWK011");
+        assert_eq!(bom_findings[0].code, "KEEN011");
         assert_eq!(bom_findings[0].severity, Severity::Warning);
     }
 }

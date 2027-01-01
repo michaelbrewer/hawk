@@ -1,8 +1,8 @@
 {
-  "hawk-guardrail": {
+  "keenrule-guardrail": {
     "Stop": [
       {
-        "command": "hawk hook-antigravity-stop",
+        "command": "keenrule hook-antigravity-stop",
         "timeout": 20,
         "type": "command"
       }

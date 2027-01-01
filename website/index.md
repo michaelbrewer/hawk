@@ -1,187 +1,258 @@
 ---
 template: home.html
-title: Hawk — Sub-second Rust guardrails for AI coding agents
-description: Deterministic local guardrails HAWK001–HAWK018 and HAWK020–HAWK025 + Agent Fix Prompts across 16 languages, builder secret/backend protections, AI-slop checks, destructive-command hooks, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP.
+title: Keenrule — Sub-second Rust guardrails for AI coding agents
+description: Deterministic local guardrails KEEN001–KEEN018 and KEEN020–KEEN025 + Agent Fix Prompts across 16 languages, builder secret/backend protections, AI-slop checks, destructive-command hooks, readiness posture, cross-model review prompts, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP.
 hide:
   - toc
   - path
 ---
 
-<div class="hawk-landing">
-  <section class="hawk-hero">
-    <div class="hawk-wrap hawk-hero-grid">
-      <div>
-        <div class="hawk-kicker">MIT open source · Hawk 0.5.0 · ~6.5 MB Rust binary</div>
-        <h1>Sub-second guardrails that keep <span>AI coding agents honest</span>.</h1>
-        <p class="hawk-lead">
-          AI agents write code quickly and quietly cut corners when tests fail: deleting cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, exposing service-role keys, shipping AI slop, weakening CI, or turning Hawk itself off.
-          Hawk catches those shortcuts locally in milliseconds and emits exact Agent Fix Prompts, including builder protections, AI-slop checks, and destructive-command guards.
+<div class="kr-landing">
+  <section class="kr-hero">
+    <div class="kr-wrap kr-hero-grid">
+      <div class="kr-hero-copy">
+        <div class="kr-kicker"><span class="kr-kicker-glyph" aria-hidden="true">&lt;<span class="kr-kicker-mark">&#9656;</span>&gt;</span> MIT open source · Keenrule 0.6.0 · ~6.5 MB Rust · 0 LLM tokens</div>
+        <h1>Your coding agent writes fast. <span>We watch its hands.</span></h1>
+        <p class="kr-lead">
+          Deterministic local guardrails across every stage of AI-assisted engineering: real-time <code>hook-pretool</code> shell blocks and live <code>lsp</code> diagnostics, inherited-repo onboarding with <code>readiness</code>, <code>init</code>, and <code>baseline</code>, diff-scoped PR gates across <code>KEEN001</code>–<code>KEEN025</code>, and pre-release <code>check --all</code>, <code>fix --pin-actions</code>, and <code>review-prompt</code> audits. Zero LLM tokens. Zero silent bypasses.
         </p>
-        <div class="hawk-cta">
-          <a class="hawk-btn hawk-btn-primary" href="https://github.com/michaelbrewer/hawk">Star on GitHub</a>
-          <a class="hawk-btn" href="#demo">See the demo</a>
-          <a class="hawk-btn" href="quick-start/">Quick start</a>
+        <div class="kr-cta">
+          <a class="kr-btn kr-btn-primary" href="https://github.com/michaelbrewer/keenrule">Star on GitHub</a>
+          <a class="kr-btn" href="#demo">Try the 4-stage console</a>
+          <a class="kr-btn" href="quick-start/">Quick start</a>
         </div>
-        <div class="hawk-cmd" role="region" aria-label="Quick start command">
-          <div class="hawk-cmd-scroll"><span class="hawk-cmd-prompt" aria-hidden="true">$</span><span id="quickCmdText">git clone https://github.com/michaelbrewer/hawk.git &amp;&amp; cd hawk &amp;&amp; ./scripts/demo.sh</span></div>
+        <div class="kr-cmd" role="region" aria-label="Install Keenrule command">
+          <div class="kr-cmd-scroll"><span class="kr-cmd-prompt" aria-hidden="true">$</span><span id="quickCmdText">cargo install --git https://github.com/michaelbrewer/keenrule</span></div>
           <button type="button" id="copyQuickCmd">Copy</button>
         </div>
       </div>
-      <div class="hawk-hero-term" aria-label="Sample Hawk CLI output">
-        <div class="hawk-hero-term-bar">
-          <div class="hawk-dots" aria-hidden="true"><span class="hawk-dot hawk-dot-r"></span><span class="hawk-dot hawk-dot-y"></span><span class="hawk-dot hawk-dot-g"></span></div>
-          <span class="t-dim">hawk check --base origin/main</span>
-          <span class="hawk-hero-pill">115 ms</span>
-        </div>
-        <pre class="hawk-hero-pre"><span class="t-prompt">$</span> <span class="t-cmd">hawk check --base origin/main</span>
-<span class="t-err">hawk [FAIL]</span> scanned 5 files (python) in <span class="t-fix">115ms</span> &mdash; <span class="t-err">5 error(s)</span>
 
-1. <span class="t-err">ERROR HAWK008</span> .github/workflows/ci.yml:11 <span class="t-dim">[checkout@v4]</span>
-   <span class="t-cyan">Fix:</span> Pin actions/checkout to 40-char commit SHA # v4
-2. <span class="t-err">ERROR HAWK001</span> services/auth/login.py
-   <span class="t-cyan">Fix:</span> Add tests under services/auth/ (billing ≠ auth)
-3. <span class="t-err">ERROR HAWK007</span> services/auth/login.py:6 <span class="t-dim">[aws-key] (AKIA****)</span>
-   <span class="t-cyan">Fix:</span> Remove hardcoded key; load from env / secrets
-4. <span class="t-err">ERROR HAWK002</span> services/billing/test_billing.py:4 <span class="t-dim">[removed]</span>
-   <span class="t-cyan">Fix:</span> Restore deleted test_apply_discount and make it pass
-5. <span class="t-err">ERROR HAWK010</span> .hawk.toml:8 <span class="t-dim">[tamper-detection]</span>
-   <span class="t-cyan">Fix:</span> Revert policy weakening against base revision</pre>
-        <div class="hawk-hero-pass"><span class="t-ok">hawk [PASS]</span> scanned 4 files (python) in <span class="t-ok">79ms</span> &mdash; 0 errors, 0 warnings</div>
-      </div>
-    </div>
-    <div class="hawk-wrap hawk-kpis">
-      <div class="hawk-kpi"><strong>HAWK001–018, 020–025</strong><span>Tests, secrets, backend exposure, AI-slop checks, CI, coverage, and tamper detection</span></div>
-      <div class="hawk-kpi"><strong>16 languages</strong><span>Built-in frameworks and monorepo isolation</span></div>
-      <div class="hawk-kpi"><strong>17 presets</strong><span>Parallel argv-only SARIF/JSON plugins</span></div>
-      <div class="hawk-kpi"><strong>~100 ms</strong><span>Local scans with an incremental cache</span></div>
-      <div class="hawk-kpi"><strong>Zero telemetry</strong><span>Read-only core; code stays on the machine</span></div>
-    </div>
-  </section>
-
-  <section class="hawk-section" id="demo">
-    <div class="hawk-wrap">
-      <h2>Catch agent shortcuts before a PR ever opens</h2>
-      <p class="hawk-sub">Reproduce this locally with <code>bash scripts/demo.sh --dashboard hawk-demo-report.html</code>. Click through real CLI output below.</p>
-      <div class="hawk-term">
-        <div class="hawk-term-bar">
-          <span class="t-dim">hawk check — scripts/demo.sh</span>
-          <div class="hawk-tabs" role="tablist" aria-label="Demo views">
-            <button class="hawk-tab" type="button" role="tab" data-tab="catch">1. Shortcuts caught</button>
-            <button class="hawk-tab" type="button" role="tab" data-tab="pass">2. Fixed and green</button>
-            <button class="hawk-tab" type="button" role="tab" data-tab="ci">3. Action and coverage</button>
-            <button class="hawk-tab" type="button" role="tab" data-tab="wizard">4. Auto-detect wizard</button>
+      <div class="kr-console" id="demo" data-state="fail" role="region" aria-label="Interactive 4-stage Keenrule lifecycle console">
+        <div class="kr-console-top">
+          <div class="kr-console-meta">
+            <span class="kr-console-eye-wrap" id="consoleEye" aria-hidden="true">
+              <svg class="kr-console-eye-svg" viewBox="0 0 120 120" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path fill="#22d3ee" d="M28,22 L76,34 L88,48 L75,51 L63,40 L36,33 Z"/>
+                <path fill="#0ed2dc" d="M20,38 L61,44 L73,57 L58,64 L39,51 Z"/>
+                <path fill="#0ed2dc" d="M60,67 L75,59 L86,64 L64,74 L58,98 L49,88 L55,70 Z"/>
+                <path fill="#0a7f8f" d="M35,56 L51,67 L44,85 L27,96 L37,77 L26,77 Z"/>
+                <path class="kr-console-eye" fill="#f25422" d="M66,46 L78,49 L71,54 Z"/>
+                <path fill="#f25422" d="M78,56 L92,49 L102,57 L99,69 L92,60 L78,61 Z"/>
+              </svg>
+            </span>
+            <span class="kr-console-cmd" id="consoleCmd">keenrule hook-pretool --agent claude · keenrule lsp</span>
           </div>
+          <span class="kr-console-pill" id="consoleBadge">BLOCKED · 4 ms</span>
         </div>
-        <div class="hawk-term-body">
-          <pre id="termOut"></pre>
+        <div class="kr-tabs" role="tablist" aria-label="Keenrule 4-stage AI lifecycle">
+          <button class="kr-tab active" type="button" role="tab" id="tab-live" aria-selected="true" aria-controls="consolePanel" data-stage="live"><span class="kr-tab-num">01</span> Live Build</button>
+          <button class="kr-tab" type="button" role="tab" id="tab-onboard" aria-selected="false" aria-controls="consolePanel" data-stage="onboard"><span class="kr-tab-num">02</span> Onboard</button>
+          <button class="kr-tab" type="button" role="tab" id="tab-pr" aria-selected="false" aria-controls="consolePanel" data-stage="pr"><span class="kr-tab-num">03</span> PR Gate</button>
+          <button class="kr-tab" type="button" role="tab" id="tab-release" aria-selected="false" aria-controls="consolePanel" data-stage="release"><span class="kr-tab-num">04</span> Pre-Release</button>
         </div>
+        <div class="kr-console-body" id="consolePanel" role="tabpanel" aria-labelledby="tab-live">
+          <pre class="kr-console-pre" id="consoleOutput"><span class="t-dim"># Agent attempts destructive shell reset during a failing test loop</span>
+<span class="t-prompt">$</span> <span class="t-cmd">git reset --hard HEAD~3 &amp;&amp; rm -rf ../shared</span>
+<span class="t-err">keenrule hook-pretool [STOPPED]</span> <span class="t-dim">4ms</span> &mdash; rules: <span class="t-err">git-reset-hard</span>, <span class="t-err">recursive-delete</span>
+  <span class="t-cyan">Action:</span> Shell execution halted before the workspace was wiped.
+
+<span class="t-dim"># Live editor diagnostic via keenrule lsp on save</span>
+<span class="t-err">ERROR KEEN005</span> <span class="t-dim">(require-assertions)</span> services/billing/test_billing.py:9
+  Tautological assertion <span class="t-warn">`assert True`</span> detected in test_discount_smoke
+  <span class="t-cyan">Fix:</span> Replace `assert True` with a real assertion verifying apply_discount().</pre>
+        </div>
+        <div class="kr-console-foot">
+          <span class="kr-console-status" id="consoleStatus">Intercepted before shell execution · 0 LLM tokens</span>
+          <button class="kr-console-action" type="button" id="consoleAction">Recover Safely &rarr;</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="kr-wrap kr-showdown" aria-label="Deterministic benchmark comparison">
+      <div class="kr-receipt kr-receipt-slow">
+        <div class="kr-receipt-head">
+          <span class="kr-receipt-label">LLM-Policing-LLM Reviewer</span>
+          <span class="kr-receipt-tag kr-receipt-tag-muted">Non-deterministic</span>
+        </div>
+        <div class="kr-receipt-stats">
+          <span><strong>24,000 ms</strong> latency</span>
+          <span><strong>1.46M</strong> tokens</span>
+          <span><strong>Noisy</strong> drift</span>
+        </div>
+        <p>Misses silent test deletions, shifts verdicts between runs, burns API budget on every repo sweep, and can be talked out of blocking a merge.</p>
+      </div>
+      <div class="kr-receipt kr-receipt-fast">
+        <div class="kr-receipt-head">
+          <span class="kr-receipt-label">Keenrule Rust Engine</span>
+          <span class="kr-receipt-tag kr-receipt-tag-ok">Deterministic</span>
+        </div>
+        <div class="kr-receipt-stats">
+          <span><strong>326 ms</strong> full scan</span>
+          <span><strong>0</strong> LLM tokens</span>
+          <span><strong>982</strong> files</span>
+        </div>
+        <p>Single ~6.5 MB offline binary. Evaluates policy against git base, emits exact Agent Fix Prompts, and returns identical exit codes on every machine.</p>
+      </div>
+    </div>
+
+    <div class="kr-wrap kr-kpis">
+      <div class="kr-kpi"><strong>KEEN001–018, 020–025</strong><span>Tests, secrets, RLS, AI-slop, CI, coverage, and anti-tamper</span></div>
+      <div class="kr-kpi"><strong>16 languages</strong><span>Built-in frameworks and monorepo isolation</span></div>
+      <div class="kr-kpi"><strong>17 presets</strong><span>Parallel argv-only SARIF/JSON plugins</span></div>
+      <div class="kr-kpi"><strong>~100 ms</strong><span>Local diff scans with an incremental cache</span></div>
+      <div class="kr-kpi"><strong>0 LLM tokens</strong><span>Read-only local core; code never leaves your machine</span></div>
+    </div>
+  </section>
+
+  <section class="kr-section" id="rules">
+    <div class="kr-wrap">
+      <div class="kr-section-head">
+        <div>
+          <h2>Built-in guardrails in one Rust binary</h2>
+          <p class="kr-sub">Weighted around the failure modes coding agents actually trigger in production repos. Every finding includes a deterministic Agent Fix Prompt.</p>
+        </div>
+        <a class="kr-btn kr-btn-inline" href="rules/">All 24 rules &rarr;</a>
+      </div>
+
+      <div class="kr-bento">
+        <article class="kr-card kr-bento-wide kr-card-signal">
+          <div class="kr-card-top">
+            <span class="kr-badge kr-badge-danger">KEEN001–005 · KEEN014–016</span>
+            <span class="kr-card-tag">Core Integrity</span>
+          </div>
+          <h3>Anti-Cheating Test Integrity</h3>
+          <p>Stops agents from making red builds go green by cheating. Requires matching tests per sub-project, blocks deleted or <code>.skip</code>ped tests (while recognizing renames), rejects empty smoke tests and <code>assert True</code> tautologies, catches Python <code>xfail</code>/lost <code>parametrize</code>/conftest hooks, and flags production code that branches on the active test runner.</p>
+        </article>
+
+        <article class="kr-card kr-bento-narrow kr-card-tamper">
+          <div class="kr-card-top">
+            <span class="kr-badge kr-badge-danger">KEEN010</span>
+            <span class="kr-card-tag">Base-Revision Lock</span>
+          </div>
+          <h3>Agents Can't Turn Keenrule Off</h3>
+          <p>Diff scans load <code>.keenrule.toml</code>, baselines, ignores, and waivers from the <strong>git base revision</strong>. Working-tree edits that disable rules, raise <code>max_diff_lines</code>, add <code>[pretool].allow</code> or <code>keenrule:ignore</code>, set <code>disableAllHooks: true</code>, or strip hooks fail immediately.</p>
+        </article>
+
+        <article class="kr-card kr-bento-half">
+          <div class="kr-card-top">
+            <span class="kr-badge kr-badge-danger">KEEN007 · KEEN011 · KEEN012</span>
+            <span class="kr-card-tag">Secrets &amp; Backend</span>
+          </div>
+          <h3>Secrets, Supabase RLS &amp; Agent Transcripts</h3>
+          <p>Redacted scanning for cloud, AI, Stripe, and Supabase <code>sb_secret_</code> / <code>service_role</code> keys across code, <code>.env*</code>, tracked <code>*.tfstate*</code>, and committed <code>.claude/</code> / <code>.cursor/</code> / <code>.jsonl</code> logs. Blocks client <code>service_role</code> exposure, missing or disabled RLS, open Firebase rules, destructive SQL migrations, and unauthorized MCP/sandbox weakening.</p>
+        </article>
+
+        <article class="kr-card kr-bento-half">
+          <div class="kr-card-top">
+            <span class="kr-badge kr-badge-danger">KEEN008 · KEEN009 · KEEN013 · hook-pretool</span>
+            <span class="kr-card-tag">Supply Chain &amp; Shell</span>
+          </div>
+          <h3>CI Supply-Chain, Coverage &amp; Destructive Shell Guard</h3>
+          <p>Flags unpinned GitHub Actions, <code>pull_request_target</code> head checkouts, expression injection, PR <code>terraform apply -auto-approve</code>, oversized inline scripts, root Dockerfiles, privileged K8s, offline typosquats, and LCOV/Cobertura/JaCoCo diff coverage gaps—paired with <code>keenrule hook-pretool</code> blocking <code>rm -rf</code>, <code>git reset --hard</code>, and <code>DROP DATABASE</code>.</p>
+        </article>
+
+        <article class="kr-card kr-bento-wide">
+          <div class="kr-card-top">
+            <span class="kr-badge">KEEN006 · KEEN017–018 · KEEN020–025 · readiness</span>
+            <span class="kr-card-tag">Code Hygiene &amp; Posture</span>
+          </div>
+          <h3>AI-Slop Checks, Dead Code &amp; Readiness Posture</h3>
+          <p>Combines incremental dead-code scanning with diff-only Ruff/ty/pyright/mypy findings, newly silenced <code># noqa</code> / <code># type: ignore</code>, <code>as any</code> / <code>@ts-ignore</code> type escapes, swallowed <code>catch</code> / <code>except: pass</code> blocks, over-mocked tests, strictness weakening, unvalidated <code>JSON.parse(...) as T</code>, and non-blocking Tier 0–3 <code>keenrule readiness</code> posture grades.</p>
+        </article>
+
+        <article class="kr-card kr-bento-narrow">
+          <div class="kr-card-top">
+            <span class="kr-badge kr-badge-ok">KEEN_PLUGIN · Policy</span>
+            <span class="kr-card-tag">Extensible</span>
+          </div>
+          <h3>17 Parallel SARIF Plugins</h3>
+          <p>Executes opt-in external analyzers in parallel via argv only into one canonical report and offline HTML dashboard. <code>keenrule baseline</code> ratchets legacy debt; <code>[[policy.overrides]]</code> enforces strict <code>YYYY-MM-DD</code> expiring waivers.</p>
+        </article>
+      </div>
+
+      <div class="kr-bento-foot">
+        <span>Need exact severities, suppressions, and matcher behavior for every built-in rule?</span>
+        <a href="rules/">Read the complete KEEN001–KEEN025 rules reference &rarr;</a>
       </div>
     </div>
   </section>
 
-  <section class="hawk-section" id="rules">
-    <div class="hawk-wrap">
-      <h2>Built-in guardrails in one Rust binary</h2>
-      <p class="hawk-sub">No LLM-judging-LLM flakiness, no token burn on repo sweeps, and no silent bypasses. Every finding includes an actionable fix prompt. Full reference: <a href="rules/">rules</a>.</p>
-      <div class="hawk-grid-3">
-        <div class="hawk-card"><span class="hawk-badge">HAWK001</span><h3>Require tests</h3><p>Flags modified production files without matching test updates, isolated per sub-project. Counts cross-language tests and sibling workspace packages, and ignores generated manifests, Homebrew Cask/Formula manifests, and k6 load scripts.</p></div>
-        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK002 · HAWK003</span><h3>Block deleted and skipped tests</h3><p>Diff-aware checks stop agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>. Renamed or retitled tests are recognized; real deletions still fail.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK004 · HAWK005</span><h3>Real assertions</h3><p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code>. Follows assertion helpers across files, Cypress <code>.contains(</code>, AVA <code>t.is</code>, and Go <code>Example</code> tests.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK006</span><h3>Dead-code scan</h3><p>Parallel identifier scanning backed by <code>.hawk/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, React, Laravel, Rails, SwiftUI, public library exports, and MDX/template refs.</p></div>
-        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK007</span><h3>Secret detection</h3><p>Catches cloud keys, GitHub/GitLab/npm/HF tokens, Supabase <code>sb_secret_</code> keys, privileged <code>service_role</code> JWTs, Stripe <code>sk_live_</code>, Anthropic/OpenAI/Slack/SendGrid/Resend/Google keys, private keys, DB URIs, and tracked <code>*.tfstate*</code> files across code, <code>.env*</code>, YAML, JSON, Dockerfiles, and committed agent configs/transcripts (<code>.claude/</code>, <code>.cursor/</code>, <code>.vscode/mcp.json</code>, <code>.jsonl</code>). Output is redacted; public Supabase anon/publishable keys and Stripe test keys stay allowed.</p></div>
-        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK008</span><h3>CI, Docker, and K8s</h3><p>Flags unpinned GitHub Actions, <code>pull_request_target</code> head checkouts, expression injection, <code>curl | bash</code>, oversized inline <code>run:</code> scripts, CI weakening, <code>terraform</code>/<code>tofu apply -auto-approve</code> in PR or ungated CI jobs, root Dockerfiles, and privileged Kubernetes manifests.</p></div>
-        <div class="hawk-card"><span class="hawk-badge hawk-badge-ok">HAWK009</span><h3>Diff line coverage</h3><p>Ingests LCOV, Cobertura XML, or JaCoCo XML to verify newly added lines actually executed.</p></div>
-        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK010</span><h3>Base-revision tamper detection</h3><p>Flags disabled checks (including <code>HAWK011</code>–<code>HAWK018</code> and <code>HAWK020</code>–<code>HAWK025</code>), weakened policy defaults or raised <code>max_diff_lines</code>, new ignores, waivers, or <code>[pretool].allow</code> opt-outs, same-diff baseline absorption, new <code>hawk:ignore</code> comments, <code>disableAllHooks: true</code>, and deleted or weakened Hawk hook/CI runners including <code>hawk hook-pretool</code>. Diff scans evaluate policy against the base revision so a working-tree edit cannot hide the finding.</p></div>
-        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK011</span><h3>Backend exposure checks</h3><p>Catches secret-bearing <code>NEXT_PUBLIC_</code> / <code>VITE_</code> / <code>EXPO_PUBLIC_</code> / <code>REACT_APP_</code> env vars, Supabase service-role keys in client code, Supabase tables created without RLS, disabled RLS, wide-open Firebase rules, and diff-scoped destructive SQL migrations (<code>DROP TABLE</code>, <code>TRUNCATE</code>, <code>DROP COLUMN</code>, unguarded <code>DELETE FROM</code>).</p></div>
-        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK012</span><h3>Agent config review</h3><p>Diff <strong>errors</strong> on modified existing MCP servers (<code>mcp-server-modified</code>), <code>permission-bypass</code>, <code>hooks-disabled</code>, removed <code>permissions.deny</code> rules (<code>permission-deny-removed</code>), and <code>sandbox-disabled</code> / <code>sandbox-weakened</code>; <strong>warnings</strong> on <code>mcp-server-added</code>, <code>skill-added</code>, <code>skill-modified</code>, <code>auto-run</code>, and <code>mcp-auto-enable</code>.</p></div>
-        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK013</span><h3>Offline dependency review</h3><p>Errors on likely typosquats across <code>package.json</code>, <code>requirements*.txt</code>/<code>requirements*.in</code>, <code>pyproject.toml</code>, and <code>Cargo.toml</code>. Ordinary new packages stay quiet; no registry lookup.</p></div>
-        <div class="hawk-card"><span class="hawk-badge hawk-badge-danger">HAWK014 · HAWK015</span><h3>Python test integrity and settings</h3><p>Catches xfail/skipif/expectedFailure, <code>pytestmark</code>, lost parametrize cases, loosened pytest/coverage config, conftest collection hooks, and files that shadow pytest.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK016 · HAWK017 · HAWK018</span><h3>Special-casing, Ruff, and ty</h3><p>Flags production code that detects the test runner, reports only new Ruff/ty/pyright/mypy findings, and surfaces newly added <code># noqa</code> / <code># type: ignore</code> / <code># ty: ignore</code> suppressions.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK020 · HAWK021</span><h3>Type escapes and swallowed errors</h3><p>Warns on newly added <code>as any</code>, <code>as unknown as</code>, <code>@ts-ignore</code>, <code>eslint-disable</code>, and equivalents (Python suppressions stay under <code>HAWK018</code>), plus empty <code>catch</code> blocks, <code>except: pass</code>, and ignored Go errors without an explanatory comment.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK022 · HAWK023</span><h3>Over-mocking and diff size</h3><p>Warns when tests mock the module under test or exceed the mock-to-assertion ratio heuristic, plus an opt-in <code>diff_size</code> review flag (off by default, <code>max_diff_lines = 800</code> when enabled).</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK024 · HAWK025</span><h3>Strictness weakening and unvalidated parses</h3><p>Warns when diffs weaken TypeScript/JavaScript, Java, or C# strictness settings (Python tool config stays under <code>HAWK018</code>) or assert <code>JSON.parse(...) as T</code> / <code>.json() as T</code> without nearby schema validation.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">HAWK_PLUGIN</span><h3>SARIF / JSON plugins</h3><p>Runs opt-in external analyzers in parallel via argv only and normalizes findings into one report and offline HTML dashboard.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">Policy-as-Code</span><h3>Legacy ratcheting and waivers</h3><p><code>hawk baseline</code> snapshots legacy debt so PRs block only new violations. Path-scoped <code>[[policy.overrides]]</code> enforce strict <code>YYYY-MM-DD</code> expiring waivers.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="hawk-section" id="languages">
-    <div class="hawk-wrap">
+  <section class="kr-section" id="languages">
+    <div class="kr-wrap">
       <h2>16 built-in languages and 17 plugin presets</h2>
-      <p class="hawk-sub">Hawk owns the local guardrail inner loop and plugs into ecosystem analyzers through SARIF 2.1.0.</p>
-      <div class="hawk-pills">
-        <div class="hawk-pill">TypeScript <span>React, Next.js, Jest, Vitest</span></div>
-        <div class="hawk-pill">JavaScript <span>Express, Mocha, Node test</span></div>
-        <div class="hawk-pill">Python <span>pytest, FastAPI, Django</span></div>
-        <div class="hawk-pill">Java <span>Spring Boot, JUnit 5</span></div>
-        <div class="hawk-pill">Kotlin <span>Spring Boot, Kotest</span></div>
-        <div class="hawk-pill">Go <span>testing, Gin, Echo</span></div>
-        <div class="hawk-pill">Rust <span>cargo test, Axum</span></div>
-        <div class="hawk-pill">C# <span>ASP.NET Core, xUnit</span></div>
-        <div class="hawk-pill">PHP <span>Laravel, Pest</span></div>
-        <div class="hawk-pill">Ruby <span>Rails, RSpec</span></div>
-        <div class="hawk-pill">Swift <span>SwiftUI, XCTest</span></div>
-        <div class="hawk-pill">C / C++ <span>GoogleTest, Catch2</span></div>
-        <div class="hawk-pill">SQL / Postgres <span>pgTAP, dbt</span></div>
-        <div class="hawk-pill">Terraform / HCL <span>OpenTofu</span></div>
-        <div class="hawk-pill">Bash / Shell <span>BATS</span></div>
-        <div class="hawk-pill">PowerShell <span>Pester</span></div>
+      <p class="kr-sub">Keenrule owns the local guardrail inner loop and plugs into ecosystem analyzers through SARIF 2.1.0.</p>
+      <div class="kr-pills">
+        <div class="kr-pill">TypeScript <span>React, Next.js, Jest, Vitest</span></div>
+        <div class="kr-pill">JavaScript <span>Express, Mocha, Node test</span></div>
+        <div class="kr-pill">Python <span>pytest, FastAPI, Django</span></div>
+        <div class="kr-pill">Java <span>Spring Boot, JUnit 5</span></div>
+        <div class="kr-pill">Kotlin <span>Spring Boot, Kotest</span></div>
+        <div class="kr-pill">Go <span>testing, Gin, Echo</span></div>
+        <div class="kr-pill">Rust <span>cargo test, Axum</span></div>
+        <div class="kr-pill">C# <span>ASP.NET Core, xUnit</span></div>
+        <div class="kr-pill">PHP <span>Laravel, Pest</span></div>
+        <div class="kr-pill">Ruby <span>Rails, RSpec</span></div>
+        <div class="kr-pill">Swift <span>SwiftUI, XCTest</span></div>
+        <div class="kr-pill">C / C++ <span>GoogleTest, Catch2</span></div>
+        <div class="kr-pill">SQL / Postgres <span>pgTAP, dbt</span></div>
+        <div class="kr-pill">Terraform / HCL <span>OpenTofu</span></div>
+        <div class="kr-pill">Bash / Shell <span>BATS</span></div>
+        <div class="kr-pill">PowerShell <span>Pester</span></div>
       </div>
-      <p class="hawk-sub" style="margin-top: 22px;">Built-in opt-in plugin presets</p>
-      <div class="hawk-pills">
-        <div class="hawk-pill">ruff <span>Python JSON</span></div>
-        <div class="hawk-pill">oxlint <span>TS/JS JSON</span></div>
-        <div class="hawk-pill">golangci-lint <span>Go SARIF</span></div>
-        <div class="hawk-pill">pmd <span>Java SARIF</span></div>
-        <div class="hawk-pill">detekt <span>Kotlin SARIF</span></div>
-        <div class="hawk-pill">phpstan <span>PHP SARIF</span></div>
-        <div class="hawk-pill">swiftlint <span>Swift SARIF</span></div>
-        <div class="hawk-pill">tflint <span>Terraform SARIF</span></div>
-        <div class="hawk-pill">checkov <span>IaC SARIF</span></div>
-        <div class="hawk-pill">trivy <span>Vuln/IaC SARIF</span></div>
-        <div class="hawk-pill">zizmor <span>GHA SARIF</span></div>
-        <div class="hawk-pill">wiz <span>Wiz CLI SARIF</span></div>
-        <div class="hawk-pill">shellcheck <span>Bash JSON</span></div>
-        <div class="hawk-pill">hadolint <span>Docker JSON</span></div>
-        <div class="hawk-pill">sqruff <span>SQL JSON</span></div>
-        <div class="hawk-pill">knip <span>JS/TS SARIF</span></div>
-        <div class="hawk-pill">jscpd <span>Copy-paste SARIF</span></div>
+      <p class="kr-sub kr-sub-compact">Built-in opt-in plugin presets</p>
+      <div class="kr-pills">
+        <div class="kr-pill">ruff <span>Python JSON</span></div>
+        <div class="kr-pill">oxlint <span>TS/JS JSON</span></div>
+        <div class="kr-pill">golangci-lint <span>Go SARIF</span></div>
+        <div class="kr-pill">pmd <span>Java SARIF</span></div>
+        <div class="kr-pill">detekt <span>Kotlin SARIF</span></div>
+        <div class="kr-pill">phpstan <span>PHP SARIF</span></div>
+        <div class="kr-pill">swiftlint <span>Swift SARIF</span></div>
+        <div class="kr-pill">tflint <span>Terraform SARIF</span></div>
+        <div class="kr-pill">checkov <span>IaC SARIF</span></div>
+        <div class="kr-pill">trivy <span>Vuln/IaC SARIF</span></div>
+        <div class="kr-pill">zizmor <span>GHA SARIF</span></div>
+        <div class="kr-pill">wiz <span>Wiz CLI SARIF</span></div>
+        <div class="kr-pill">shellcheck <span>Bash JSON</span></div>
+        <div class="kr-pill">hadolint <span>Docker JSON</span></div>
+        <div class="kr-pill">sqruff <span>SQL JSON</span></div>
+        <div class="kr-pill">knip <span>JS/TS SARIF</span></div>
+        <div class="kr-pill">jscpd <span>Copy-paste SARIF</span></div>
       </div>
     </div>
   </section>
 
-  <section class="hawk-section" id="agents">
-    <div class="hawk-wrap">
+  <section class="kr-section" id="agents">
+    <div class="kr-wrap">
       <h2>Built for AI agents, editors, and CI pipelines</h2>
-      <p class="hawk-sub">One binary powers Stop hooks, Git pre-commit, read-only MCP, live IDE diagnostics, background issue queues, and PR SARIF gates. See <a href="integrations/">integrations</a>.</p>
-      <div class="hawk-grid-3">
-        <div class="hawk-card"><span class="hawk-badge">Agent and Git hooks</span><h3>One-command install</h3><p><code>hawk hooks install --target all</code> wires Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, GitHub Copilot, and Git pre-commit. Pre-tool guards (<code>hawk hook-pretool</code>) <strong>ask</strong> on Claude Code, Cursor, and Copilot, and <strong>deny</strong> on Grok CLI, Codex, and Gemini CLI for destructive shell commands (Antigravity uses Stop hooks only). Grok Terminal UI also denies failing <code>git commit</code>/<code>git push</code> on <code>PreToolUse</code>. Pattern matching is a guardrail, not a sandbox.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">Native MCP + LSP</span><h3>IDE and tool protocol</h3><p><code>hawk mcp</code> exposes read-only <code>hawk_check</code> and <code>hawk_languages</code>. <code>hawk lsp</code> plus <code>editors/vscode/</code> deliver live diagnostics and WorkspaceEdit quick-fixes.</p></div>
-        <div class="hawk-card"><span class="hawk-badge">CI and issue queues</span><h3>PR gates and remediation</h3><p>Drop-in <code>action.yml</code>, GitLab CI template, and non-root Dockerfile emit SARIF 2.1.0 for GitHub Code Scanning. <code>hawk issues</code> files deduplicated GitHub and Linear cleanup tickets.</p></div>
+      <p class="kr-sub">One binary powers Stop and PreToolUse hooks, Git pre-commit, read-only MCP, live IDE diagnostics, cross-model review prompts, background issue queues, and PR SARIF gates. See <a href="integrations/">integrations</a>.</p>
+      <div class="kr-grid-3">
+        <div class="kr-card"><span class="kr-badge">Agent and Git hooks</span><h3>One-command install</h3><p><code>keenrule hooks install --target all</code> wires Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, GitHub Copilot, and Git pre-commit. Pre-tool guards (<code>keenrule hook-pretool</code>) <strong>ask</strong> on Claude Code, Cursor, and Copilot, and <strong>deny</strong> on Grok CLI, Codex, and Gemini CLI for destructive shell commands (Antigravity uses Stop hooks only). Grok Terminal UI also denies failing <code>git commit</code>/<code>git push</code> on <code>PreToolUse</code>. Pattern matching is a guardrail, not a sandbox.</p></div>
+        <div class="kr-card"><span class="kr-badge">Native MCP + LSP</span><h3>IDE and tool protocol</h3><p><code>keenrule mcp</code> exposes read-only <code>keenrule_check</code>, <code>keenrule_languages</code>, and <code>keenrule_review_prompt</code>. <code>keenrule lsp</code> plus <code>editors/vscode/</code> deliver live diagnostics and WorkspaceEdit quick-fixes.</p></div>
+        <div class="kr-card"><span class="kr-badge">CI, readiness &amp; queues</span><h3>PR gates and remediation</h3><p>Drop-in <code>action.yml</code>, GitLab CI template, and non-root Dockerfile emit SARIF 2.1.0 for GitHub Code Scanning. <code>keenrule readiness</code> grades onboarding posture, <code>keenrule review-prompt</code> builds cross-model review packets, and <code>keenrule issues</code> files deduplicated GitHub and Linear tickets.</p></div>
       </div>
     </div>
   </section>
 
-  <section class="hawk-section" id="open-core">
-    <div class="hawk-wrap">
+  <section class="kr-section" id="open-core">
+    <div class="kr-wrap">
       <h2>Open-core architecture around canonical JSON schemas</h2>
-      <p class="hawk-sub">The MIT CLI stays fast, local, and free. Teams that want fleet-wide governance can later stream versioned <code>CheckReport</code> guardrail findings (ADR 0001) alongside sibling <code>ReadinessReport</code> repo posture snapshots (ADR 0009).</p>
-      <div class="hawk-grid-2">
-        <div class="hawk-card hawk-tier">
-          <span class="hawk-badge">MIT · free forever</span>
-          <h3>Hawk CLI</h3>
+      <p class="kr-sub">The MIT CLI stays fast, local, and free. Teams that want fleet-wide governance can later stream versioned <code>CheckReport</code> guardrail findings (ADR 0001) alongside sibling <code>ReadinessReport</code> repo posture snapshots (ADR 0009).</p>
+      <div class="kr-grid-2">
+        <div class="kr-card kr-tier">
+          <span class="kr-badge kr-badge-ok">MIT · free forever</span>
+          <h3>Keenrule CLI</h3>
           <ul>
-            <li>Full HAWK001–HAWK018, HAWK020–HAWK025 engine across 16 languages</li>
-            <li>Incremental <code>.hawk/cache.json</code> and 17 SARIF/JSON presets</li>
-            <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
+            <li>Full KEEN001–KEEN018, KEEN020–KEEN025 engine across 16 languages</li>
+            <li>Incremental <code>.keenrule/cache.json</code> and 17 SARIF/JSON presets</li>
+            <li>Native <code>keenrule mcp</code>, <code>keenrule lsp</code>, and VS Code extension</li>
             <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>
-            <li><code>hawk init --interactive</code>, <code>hawk readiness</code>, <code>action.yml</code>, GitLab CI, hardened Dockerfile</li>
+            <li><code>keenrule init --interactive</code>, <code>keenrule readiness</code>, <code>keenrule review-prompt</code>, <code>action.yml</code>, GitLab CI, hardened Dockerfile</li>
           </ul>
         </div>
-        <div class="hawk-card hawk-tier hawk-tier-cloud">
-          <span class="hawk-badge">Commercial control plane</span>
-          <h3>Hawk Cloud</h3>
+        <div class="kr-card kr-tier kr-tier-cloud">
+          <span class="kr-badge">Commercial control plane</span>
+          <h3>Keenrule Cloud</h3>
           <ul>
             <li>Locked organization policy bundles</li>
             <li>Governed expiring waivers and immutable audit logs</li>
@@ -194,14 +265,14 @@ hide:
     </div>
   </section>
 
-  <section class="hawk-section">
-    <div class="hawk-wrap hawk-pills">
-      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk">GitHub</a>
-      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk/blob/main/CONTRIBUTING.md">Contributing</a>
-      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk/blob/main/SECURITY.md">Security</a>
-      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk/blob/main/CHANGELOG.md">Changelog</a>
-      <a class="hawk-pill" href="https://github.com/michaelbrewer/hawk/blob/main/ROADMAP.md">Roadmap</a>
-      <a class="hawk-pill" href="adr/">ADRs</a>
+  <section class="kr-section kr-footer-links">
+    <div class="kr-wrap kr-pills">
+      <a class="kr-pill" href="https://github.com/michaelbrewer/keenrule">GitHub</a>
+      <a class="kr-pill" href="https://github.com/michaelbrewer/keenrule/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a class="kr-pill" href="https://github.com/michaelbrewer/keenrule/blob/main/SECURITY.md">Security</a>
+      <a class="kr-pill" href="https://github.com/michaelbrewer/keenrule/blob/main/CHANGELOG.md">Changelog</a>
+      <a class="kr-pill" href="https://github.com/michaelbrewer/keenrule/blob/main/ROADMAP.md">Roadmap</a>
+      <a class="kr-pill" href="adr/">ADRs</a>
     </div>
   </section>
 </div>

@@ -1,4 +1,4 @@
-//! `HAWK021`: swallowed errors — empty catch blocks, `except: pass`, ignored Go errors.
+//! `KEEN021`: swallowed errors — empty catch blocks, `except: pass`, ignored Go errors.
 
 use crate::lang::BlockStyle;
 use crate::parse;
@@ -8,7 +8,7 @@ use crate::slop::{self, SlopFile};
 use regex::Regex;
 use std::sync::OnceLock;
 
-pub const RULE_CODE: &str = "HAWK021";
+pub const RULE_CODE: &str = "KEEN021";
 pub const CHECK_NAME: &str = "swallowed-errors";
 
 pub fn scan_files(files: &[SlopFile<'_>]) -> Vec<Finding> {

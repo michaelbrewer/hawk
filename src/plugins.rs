@@ -21,7 +21,7 @@ impl TempDirGuard {
             .unwrap_or(0);
         let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "hawk-plugin-{}-{nanos}-{seq}",
+            "keenrule-plugin-{}-{nanos}-{seq}",
             std::process::id()
         ));
         std::fs::create_dir(&path)?;
@@ -333,7 +333,7 @@ pub fn run_plugins(
                 let check_name = format!("plugin:{}", ep.name);
                 let plugin_findings = handle.join().unwrap_or_else(|_| {
                     vec![Finding {
-                        code: "HAWK_PLUGIN".to_string(),
+                        code: "KEEN_PLUGIN".to_string(),
                         check: check_name.clone(),
                         severity: Severity::Error,
                         language: ep.languages.first().cloned(),
@@ -342,7 +342,7 @@ pub fn run_plugins(
                         symbol: None,
                         message: format!("Plugin '{}' runner thread panicked.", ep.name),
                         fix: format!(
-                            "Inspect plugin `{}` configuration in `.hawk.toml` and re-run `hawk check`.",
+                            "Inspect plugin `{}` configuration in `.keenrule.toml` and re-run `keenrule check`.",
                             ep.name
                         ),
                     }]
@@ -372,18 +372,18 @@ fn execute_plugin(root: &Path, plugin: &ResolvedPlugin) -> Vec<Finding> {
             Ok(g) => g,
             Err(e) => {
                 return vec![Finding {
-                    code: "HAWK_PLUGIN".to_string(),
+                    code: "KEEN_PLUGIN".to_string(),
                     check: check_name,
                     severity: Severity::Error,
                     language: lang.map(str::to_string),
-                    file: ".hawk.toml".to_string(),
+                    file: ".keenrule.toml".to_string(),
                     line: None,
                     symbol: None,
                     message: format!(
                         "Failed to create isolated temp directory for plugin '{}': {e}",
                         plugin.name
                     ),
-                    fix: "Check temporary directory permissions and available disk space, then re-run `hawk check`.".to_string(),
+                    fix: "Check temporary directory permissions and available disk space, then re-run `keenrule check`.".to_string(),
                 }];
             }
         };
@@ -408,11 +408,11 @@ fn execute_plugin(root: &Path, plugin: &ResolvedPlugin) -> Vec<Finding> {
         Ok(out) => out,
         Err(e) => {
             return vec![Finding {
-                code: "HAWK_PLUGIN".to_string(),
+                code: "KEEN_PLUGIN".to_string(),
                 check: check_name,
                 severity: Severity::Error,
                 language: lang.map(str::to_string),
-                file: ".hawk.toml".to_string(),
+                file: ".keenrule.toml".to_string(),
                 line: None,
                 symbol: None,
                 message: format!(
@@ -420,7 +420,7 @@ fn execute_plugin(root: &Path, plugin: &ResolvedPlugin) -> Vec<Finding> {
                     plugin.name, plugin.command
                 ),
                 fix: format!(
-                    "Ensure `{}` is installed and on PATH, or update the [[plugins]] entry in `.hawk.toml`.",
+                    "Ensure `{}` is installed and on PATH, or update the [[plugins]] entry in `.keenrule.toml`.",
                     plugin.command
                 ),
             }];
@@ -491,7 +491,7 @@ fn generic_exit_finding(
     };
 
     Finding {
-        code: "HAWK_PLUGIN".to_string(),
+        code: "KEEN_PLUGIN".to_string(),
         check: format!("plugin:{plugin_name}"),
         severity: Severity::Error,
         language: language.map(str::to_string),
@@ -500,7 +500,7 @@ fn generic_exit_finding(
         symbol: None,
         message: format!("Plugin '{plugin_name}' exited with code {exit_desc}: {snippet}"),
         fix: format!(
-            "Run `{cmd_display}` locally, resolve the reported issues, and re-run `hawk check`."
+            "Run `{cmd_display}` locally, resolve the reported issues, and re-run `keenrule check`."
         ),
     }
 }
@@ -538,7 +538,7 @@ pub fn parse_plugin_output(
         let omitted = findings.len() - (MAX_FINDINGS_PER_PLUGIN - 1);
         findings.truncate(MAX_FINDINGS_PER_PLUGIN - 1);
         findings.push(Finding {
-            code: "HAWK_PLUGIN".to_string(),
+            code: "KEEN_PLUGIN".to_string(),
             check: check_name,
             severity: Severity::Warning,
             language: language.map(str::to_string),
@@ -1067,17 +1067,17 @@ fn infer_format_from_meta(plugin_name: &str, command: &str) -> PluginFormat {
 
 fn format_rule_code(rule_id: Option<&str>) -> String {
     match rule_id {
-        Some(id) if !id.is_empty() => format!("HAWK_PLUGIN_{id}"),
-        _ => "HAWK_PLUGIN".to_string(),
+        Some(id) if !id.is_empty() => format!("KEEN_PLUGIN_{id}"),
+        _ => "KEEN_PLUGIN".to_string(),
     }
 }
 
 fn default_fix(plugin_name: &str, rule_id: Option<&str>, file: &str) -> String {
     match rule_id {
         Some(id) => format!(
-            "Update `{file}` to satisfy `{plugin_name}` rule `{id}` and re-run `hawk check`."
+            "Update `{file}` to satisfy `{plugin_name}` rule `{id}` and re-run `keenrule check`."
         ),
-        None => format!("Resolve the issue reported by `{plugin_name}` in `{file}` and re-run `hawk check`."),
+        None => format!("Resolve the issue reported by `{plugin_name}` in `{file}` and re-run `keenrule check`."),
     }
 }
 
@@ -1242,7 +1242,7 @@ mod tests {
         assert_eq!(jscpd.format, PluginFormat::Sarif);
         assert!(jscpd.args.contains(&"sarif"));
         assert!(jscpd.args.contains(&OUTPUT_DIR_PLACEHOLDER));
-        assert!(!jscpd.args.contains(&".hawk"));
+        assert!(!jscpd.args.contains(&".keenrule"));
         assert_eq!(jscpd.temp_output_file, Some("jscpd-report.sarif"));
 
         assert!(resolve_preset("nonexistent").is_none());
@@ -1320,7 +1320,7 @@ mod tests {
         let findings = parse_plugin_output("trivy", PluginFormat::Auto, None, root, sarif);
         assert_eq!(findings.len(), 2);
 
-        assert_eq!(findings[0].code, "HAWK_PLUGIN_CVE-2024-1234");
+        assert_eq!(findings[0].code, "KEEN_PLUGIN_CVE-2024-1234");
         assert_eq!(findings[0].check, "plugin:trivy");
         assert_eq!(findings[0].severity, Severity::Error);
         assert_eq!(findings[0].file, "Cargo Lock/Cargo.lock");
@@ -1328,7 +1328,7 @@ mod tests {
         assert_eq!(findings[0].symbol.as_deref(), Some("CVE-2024-1234"));
         assert!(findings[0].fix.contains("Upgrade openssl"));
 
-        assert_eq!(findings[1].code, "HAWK_PLUGIN_unpinned-uses");
+        assert_eq!(findings[1].code, "KEEN_PLUGIN_unpinned-uses");
         assert_eq!(findings[1].severity, Severity::Warning);
         assert_eq!(findings[1].file, ".github/workflows/ci.yml");
         assert_eq!(findings[1].line, Some(11));
@@ -1359,7 +1359,7 @@ mod tests {
         assert_eq!(knip_findings.len(), 1);
         assert_eq!(knip_findings[0].file, "src/used.ts");
         assert_eq!(knip_findings[0].line, Some(2));
-        assert_eq!(knip_findings[0].code, "HAWK_PLUGIN_knip/exports");
+        assert_eq!(knip_findings[0].code, "KEEN_PLUGIN_knip/exports");
 
         let jscpd = r#"{
             "version": "2.1.0",
@@ -1398,7 +1398,7 @@ mod tests {
         let findings =
             parse_plugin_output("ruff", PluginFormat::Auto, Some("python"), root, stdout);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].code, "HAWK_PLUGIN_F401");
+        assert_eq!(findings[0].code, "KEEN_PLUGIN_F401");
         assert_eq!(findings[0].check, "plugin:ruff");
         assert_eq!(findings[0].severity, Severity::Error);
         assert_eq!(findings[0].language.as_deref(), Some("python"));
@@ -1429,7 +1429,7 @@ mod tests {
         let findings =
             parse_plugin_output("oxlint", PluginFormat::Auto, Some("typescript"), root, stdout);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].code, "HAWK_PLUGIN_eslint(no-unused-vars)");
+        assert_eq!(findings[0].code, "KEEN_PLUGIN_eslint(no-unused-vars)");
         assert_eq!(findings[0].check, "plugin:oxlint");
         assert_eq!(findings[0].severity, Severity::Warning);
         assert_eq!(findings[0].file, "src/index.ts");
@@ -1460,7 +1460,7 @@ mod tests {
         let findings =
             parse_plugin_output("shellcheck", PluginFormat::Auto, Some("bash"), root, stdout);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].code, "HAWK_PLUGIN_SC2086");
+        assert_eq!(findings[0].code, "KEEN_PLUGIN_SC2086");
         assert_eq!(findings[0].check, "plugin:shellcheck");
         assert_eq!(findings[0].severity, Severity::Warning);
         assert_eq!(findings[0].file, "scripts/deploy.sh");
@@ -1485,7 +1485,7 @@ mod tests {
 
         let findings = parse_plugin_output("hadolint", PluginFormat::Auto, None, root, stdout);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].code, "HAWK_PLUGIN_DL3008");
+        assert_eq!(findings[0].code, "KEEN_PLUGIN_DL3008");
         assert_eq!(findings[0].check, "plugin:hadolint");
         assert_eq!(findings[0].severity, Severity::Error);
         assert_eq!(findings[0].file, "Dockerfile");
@@ -1516,7 +1516,7 @@ mod tests {
         let findings =
             parse_plugin_output("sqruff", PluginFormat::Auto, Some("sql"), root, sqruff_stdout);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].code, "HAWK_PLUGIN_LT12");
+        assert_eq!(findings[0].code, "KEEN_PLUGIN_LT12");
         assert_eq!(findings[0].file, "migrations/001.sql");
         assert_eq!(findings[0].line, Some(1));
 
@@ -1560,13 +1560,13 @@ mod tests {
         assert_eq!(checks_run, vec!["plugin:first-fail", "plugin:second-ruff"]);
         assert_eq!(findings.len(), 2);
 
-        assert_eq!(findings[0].code, "HAWK_PLUGIN");
+        assert_eq!(findings[0].code, "KEEN_PLUGIN");
         assert_eq!(findings[0].check, "plugin:first-fail");
         assert_eq!(findings[0].severity, Severity::Error);
         assert!(findings[0].message.contains("exited with code 2"));
         assert!(findings[0].message.contains("boom plain stderr"));
 
-        assert_eq!(findings[1].code, "HAWK_PLUGIN_E501");
+        assert_eq!(findings[1].code, "KEEN_PLUGIN_E501");
         assert_eq!(findings[1].check, "plugin:second-ruff");
         assert_eq!(findings[1].file, "a.py");
         assert_eq!(findings[1].line, Some(1));
@@ -1582,7 +1582,7 @@ mod tests {
     }
 
     #[test]
-    fn jscpd_preset_resolves_temp_output_file_and_never_creates_dot_hawk() {
+    fn jscpd_preset_resolves_temp_output_file_and_never_creates_dot_keenrule() {
         let resolved = ResolvedPlugin::from_config(&ExternalPlugin {
             name: "jscpd".into(),
             command: String::new(),
@@ -1591,25 +1591,25 @@ mod tests {
         });
         assert_eq!(resolved.temp_output_file, Some("jscpd-report.sarif"));
         assert!(resolved.args.iter().any(|a| a == OUTPUT_DIR_PLACEHOLDER));
-        assert!(!resolved.args.iter().any(|a| a == ".hawk"));
+        assert!(!resolved.args.iter().any(|a| a == ".keenrule"));
 
         let root_guard = TempDirGuard::create().expect("create test root");
         let missing = ResolvedPlugin {
-            command: "hawk-nonexistent-jscpd-binary-xyz".into(),
+            command: "keenrule-nonexistent-jscpd-binary-xyz".into(),
             ..resolved
         };
         let findings = execute_plugin(&root_guard.0, &missing);
         assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].code, "HAWK_PLUGIN");
-        assert!(!root_guard.0.join(".hawk").exists());
+        assert_eq!(findings[0].code, "KEEN_PLUGIN");
+        assert!(!root_guard.0.join(".keenrule").exists());
     }
 
     #[cfg(unix)]
     #[test]
-    fn temp_output_file_reads_report_cleans_up_and_ignores_stale_dot_hawk() {
+    fn temp_output_file_reads_report_cleans_up_and_ignores_stale_dot_keenrule() {
         let root_guard = TempDirGuard::create().expect("create test root");
-        let stale_dir = root_guard.0.join(".hawk");
-        std::fs::create_dir_all(&stale_dir).expect("create stale .hawk");
+        let stale_dir = root_guard.0.join(".keenrule");
+        std::fs::create_dir_all(&stale_dir).expect("create stale .keenrule");
         std::fs::write(
             stale_dir.join("jscpd-report.sarif"),
             r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"jscpd"}},"results":[{"ruleId":"jscpd/duplicate-code","level":"warning","message":{"text":"Stale report"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"stale/file.ts"},"region":{"startLine":99}}}]}]}]}"#,
@@ -1636,7 +1636,7 @@ mod tests {
 
         let findings = execute_plugin(&root_guard.0, &ok_plugin);
         assert_eq!(findings.len(), 1, "{findings:?}");
-        assert_eq!(findings[0].code, "HAWK_PLUGIN_jscpd/duplicate-code");
+        assert_eq!(findings[0].code, "KEEN_PLUGIN_jscpd/duplicate-code");
         assert_eq!(findings[0].file, "src/dup.ts");
         assert_eq!(findings[0].line, Some(5));
 
@@ -1655,7 +1655,7 @@ mod tests {
         let failing_plugin = make_plugin("echo 'jscpd crashed' >&2; exit 2");
         let err_findings = execute_plugin(&root_guard.0, &failing_plugin);
         assert_eq!(err_findings.len(), 1, "{err_findings:?}");
-        assert_eq!(err_findings[0].code, "HAWK_PLUGIN");
+        assert_eq!(err_findings[0].code, "KEEN_PLUGIN");
         assert_eq!(err_findings[0].severity, Severity::Error);
         assert!(err_findings[0].message.contains("exited with code 2"));
         assert_ne!(err_findings[0].file, "stale/file.ts");

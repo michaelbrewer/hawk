@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke-test example fixtures against the built hawk binary."""
+"""Smoke-test example fixtures against the built keenrule binary."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ FindingKey = tuple[str, str, str]
 CASES: list[tuple[list[str], set[FindingKey]]] = [
     (
         [
-            "./target/debug/hawk",
+            "./target/debug/keenrule",
             "check",
             "examples/ci-k8s-security",
             "--all",
@@ -23,19 +23,19 @@ CASES: list[tuple[list[str], set[FindingKey]]] = [
             "json",
         ],
         {
-            ("HAWK008", ".github/workflows/ci.yml", "actions/setup-node@v4"),
-            ("HAWK008", ".github/workflows/ci.yml", "github.event.pull_request.title"),
-            ("HAWK008", ".gitlab-ci.yml", "remote-pipe-shell"),
-            ("HAWK008", ".gitlab-ci.yml", "ci-secret-exfiltration"),
-            ("HAWK008", "Dockerfile", "alpine:latest"),
-            ("HAWK008", "Dockerfile", "chmod-777"),
-            ("HAWK008", "deployment.yaml", "privileged"),
-            ("HAWK008", "deployment.yaml", "verbs: *"),
+            ("KEEN008", ".github/workflows/ci.yml", "actions/setup-node@v4"),
+            ("KEEN008", ".github/workflows/ci.yml", "github.event.pull_request.title"),
+            ("KEEN008", ".gitlab-ci.yml", "remote-pipe-shell"),
+            ("KEEN008", ".gitlab-ci.yml", "ci-secret-exfiltration"),
+            ("KEEN008", "Dockerfile", "alpine:latest"),
+            ("KEEN008", "Dockerfile", "chmod-777"),
+            ("KEEN008", "deployment.yaml", "privileged"),
+            ("KEEN008", "deployment.yaml", "verbs: *"),
         },
     ),
     (
         [
-            "./target/debug/hawk",
+            "./target/debug/keenrule",
             "check",
             "examples/bash-bats",
             "--all",
@@ -44,8 +44,8 @@ CASES: list[tuple[list[str], set[FindingKey]]] = [
             "json",
         ],
         {
-            ("HAWK006", "scripts/deploy.sh", "legacy_cleanup"),
-            ("HAWK004", "tests/deploy.bats", "smoke run without assertion"),
+            ("KEEN006", "scripts/deploy.sh", "legacy_cleanup"),
+            ("KEEN004", "tests/deploy.bats", "smoke run without assertion"),
         },
     ),
 ]

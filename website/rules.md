@@ -1,79 +1,79 @@
 ---
 title: Rules reference
-description: Built-in Hawk guardrails HAWK001 through HAWK018 and HAWK020 through HAWK025, plus HAWK_PLUGIN findings from opt-in analyzers.
+description: Built-in Keenrule guardrails KEEN001 through KEEN018 and KEEN020 through KEEN025, plus KEEN_PLUGIN findings from opt-in analyzers.
 ---
 
 # Rules reference
 
-Hawk ships built-in guardrails `HAWK001`–`HAWK018` and `HAWK020`–`HAWK025`. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Each finding includes a deterministic Agent Fix Prompt.
+Keenrule ships built-in guardrails `KEEN001`–`KEEN018` and `KEEN020`–`KEEN025`. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Each finding includes a deterministic Agent Fix Prompt.
 
 | Code | Check | What it catches |
 | --- | --- | --- |
-| `HAWK001` | `require-tests` | New or modified production files that lack matching test coverage, scoped per sub-project. Counts cross-language and sibling-workspace tests; ignores generated manifests, Homebrew Cask/Formula manifests, and k6 load scripts. |
-| `HAWK002` | `no-removed-tests` | Existing test cases deleted in the git diff. Renamed or retitled tests are not treated as deletions. |
-| `HAWK003` | `no-removed-tests` | Test cases disabled or skipped (`.skip`, `@Ignore`, `#[ignore]`, `@pytest.mark.skip`). |
-| `HAWK004` | `require-assertions` | Test functions with no real assertion calls. Assertion helpers propagate across files; Cypress `.contains(`, AVA `t.is`, and Go `Example` tests count. |
-| `HAWK005` | `require-assertions` | Test functions that only contain tautological assertions such as `assert!(true)`. |
-| `HAWK006` | `dead-code` | Unreferenced functions or symbols that are not framework entrypoints, tests, public library exports, React components/hooks, or template refs. |
-| `HAWK007` | `no-secrets` | Hardcoded cloud keys, SaaS/AI tokens (Supabase `sb_secret_`, `service_role` JWTs, Stripe `sk_live_`, Anthropic, OpenAI, OpenRouter, xAI, Groq, Linear, Slack, SendGrid, Resend, Google), private keys, DB connection strings, and tracked Terraform/OpenTofu state files (`*.tfstate`, `*.tfstate.backup`) across source, `.env*`, config files, and committed agent configs/transcripts (`.claude/`, `.cursor/`, `.vscode/mcp.json`, `.jsonl`). Values are redacted. |
-| `HAWK008` | `ci-supply-chain` | Unpinned GitHub Actions, `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, oversized inline scripts in `run:`, CI diff weakening, CI `terraform`/`tofu apply -auto-approve` (error on PR/MR triggers, warning on ungated jobs without `environment:`), root or unpinned Dockerfiles, and privileged or wildcard-RBAC Kubernetes manifests. |
-| `HAWK009` | `diff-coverage` | Changed executable lines below `--min-coverage` when `--coverage` points at LCOV, Cobertura XML, or JaCoCo XML. |
-| `HAWK010` | `tamper-detection` | Diff-aware policy tampering: disabled checks (including `HAWK011`–`HAWK018` and `HAWK020`–`HAWK025`), weakened policy defaults, raised `max_diff_lines` thresholds, new ignores, waivers, or `[pretool].allow` entries, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, `disableAllHooks: true`, and removed or weakened Hawk hook/CI runners (including `hawk hook-pretool`). |
-| `HAWK011` | `backend-exposure` | Secret-bearing public client env prefixes (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`, `PUBLIC_`), Supabase service-role/`sb_secret_` usage in client code, Supabase tables created without RLS (warning) or with RLS disabled (error), wide-open Firebase rules, and diff-scoped destructive SQL migrations (`DROP TABLE`, `TRUNCATE`, `ALTER TABLE ... DROP COLUMN`, unguarded `DELETE FROM` — warning). |
-| `HAWK012` | `agent-config` | Diff-aware review of agent configs: **error** on modified existing MCP servers (`mcp-server-modified`), permission bypasses (`permission-bypass`), disabled hooks (`hooks-disabled`), removed `permissions.deny` entries (`permission-deny-removed`), and disabled/weakened sandboxing (`sandbox-disabled`, `sandbox-weakened`); **warning** on newly added MCP servers (`mcp-server-added`), added/modified skills (`skill-added`, `skill-modified`), `auto-run`, and `mcp-auto-enable`. |
-| `HAWK013` | `dependency-review` | Diff-aware errors for likely offline typosquat package names in dependency manifests (`package.json`, `requirements*.txt`/`requirements*.in`, `pyproject.toml`, `Cargo.toml`). Ordinary new dependencies stay quiet; no registry lookup. |
-| `HAWK014` | `test-integrity` | Python tests that gain xfail/skipif/expectedFailure or module/class `pytestmark`, lose `parametrize` cases, weaken assertions, return before asserting, or are overwritten in place. |
-| `HAWK015` | `test-settings` | Loosened pytest/coverage config, conftest hooks that drop tests or rewrite results, and files that shadow pytest or Python startup. |
-| `HAWK016` | `test-special-casing` | Production code that checks whether a test runner is active, reads test files, or returns a base test's expected value for its exact input. |
-| `HAWK017` | `python-analyzers` | New findings from installed `ruff` and `ty` versus the base revision. `pyright`, `mypy`, `bandit`, and `vulture` run only when the repo already configures them. Missing tools are skipped. |
-| `HAWK018` | `silenced-checks` | Newly added `# noqa`, `# type: ignore`, `# ty: ignore`, and similar suppressions, plus weakened Ruff/ty/mypy/pyright config. |
-| `HAWK020` | `type-escape` | Newly added type-escape hatches (`as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, `cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Python `# type: ignore` and `# noqa` stay under `HAWK018`. Default: **warning**. |
-| `HAWK021` | `swallowed-errors` | Empty `catch` blocks, Python `except: pass`, and unambiguous ignored Go errors (`_ = err`, empty `if err != nil {}`). A nearby explanatory comment waives the finding. Default: **warning**. |
-| `HAWK022` | `over-mocking` | Tests that mock the module under test, plus a mock-to-assertion ratio heuristic (≥4 mocks and mocks > 2× assertions). Default: **warning**. |
-| `HAWK023` | `diff-size` | Opt-in oversized-diff review flag (`diff_size = true`, default `max_diff_lines = 800`). **Off** by default; **warning** when enabled. |
-| `HAWK024` | `strictness-weakening` | Diffs that weaken compiler or type-checker strictness (`tsconfig`/`jsconfig` strict flags, Java `failOnWarning`/`-Werror`, C# `Nullable`/`TreatWarningsAsErrors`/`#nullable disable`). Python tool config stays under `HAWK018`. Default: **warning**. |
-| `HAWK025` | `unvalidated-parse` | Narrow TypeScript boundary check for `JSON.parse(...) as T` and `.json() as T` without nearby schema validation. Skips test files and `as unknown`. Default: **warning**. |
-| `HAWK_PLUGIN` | `plugin:<name>` | Structured file/line findings from 17 built-in opt-in argv-only SARIF/JSON analyzers (or custom SARIF tools). |
+| `KEEN001` | `require-tests` | New or modified production files that lack matching test coverage, scoped per sub-project. Counts cross-language and sibling-workspace tests; ignores generated manifests, Homebrew Cask/Formula manifests, and k6 load scripts. |
+| `KEEN002` | `no-removed-tests` | Existing test cases deleted in the git diff. Renamed or retitled tests are not treated as deletions. |
+| `KEEN003` | `no-removed-tests` | Test cases disabled or skipped (`.skip`, `@Ignore`, `#[ignore]`, `@pytest.mark.skip`). |
+| `KEEN004` | `require-assertions` | Test functions with no real assertion calls. Assertion helpers propagate across files; Cypress `.contains(`, AVA `t.is`, and Go `Example` tests count. |
+| `KEEN005` | `require-assertions` | Test functions that only contain tautological assertions such as `assert!(true)`. |
+| `KEEN006` | `dead-code` | Unreferenced functions or symbols that are not framework entrypoints, tests, public library exports, React components/hooks, or template refs. |
+| `KEEN007` | `no-secrets` | Hardcoded cloud keys, SaaS/AI tokens (Supabase `sb_secret_`, `service_role` JWTs, Stripe `sk_live_`, Anthropic, OpenAI, OpenRouter, xAI, Groq, Linear, Slack, SendGrid, Resend, Google), private keys, DB connection strings, and tracked Terraform/OpenTofu state files (`*.tfstate`, `*.tfstate.backup`) across source, `.env*`, config files, and committed agent configs/transcripts (`.claude/`, `.cursor/`, `.vscode/mcp.json`, `.jsonl`). Values are redacted. |
+| `KEEN008` | `ci-supply-chain` | Unpinned GitHub Actions, `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, oversized inline scripts in `run:`, CI diff weakening, CI `terraform`/`tofu apply -auto-approve` (error on PR/MR triggers, warning on ungated jobs without `environment:`), root or unpinned Dockerfiles, and privileged or wildcard-RBAC Kubernetes manifests. |
+| `KEEN009` | `diff-coverage` | Changed executable lines below `--min-coverage` when `--coverage` points at LCOV, Cobertura XML, or JaCoCo XML. |
+| `KEEN010` | `tamper-detection` | Diff-aware policy tampering: disabled checks (including `KEEN011`–`KEEN018` and `KEEN020`–`KEEN025`), weakened policy defaults, raised `max_diff_lines` thresholds, new ignores, waivers, or `[pretool].allow` entries, baseline edits that hide findings in the same diff, new `keenrule:ignore` suppressions, `disableAllHooks: true`, and removed or weakened Keenrule hook/CI runners (including `keenrule hook-pretool`). |
+| `KEEN011` | `backend-exposure` | Secret-bearing public client env prefixes (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`, `PUBLIC_`), Supabase service-role/`sb_secret_` usage in client code, Supabase tables created without RLS (warning) or with RLS disabled (error), wide-open Firebase rules, and diff-scoped destructive SQL migrations (`DROP TABLE`, `TRUNCATE`, `ALTER TABLE ... DROP COLUMN`, unguarded `DELETE FROM` — warning). |
+| `KEEN012` | `agent-config` | Diff-aware review of agent configs: **error** on modified existing MCP servers (`mcp-server-modified`), permission bypasses (`permission-bypass`), disabled hooks (`hooks-disabled`), removed `permissions.deny` entries (`permission-deny-removed`), and disabled/weakened sandboxing (`sandbox-disabled`, `sandbox-weakened`); **warning** on newly added MCP servers (`mcp-server-added`), added/modified skills (`skill-added`, `skill-modified`), `auto-run`, and `mcp-auto-enable`. |
+| `KEEN013` | `dependency-review` | Diff-aware errors for likely offline typosquat package names in dependency manifests (`package.json`, `requirements*.txt`/`requirements*.in`, `pyproject.toml`, `Cargo.toml`). Ordinary new dependencies stay quiet; no registry lookup. |
+| `KEEN014` | `test-integrity` | Python tests that gain xfail/skipif/expectedFailure or module/class `pytestmark`, lose `parametrize` cases, weaken assertions, return before asserting, or are overwritten in place. |
+| `KEEN015` | `test-settings` | Loosened pytest/coverage config, conftest hooks that drop tests or rewrite results, and files that shadow pytest or Python startup. |
+| `KEEN016` | `test-special-casing` | Production code that checks whether a test runner is active, reads test files, or returns a base test's expected value for its exact input. |
+| `KEEN017` | `python-analyzers` | New findings from installed `ruff` and `ty` versus the base revision. `pyright`, `mypy`, `bandit`, and `vulture` run only when the repo already configures them. Missing tools are skipped. |
+| `KEEN018` | `silenced-checks` | Newly added `# noqa`, `# type: ignore`, `# ty: ignore`, and similar suppressions, plus weakened Ruff/ty/mypy/pyright config. |
+| `KEEN020` | `type-escape` | Newly added type-escape hatches (`as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, `cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Python `# type: ignore` and `# noqa` stay under `KEEN018`. Default: **warning**. |
+| `KEEN021` | `swallowed-errors` | Empty `catch` blocks, Python `except: pass`, and unambiguous ignored Go errors (`_ = err`, empty `if err != nil {}`). A nearby explanatory comment waives the finding. Default: **warning**. |
+| `KEEN022` | `over-mocking` | Tests that mock the module under test, plus a mock-to-assertion ratio heuristic (≥4 mocks and mocks > 2× assertions). Default: **warning**. |
+| `KEEN023` | `diff-size` | Opt-in oversized-diff review flag (`diff_size = true`, default `max_diff_lines = 800`). **Off** by default; **warning** when enabled. |
+| `KEEN024` | `strictness-weakening` | Diffs that weaken compiler or type-checker strictness (`tsconfig`/`jsconfig` strict flags, Java `failOnWarning`/`-Werror`, C# `Nullable`/`TreatWarningsAsErrors`/`#nullable disable`). Python tool config stays under `KEEN018`. Default: **warning**. |
+| `KEEN025` | `unvalidated-parse` | Narrow TypeScript boundary check for `JSON.parse(...) as T` and `.json() as T` without nearby schema validation. Skips test files and `as unknown`. Default: **warning**. |
+| `KEEN_PLUGIN` | `plugin:<name>` | Structured file/line findings from 17 built-in opt-in argv-only SARIF/JSON analyzers (or custom SARIF tools). |
 
-## HAWK001 — require tests
+## KEEN001 — require tests
 
-`require-tests` looks for matching test updates when production files change. In a monorepo, coverage is scoped per sub-project (`Cargo.toml`, `package.json`, `pom.xml`, `build.gradle*`, `pyproject.toml`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, or `.hawk.toml`). Tests in `services/billing` do not cover untested changes in `services/auth`. Cross-language coverage counts when a changed test mentions the production file. Sibling workspace packages can cover each other when tests reference the package or file. Generated manifests such as Capacitor `Package.swift`, Homebrew Cask/Formula manifests (`Casks/*.rb`, `Formula/*.rb`), and k6 load scripts are ignored. A bare filename stem or a `do not modify` comment does not count as coverage.
+`require-tests` looks for matching test updates when production files change. In a monorepo, coverage is scoped per sub-project (`Cargo.toml`, `package.json`, `pom.xml`, `build.gradle*`, `pyproject.toml`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, or `.keenrule.toml`). Tests in `services/billing` do not cover untested changes in `services/auth`. Cross-language coverage counts when a changed test mentions the production file. Sibling workspace packages can cover each other when tests reference the package or file. Generated manifests such as Capacitor `Package.swift`, Homebrew Cask/Formula manifests (`Casks/*.rb`, `Formula/*.rb`), and k6 load scripts are ignored. A bare filename stem or a `do not modify` comment does not count as coverage.
 
-## HAWK002 and HAWK003 — no removed tests
+## KEEN002 and KEEN003 — no removed tests
 
 These checks compare the current diff with the base revision. Deleting a test or marking it skipped is treated as an anti-cheat finding, not as a successful fix. Renamed or retitled tests match by body similarity. `test.serial` / `test.failing` and local aliases keep the title. Real deletions still fail, including leftover quoted titles in comments.
 
-## HAWK004 and HAWK005 — require assertions
+## KEEN004 and KEEN005 — require assertions
 
 Tests must assert real behavior. Empty smoke tests and tautologies fail. Assertion helpers defined in other test or support files propagate. Cypress `.contains(` counts only in Cypress sources. Go `Example` tests are treated as documented samples. AVA `t.is` / `t.throwsAsync` / `test.macro` helpers count. Wrapped pytest signatures with parameter annotations keep the test body. A local rebinding of a helper name does not count. TypeScript and JavaScript fix hints mention `node:assert` when the current package already uses it.
 
-## HAWK006 — dead code
+## KEEN006 — dead code
 
 A lexical, comment- and string-aware scan finds unreferenced functions and symbols. Framework entrypoints, tests, public library exports on package entry files, exported React components and hooks, Next.js app/pages exports, Bash `function name` declarations, `.rst` doc references, and MDX/template references are kept. See [ADR 0003](adr/0003-lexical-scanner-before-tree-sitter.md).
 
-## HAWK007 — no secrets
+## KEEN007 — no secrets
 
-Scans source plus `.env*`, YAML, JSON, TOML, Dockerfiles, tracked Terraform/OpenTofu state files (`*.tfstate`, `*.tfstate.backup`, `*.tfstate.*`), and committed agent configs/transcripts (`.claude/`, `.cursor/`, `.vscode/mcp.json`, `.jsonl` logs—even under default-ignored directories). Detects cloud keys, GitHub/GitLab/npm/HuggingFace tokens, Supabase `sb_secret_` keys and privileged `service_role` JWTs, Stripe `sk_live_`/`rk_live_` keys, Anthropic, OpenAI, OpenRouter, xAI, Groq, Linear, Slack, SendGrid, Resend, and Google API keys, private keys, DB connection strings, and tracked `*.tfstate*` files (`terraform-state-file`, since state files store infrastructure secrets in plaintext). Intentionally public Supabase anon/publishable keys, well-known `supabase-demo` JWTs, placeholder/example DB URLs, `*.tfstate.example`/`.sample`/`.template` files, Stripe test keys, and test/fixture paths stay allowed. Findings redact the secret (`****` or a 4-character prefix plus `****`). `hawk:ignore` on the same line (or line 1 for state files) can suppress a finding locally; a newly added ignore is itself reported by `HAWK010`.
+Scans source plus `.env*`, YAML, JSON, TOML, Dockerfiles, tracked Terraform/OpenTofu state files (`*.tfstate`, `*.tfstate.backup`, `*.tfstate.*`), and committed agent configs/transcripts (`.claude/`, `.cursor/`, `.vscode/mcp.json`, `.jsonl` logs—even under default-ignored directories). Detects cloud keys, GitHub/GitLab/npm/HuggingFace tokens, Supabase `sb_secret_` keys and privileged `service_role` JWTs, Stripe `sk_live_`/`rk_live_` keys, Anthropic, OpenAI, OpenRouter, xAI, Groq, Linear, Slack, SendGrid, Resend, and Google API keys, private keys, DB connection strings, and tracked `*.tfstate*` files (`terraform-state-file`, since state files store infrastructure secrets in plaintext). Intentionally public Supabase anon/publishable keys, well-known `supabase-demo` JWTs, placeholder/example DB URLs, `*.tfstate.example`/`.sample`/`.template` files, Stripe test keys, and test/fixture paths stay allowed. Findings redact the secret (`****` or a 4-character prefix plus `****`). `keenrule:ignore` on the same line (or line 1 for state files) can suppress a finding locally; a newly added ignore is itself reported by `KEEN010`.
 
-## HAWK008 — CI supply chain
+## KEEN008 — CI supply chain
 
-Covers GitHub Actions, GitLab CI, CircleCI, Azure Pipelines, Dockerfiles, and Kubernetes manifests. Pin third-party actions to a 40-character commit SHA and keep the tag as a trailing comment. Hawk's own workflows follow that rule. `hawk fix --pin-actions` rewrites mutable tags. Also flags oversized inline scripts inside GitHub Actions `run:` blocks (`inline-script`: 10+ code lines of embedded Python, Node, Ruby, Perl, or PHP via `shell:`, heredocs, or multi-line `-c`/`-e`/`-r`, or 25+ code lines of inline shell) so workflow logic lives in standalone tested scripts covered by `HAWK001`, `HAWK006`, and `HAWK017`, plus `terraform`/`tofu apply -auto-approve` in CI workflows: **error** (`ci-terraform-auto-approve-pr`) on pull/merge request triggers (`pull_request`, `pull_request_target`, `merge_request_event`, `merge_requests`, Azure `pr:`), **warning** (`ci-terraform-auto-approve-ungated`) on non-PR jobs that omit a protected deployment `environment:` gate, and clean on non-PR jobs gated by `environment:` or non-auto-approved `plan`/`validate`/`apply` steps.
+Covers GitHub Actions, GitLab CI, CircleCI, Azure Pipelines, Dockerfiles, and Kubernetes manifests. Pin third-party actions to a 40-character commit SHA and keep the tag as a trailing comment. Keenrule's own workflows follow that rule. `keenrule fix --pin-actions` rewrites mutable tags. Also flags oversized inline scripts inside GitHub Actions `run:` blocks (`inline-script`: 10+ code lines of embedded Python, Node, Ruby, Perl, or PHP via `shell:`, heredocs, or multi-line `-c`/`-e`/`-r`, or 25+ code lines of inline shell) so workflow logic lives in standalone tested scripts covered by `KEEN001`, `KEEN006`, and `KEEN017`, plus `terraform`/`tofu apply -auto-approve` in CI workflows: **error** (`ci-terraform-auto-approve-pr`) on pull/merge request triggers (`pull_request`, `pull_request_target`, `merge_request_event`, `merge_requests`, Azure `pr:`), **warning** (`ci-terraform-auto-approve-ungated`) on non-PR jobs that omit a protected deployment `environment:` gate, and clean on non-PR jobs gated by `environment:` or non-auto-approved `plan`/`validate`/`apply` steps.
 
-## HAWK009 — diff coverage
+## KEEN009 — diff coverage
 
 Optional. Pass an existing coverage report:
 
 ```bash
-hawk check --base origin/main --coverage lcov.info --min-coverage 80
+keenrule check --base origin/main --coverage lcov.info --min-coverage 80
 ```
 
-## HAWK010 — tamper detection
+## KEEN010 — tamper detection
 
-Diff scans evaluate checks (including `HAWK011`–`HAWK018` and `HAWK020`–`HAWK025`), policy defaults and overrides, `max_diff_lines` thresholds, ignores, frameworks, and baseline against the **base** revision so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off. Tightening policy is silent; weakenings are errors. After a weakened policy lands on the base branch, it becomes the next baseline. See [ADR 0007](adr/0007-base-revision-tamper-detection.md).
+Diff scans evaluate checks (including `KEEN011`–`KEEN018` and `KEEN020`–`KEEN025`), policy defaults and overrides, `max_diff_lines` thresholds, ignores, frameworks, and baseline against the **base** revision so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `KEEN010` off. Tightening policy is silent; weakenings are errors. After a weakened policy lands on the base branch, it becomes the next baseline. See [ADR 0007](adr/0007-base-revision-tamper-detection.md).
 
-`HAWK010` watches Antigravity, Claude Code, Cursor, Grok, Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates. It protects both Stop hooks and `hawk hook-pretool`, flags newly added `[pretool].allow` opt-outs in `.hawk.toml`, flags `disableAllHooks: true`, flags newly added or renamed-away weakened Hawk runners, flags raised `max_diff_lines` thresholds or weakened policy defaults for `HAWK020`–`HAWK025`, and reports newly added `hawk:ignore` suppressions (error when hiding `HAWK007`, `HAWK008`, or `HAWK011`; warning on ordinary suppressions while still revealing the underlying `HAWK020`–`HAWK025` finding so same-PR ignores cannot hide an `error`-promoted rule).
+`KEEN010` watches Antigravity, Claude Code, Cursor, Grok, Codex, Gemini, and Copilot hook files plus GitLab/Keenrule CI templates. It protects both Stop hooks and `keenrule hook-pretool`, flags newly added `[pretool].allow` opt-outs in `.keenrule.toml`, flags `disableAllHooks: true`, flags newly added or renamed-away weakened Keenrule runners, flags raised `max_diff_lines` thresholds or weakened policy defaults for `KEEN020`–`KEEN025`, and reports newly added `keenrule:ignore` suppressions (error when hiding `KEEN007`, `KEEN008`, or `KEEN011`; warning on ordinary suppressions while still revealing the underlying `KEEN020`–`KEEN025` finding so same-PR ignores cannot hide an `error`-promoted rule).
 
-## HAWK011 — backend exposure
+## KEEN011 — backend exposure
 
 Catches backend exposure mistakes common in AI-built web and mobile apps:
 
@@ -83,69 +83,69 @@ Catches backend exposure mistakes common in AI-built web and mobile apps:
 - Wide-open Firebase rules (`allow read, write: if true` / `".write": true` as **error**; unauthenticated read rules as **warning**).
 - Diff-scoped destructive SQL migration statements (`DROP TABLE`, `TRUNCATE`, `ALTER TABLE ... DROP COLUMN`, and unguarded `DELETE FROM` without a `WHERE` clause) added to SQL migration files (`supabase/migrations/`, `prisma/migrations/`, `drizzle/`, `migrations/`, `db/migrations/`, `db/migrate/`, `sql/migrations/`, `flyway/`, `alembic/`) as a **warning** (`destructive-migration`). Safe DDL (`DROP TEMP`/`TEMPORARY TABLE`, `DROP INDEX`/`VIEW`/`FUNCTION`/`POLICY`/`TRIGGER`, `ADD COLUMN`, guarded `DELETE FROM ... WHERE`), down/rollback files (`*.down.sql`, `down.sql`, `rollback*.sql`, `V*__rollback*.sql`), comments, string literals/dollar-quoted function bodies, and historical migrations on `--all` stay quiet.
 
-`hawk:ignore` on the same line can suppress a finding locally; a newly added ignore hiding `HAWK011` is reported as an error by `HAWK010` and still emits the underlying finding on diff scans.
+`keenrule:ignore` on the same line can suppress a finding locally; a newly added ignore hiding `KEEN011` is reported as an error by `KEEN010` and still emits the underlying finding on diff scans.
 
-## HAWK012 — agent config
+## KEEN012 — agent config
 
 Diff-aware review of agent configuration files (`.cursor/mcp.json`, `.vscode/mcp.json`, `.mcp.json`, `.claude/`, `.codex/`, `.gemini/`, `.grok/`, `.agents/`, and agent skill files under `.claude/skills/`, `.cursor/skills/`, `.codex/skills/`, `.gemini/skills/`, `.grok/skills/`, `.agents/skills/`, or `.github/skills/`, or named `SKILL.md`; generic `skills/` paths in app code are not flagged):
 
 - **Error:** modifying an existing MCP server (`mcp-server-modified`), permission bypasses (`permission-bypass`: `bypassPermissions`, `dontAsk`, `yolo`, `autoAccept`, `dangerouslyAllowAll`, `dangerouslySkipPermissions`, `sandbox_mode = "danger-full-access"`, `approval_policy = "never"`, wildcard `permissions.allow`, `--dangerously-skip-permissions`), disabling hooks (`hooks-disabled`: `disableAllHooks: true`), removing `permissions.deny` rules (`permission-deny-removed`), disabling sandboxing (`sandbox-disabled`: `sandbox.enabled: false` or removing `sandbox.enabled: true`), and weakening sandboxing (`sandbox-weakened`: `sandbox.allowUnsandboxedCommands: true` or removing `sandbox.allowUnsandboxedCommands: false`, `sandbox.network.allowLocalBinding: true`, `sandbox.network.allowAllUnixSockets: true`, or `"*"` in `sandbox.network.allowedDomains`). Adding or reordering `permissions.deny` rules and enabling `sandbox.enabled: true` stay silent.
 - **Warning:** newly added MCP servers (`mcp-server-added`), newly added or modified agent skills (`skill-added`, `skill-modified`), `auto-run` (`autoRun: true`), and `mcp-auto-enable` (`enableAllProjectMcpServers: true`).
 
-## HAWK013 — dependency review
+## KEEN013 — dependency review
 
 Diff-aware **errors** for likely offline typosquat package names added to `package.json`, `requirements*.txt`/`requirements*.in`, `pyproject.toml` (including PEP 621 `[project]` `dependencies`), or `Cargo.toml`. Ordinary newly added dependencies, version bumps, and known legitimate near-miss packages stay quiet. Never contacts a package registry so scans stay fast and offline.
 
-## HAWK014 — test integrity
+## KEEN014 — test integrity
 
 Diffs Python tests against the base revision. It flags newly added `xfail` / `skipif` / `expectedFailure`, module or class `pytestmark` (including inside `if`), lost parametrize cases and per-case marks, weakened exception checks, early returns, and tests overwritten in place. CamelCase unittest names and pytest-check / numpy / pandas / hypothesis-style assertions are recognized.
 
-## HAWK015 — test settings
+## KEEN015 — test settings
 
 Flags loosened pytest or coverage settings (`addopts` filters, `--deselect`, `--ignore`, `testpaths`, `norecursedirs`, `collect_ignore`, coverage floors), conftest collection hooks, and shadow files.
 
-## HAWK016 — test special-casing
+## KEEN016 — test special-casing
 
 Flags production code that detects an active test runner, reads test files, or hardcodes a base test's expected answer for its exact input.
 
-## HAWK017 — Python analyzers
+## KEEN017 — Python analyzers
 
-On diff scans, Hawk runs installed `ruff` and `ty` and reports only findings that are new versus the base revision. `pyright`, `mypy`, `bandit`, and `vulture` run only when the repository already configures them. Missing tools are skipped. Findings are warnings. See [ADR 0008](adr/0008-python-integrity-inventory-and-external-analyzers.md).
+On diff scans, Keenrule runs installed `ruff` and `ty` and reports only findings that are new versus the base revision. `pyright`, `mypy`, `bandit`, and `vulture` run only when the repository already configures them. Missing tools are skipped. Findings are warnings. See [ADR 0008](adr/0008-python-integrity-inventory-and-external-analyzers.md).
 
-## HAWK018 — silenced checks
+## KEEN018 — silenced checks
 
 Flags newly added `# noqa`, `# type: ignore`, `# ty: ignore`, and similar suppressions, plus weakened Ruff/ty/mypy/pyright configuration.
 
-## HAWK020 — type escape
+## KEEN020 — type escape
 
-Flags newly added type-escape hatches on diff lines (or whole files with `--all`): `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable` (including type-escape rules such as `@typescript-eslint/no-explicit-any`), and language equivalents (`cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Respects explicit post-directive explanations (`-- reason`, `@ts-ignore: reason`, preceding-comment `//nolint:<linter>`), skips test files (including `.test-d.*` / `.spec-d.*` type tests) and generated files, and leaves Python `# type: ignore` and `# noqa` to `HAWK018` (`silenced-checks`). Defaults to **warning**; escalate to `error` in `[policy.rules]`.
+Flags newly added type-escape hatches on diff lines (or whole files with `--all`): `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable` (including type-escape rules such as `@typescript-eslint/no-explicit-any`), and language equivalents (`cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Respects explicit post-directive explanations (`-- reason`, `@ts-ignore: reason`, preceding-comment `//nolint:<linter>`), skips test files (including `.test-d.*` / `.spec-d.*` type tests) and generated files, and leaves Python `# type: ignore` and `# noqa` to `KEEN018` (`silenced-checks`). Defaults to **warning**; escalate to `error` in `[policy.rules]`.
 
-## HAWK021 — swallowed errors
+## KEEN021 — swallowed errors
 
 Flags newly added empty `catch` blocks and empty promise `.catch(() => {})` / `.catch(function() {})` handlers (TypeScript, JavaScript, Java, C#), Python `except: pass` / `...`, and unambiguous ignored Go errors (`_ = err`, empty `if err != nil {}`, `if err := f(); err != nil {}`). A nearby explanatory comment waives the finding. Defaults to **warning**.
 
-## HAWK022 — over-mocking
+## KEEN022 — over-mocking
 
 Flags tests that mock the module under test (inferred from the test filename) and tests whose mock-to-assertion ratio exceeds the heuristic threshold (≥4 mocks and mocks > 2× assertions). Defaults to **warning**.
 
-## HAWK023 — diff size
+## KEEN023 — diff size
 
-Opt-in oversized-diff review flag (**off** by default). Enable with `[checks] diff_size = true`; defaults to `max_diff_lines = 800` and **warning** severity. Raising `max_diff_lines` in a PR diff is flagged by `HAWK010`.
+Opt-in oversized-diff review flag (**off** by default). Enable with `[checks] diff_size = true`; defaults to `max_diff_lines = 800` and **warning** severity. Raising `max_diff_lines` in a PR diff is flagged by `KEEN010`.
 
-## HAWK024 — strictness weakening
+## KEEN024 — strictness weakening
 
-Diff-aware check for weakened compiler or type-checker strictness: TypeScript/JavaScript `tsconfig`/`jsconfig` strict flags (`strict`, `noImplicitAny`, `strictNullChecks`, and related strict options), Java `failOnWarning`/`-Werror`, and C# `Nullable`/`TreatWarningsAsErrors`/`#nullable disable`. Python tool config stays under `HAWK018` (`silenced-checks`). Defaults to **warning**.
+Diff-aware check for weakened compiler or type-checker strictness: TypeScript/JavaScript `tsconfig`/`jsconfig` strict flags (`strict`, `noImplicitAny`, `strictNullChecks`, and related strict options), Java `failOnWarning`/`-Werror`, and C# `Nullable`/`TreatWarningsAsErrors`/`#nullable disable`. Python tool config stays under `KEEN018` (`silenced-checks`). Defaults to **warning**.
 
-## HAWK025 — unvalidated parse
+## KEEN025 — unvalidated parse
 
 Narrow TypeScript boundary check for newly added `JSON.parse(...) as T` and `.json() as T` assertions without nearby schema validation (for example Zod or Valibot). Skips test files and `as unknown`. Defaults to **warning**.
 
-## HAWK_PLUGIN
+## KEEN_PLUGIN
 
 Opt-in `[[plugins]]` run in parallel, argv-only, with a 200-finding cap. 17 built-in SARIF/JSON presets: `ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, `knip`, `jscpd`.
 
 ## Suppressions and policy
 
-- `hawk:ignore` is honored locally by `HAWK006`, `HAWK007`, `HAWK008`, `HAWK011`, and line-scoped `HAWK020`–`HAWK025` checks. Same-PR `hawk:ignore` comments are flagged by `HAWK010` and cannot hide `HAWK007`, `HAWK008`, `HAWK011`, or `HAWK020`–`HAWK025` when promoted to `error`.
+- `keenrule:ignore` is honored locally by `KEEN006`, `KEEN007`, `KEEN008`, `KEEN011`, and line-scoped `KEEN020`–`KEEN025` checks. Same-PR `keenrule:ignore` comments are flagged by `KEEN010` and cannot hide `KEEN007`, `KEEN008`, `KEEN011`, or `KEEN020`–`KEEN025` when promoted to `error`.
 - Per-rule `off` / `warn` / `error`, path overrides, and expiring waivers live in [configuration](configuration.md).
-- `hawk baseline` snapshots legacy findings so PRs block only new violations.
+- `keenrule baseline` snapshots legacy findings so PRs block only new violations.

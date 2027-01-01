@@ -1,6 +1,6 @@
-# Hawk configuration for the bash-bats example.
+# Keenrule configuration for the bash-bats example.
 # Native Bash/BATS guardrails run out of the box with zero configuration.
-# Uncomment the plugin below to also run ShellCheck alongside Hawk rules:
+# Uncomment the plugin below to also run ShellCheck alongside Keenrule rules:
 #
 # [[plugins]]
 # name = "shellcheck"

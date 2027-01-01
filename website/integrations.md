@@ -1,30 +1,30 @@
 ---
 title: Integrations
-description: Agent hooks, Git pre-commit, GitHub Actions, GitLab CI, MCP, LSP, and issue queues.
+description: Agent hooks, Git pre-commit, GitHub Actions, GitLab CI, MCP, LSP, readiness posture, and issue queues.
 ---
 
 # Integrations
 
-Run `hawk hooks install --target all`, or pick `antigravity`, `claude`, `cursor`, `grok`, `codex`, `gemini`, `copilot`, or `git`. Existing hook files are merged in place. Re-running install is idempotent. Older Hawk entries that invoked plain `hawk check` are upgraded to the enforcing adapters below.
+Run `keenrule hooks install --target all`, or pick `antigravity`, `claude`, `cursor`, `grok`, `codex`, `gemini`, `copilot`, or `git`. Existing hook files are merged in place. Re-running install is idempotent. Older Keenrule entries that invoked plain `keenrule check` are upgraded to the enforcing adapters below.
 
-Stop / AfterAgent adapters print the host continue payload and Hawk fix prompts when findings remain. They fail open if `hawk check` itself cannot run, and they honor each host's loop guard.
+Stop / AfterAgent adapters print the host continue payload and Keenrule fix prompts when findings remain. They fail open if `keenrule check` itself cannot run, and they honor each host's loop guard.
 
-For cross-agent repository guidance in `AGENTS.md`, opt in with `hawk init --agents-md` (or choose it in `hawk init --interactive`, previewing first with `--dry-run`). Hawk merges a delimited `<!-- hawk-guardrail:start -->` block without overwriting existing instructions.
+For cross-agent repository guidance in `AGENTS.md`, opt in with `keenrule init --agents-md` (or choose it in `keenrule init --interactive`, previewing first with `--dry-run`). Keenrule merges a delimited `<!-- keenrule-guardrail:start -->` block without overwriting existing instructions.
 
 ## Agent and Git hooks
 
-- **Antigravity:** `.agents/hooks.json` (`Stop` hook running `hawk hook-antigravity-stop`) + `.agents/rules/hawk.md`. On failure the adapter returns `{"decision":"continue","reason":"..."}`. Currently uses `Stop` hooks only (destructive-command pre-tool guard tracked in Issue #18).
-- **Claude Code:** `.claude/settings.json` (`Stop` hook running `hawk hook-stop --agent claude` + `PreToolUse` hook with matcher `Bash|PowerShell` running `hawk hook-pretool --agent claude`). Stop returns `{"decision":"block","reason":"..."}`; PreToolUse returns `ask` on destructive commands. Pass `--harden-claude` (with `--target claude` or `--target all`) to also idempotently merge baseline `permissions.deny` rules for `.env*`, `**/*.pem`, `**/*.key`, and `**/*.tfstate*` without overwriting existing settings.
-- **Cursor:** `.cursor/hooks.json` (`stop` hook running `hawk hook-stop --agent cursor` + `beforeShellExecution` hook running `hawk hook-pretool --agent cursor`) + `.cursor/rules/hawk.mdc`. Cursor continues only when `stop` prints a non-empty `followup_message`, and `beforeShellExecution` returns `ask` on destructive commands.
-- **Grokbot / Grok CLI:** `.grok/hooks/hawk.json` (`PreToolUse` with matcher `Bash|run_terminal_command` and `failClosed: true` running `hawk hook-pretool --agent grok` + `Stop`) + `.grok/rules/hawk.md`. The Terminal UI loads every `*.md` in `.grok/rules/`; a compatibility copy is also written to `.grok/hawk-agent.md`. Trust the folder with `/hooks-trust` before project hooks run. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate, and `Stop` stdout is ignored, so Hawk denies destructive commands and denies `git commit` / `git push` on `PreToolUse` when the working-tree `hawk check` fails. Agents Window / Grok Build desktop also get a Cursor-style `stop` hook in `.cursor/hooks.json`.
-- **OpenAI Codex:** `.codex/hooks.json` (`Stop` hook running `hawk hook-stop --agent codex` + `PreToolUse` hook with matcher `Bash|shell|exec_command` running `hawk hook-pretool --agent codex`, returning `deny` on destructive commands). Review and trust the hook with `/hooks` before Codex will run it.
-- **Gemini CLI:** `.gemini/settings.json` (`AfterAgent` hook running `hawk hook-stop --agent gemini` + `BeforeTool` hook with matcher `run_shell_command|Shell` running `hawk hook-pretool --agent gemini`, returning `deny` on destructive commands). On failure `AfterAgent` returns `{"decision":"deny","reason":"..."}`. Gemini ignores project hooks until the folder is trusted (`GEMINI_CLI_TRUST_WORKSPACE=true` or the interactive trust prompt).
-- **GitHub Copilot coding agent / CLI:** `.github/hooks/hawk.json` (`sessionStart` installs a checksum-verified Hawk binary when missing; `preToolUse` runs `hawk hook-pretool --agent copilot`, returning `ask` on destructive commands; `agentStop` runs `hawk hook-stop --agent copilot`), Hawk rules appended to `.github/copilot-instructions.md`, and `.github/workflows/copilot-setup-steps.yml` when that file is not already present.
-- **Git:** `.git/hooks/pre-commit` (`hawk check --staged`)
+- **Antigravity:** `.agents/hooks.json` (`Stop` hook running `keenrule hook-antigravity-stop`) + `.agents/rules/keenrule.md`. On failure the adapter returns `{"decision":"continue","reason":"..."}`. Currently uses `Stop` hooks only (destructive-command pre-tool guard tracked in Issue #18).
+- **Claude Code:** `.claude/settings.json` (`Stop` hook running `keenrule hook-stop --agent claude` + `PreToolUse` hook with matcher `Bash|PowerShell` running `keenrule hook-pretool --agent claude`). Stop returns `{"decision":"block","reason":"..."}`; PreToolUse returns `ask` on destructive commands. Pass `--harden-claude` (with `--target claude` or `--target all`) to also idempotently merge baseline `permissions.deny` rules for `.env*`, `**/*.pem`, `**/*.key`, and `**/*.tfstate*` without overwriting existing settings.
+- **Cursor:** `.cursor/hooks.json` (`stop` hook running `keenrule hook-stop --agent cursor` + `beforeShellExecution` hook running `keenrule hook-pretool --agent cursor`) + `.cursor/rules/keenrule.mdc`. Cursor continues only when `stop` prints a non-empty `followup_message`, and `beforeShellExecution` returns `ask` on destructive commands.
+- **Grokbot / Grok CLI:** `.grok/hooks/keenrule.json` (`PreToolUse` with matcher `Bash|run_terminal_command` and `failClosed: true` running `keenrule hook-pretool --agent grok` + `Stop`) + `.grok/rules/keenrule.md`. The Terminal UI loads every `*.md` in `.grok/rules/`; a compatibility copy is also written to `.grok/keenrule-agent.md`. Trust the folder with `/hooks-trust` before project hooks run. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate, and `Stop` stdout is ignored, so Keenrule denies destructive commands and denies `git commit` / `git push` on `PreToolUse` when the working-tree `keenrule check` fails. Agents Window / Grok Build desktop also get a Cursor-style `stop` hook in `.cursor/hooks.json`.
+- **OpenAI Codex:** `.codex/hooks.json` (`Stop` hook running `keenrule hook-stop --agent codex` + `PreToolUse` hook with matcher `Bash|shell|exec_command` running `keenrule hook-pretool --agent codex`, returning `deny` on destructive commands). Review and trust the hook with `/hooks` before Codex will run it.
+- **Gemini CLI:** `.gemini/settings.json` (`AfterAgent` hook running `keenrule hook-stop --agent gemini` + `BeforeTool` hook with matcher `run_shell_command|Shell` running `keenrule hook-pretool --agent gemini`, returning `deny` on destructive commands). On failure `AfterAgent` returns `{"decision":"deny","reason":"..."}`. Gemini ignores project hooks until the folder is trusted (`GEMINI_CLI_TRUST_WORKSPACE=true` or the interactive trust prompt).
+- **GitHub Copilot coding agent / CLI:** `.github/hooks/keenrule.json` (`sessionStart` installs a checksum-verified Keenrule binary when missing; `preToolUse` runs `keenrule hook-pretool --agent copilot`, returning `ask` on destructive commands; `agentStop` runs `keenrule hook-stop --agent copilot`), Keenrule rules appended to `.github/copilot-instructions.md`, and `.github/workflows/copilot-setup-steps.yml` when that file is not already present.
+- **Git:** `.git/hooks/pre-commit` (`keenrule check --staged`)
 
 ## Destructive-command pre-tool guard
 
-`hawk hook-pretool --agent <host>` intercepts dangerous shell commands before execution. Because host hook protocols differ on whether `ask` is enforced or silently ignored, Hawk splits the 6 supported hosts explicitly:
+`keenrule hook-pretool --agent <host>` intercepts dangerous shell commands before execution. Because host hook protocols differ on whether `ask` is enforced or silently ignored, Keenrule splits the 6 supported hosts explicitly:
 
 | Decision | Hosts & hook wiring |
 | --- | --- |
@@ -33,7 +33,7 @@ For cross-agent repository guidance in `AGENTS.md`, opt in with `hawk init --age
 
 Hosts whose hook contract only guarantees `deny` never emit `ask`, so an unrecognized decision cannot fail open. **Antigravity** currently uses `Stop` hooks only (destructive-command guard tracked in Issue #18).
 
-Caught destructive commands (and their `.hawk.toml` `[pretool]` rule IDs):
+Caught destructive commands (and their `.keenrule.toml` `[pretool]` rule IDs):
 
 - `recursive-delete`: recursive deletes escaping the project root (`rm -rf /`, `rm -rf ~`, `rm -rf ..`, absolute paths outside the workspace, and PowerShell `Remove-Item -Recurse` targeting root, home, or parent paths)
 - `git-reset-hard`: `git reset --hard`
@@ -50,7 +50,7 @@ Caught destructive commands (and their `.hawk.toml` `[pretool]` rule IDs):
 - `kubectl-delete-namespace`: `kubectl delete namespace|namespaces|ns <name>` and `kubectl delete ns/<name>` / `namespace/<name>` (excluding `--dry-run=client|server` and `--help`)
 - `kubectl-delete-all`: `kubectl delete ... --all` (safe single-resource deletes such as `kubectl delete pod my-pod`, `--dry-run=client|server`, and `--help` stay allowed)
 
-Teams that routinely use specific commands (for example, lease-checked force pushes or local Supabase resets) can opt out individual rule IDs in `.hawk.toml`:
+Teams that routinely use specific commands (for example, lease-checked force pushes or local Supabase resets) can opt out individual rule IDs in `.keenrule.toml`:
 
 ```toml
 [pretool]
@@ -59,61 +59,61 @@ allow = ["git-force-with-lease", "supabase-db-reset"]
 
 All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-force-push`, `git-force-with-lease`, `schema-reset`, `schema-push`, `supabase-db-reset`, `supabase-db-push`, `drop-database`, `terraform-destroy`, `terraform-auto-approve`, `kubectl-delete-namespace`, `kubectl-delete-all` (plus `"all"`). Matching is case-insensitive, and allowing one rule still checks any remaining commands in a shell chain.
 
-`hawk hook-pretool` is a pattern-matching guardrail, not a sandbox: obfuscated commands can still run, and hosts without a blocking pre-tool hook are unprotected. Removing `hawk hook-pretool` from watched hook files or adding new `[pretool].allow` entries in PR diffs is flagged by `HAWK010`.
+`keenrule hook-pretool` is a pattern-matching guardrail, not a sandbox: obfuscated commands can still run, and hosts without a blocking pre-tool hook are unprotected. Removing `keenrule hook-pretool` from watched hook files or adding new `[pretool].allow` entries in PR diffs is flagged by `KEEN010`.
 
 ## GitHub Actions
 
 ```yaml
-- name: Run Hawk PR Guardrails
-  uses: michaelbrewer/hawk@4f814b4ff05449afaae20ad5ba3d88c1d630c70e # v0.5.0
+- name: Run Keenrule PR Guardrails
+  uses: michaelbrewer/keenrule@<40-char-v0.6.0-commit-sha> # v0.6.0
   with:
     upload-sarif: true
 ```
 
-The Action runs `hawk check --base <pr-base>`, which enforces `HAWK010`. Pin third-party actions to a 40-character SHA.
+The Action runs `keenrule check --base <pr-base>`, which enforces `KEEN010`. Pin third-party actions to a 40-character SHA.
 
 ## GitLab CI
 
-Copy [`templates/hawk.gitlab-ci.yml`](https://github.com/michaelbrewer/hawk/blob/main/templates/hawk.gitlab-ci.yml) into your pipeline, or include it remotely:
+Copy [`templates/keenrule.gitlab-ci.yml`](https://github.com/michaelbrewer/keenrule/blob/main/templates/keenrule.gitlab-ci.yml) into your pipeline, or include it remotely:
 
 ```yaml
 include:
-  - remote: https://raw.githubusercontent.com/michaelbrewer/hawk/main/templates/hawk.gitlab-ci.yml
+  - remote: https://raw.githubusercontent.com/michaelbrewer/keenrule/main/templates/keenrule.gitlab-ci.yml
 ```
 
-The same job is packaged as a GitLab CI/CD component in [`templates/hawk.yml`](https://github.com/michaelbrewer/hawk/blob/main/templates/hawk.yml). Use the remote include from this GitHub repository until the component is published to a GitLab instance.
+The same job is packaged as a GitLab CI/CD component in [`templates/keenrule.yml`](https://github.com/michaelbrewer/keenrule/blob/main/templates/keenrule.yml). Use the remote include from this GitHub repository until the component is published to a GitLab instance.
 
 ## MCP and LSP
 
 ```bash
-hawk mcp
-hawk lsp
+keenrule mcp
+keenrule lsp
 ```
 
-`hawk mcp` is a read-only newline-delimited JSON-RPC 2.0 stdio server exposing `hawk_check`, `hawk_languages`, and `hawk_review_prompt` (which generates a cross-model review prompt with diff metadata, findings, and unjudged blind spots). Baselining stays a human CLI action. Workspace plugins stay disabled unless `HAWK_TRUST_PLUGINS=1`.
+`keenrule mcp` is a read-only newline-delimited JSON-RPC 2.0 stdio server exposing `keenrule_check`, `keenrule_languages`, and `keenrule_review_prompt` (which generates a cross-model review prompt with diff metadata, findings, and unjudged blind spots). Baselining stays a human CLI action. Workspace plugins stay disabled unless `KEENRULE_TRUST_PLUGINS=1`.
 
-`hawk lsp` publishes diagnostics on open/change/save and offers `WorkspaceEdit` quick-fixes. Editor setup lives in [`editors/vscode/`](https://github.com/michaelbrewer/hawk/blob/main/editors/vscode/README.md).
+`keenrule lsp` publishes diagnostics on open/change/save and offers `WorkspaceEdit` quick-fixes. Editor setup lives in [`editors/vscode/`](https://github.com/michaelbrewer/keenrule/blob/main/editors/vscode/README.md).
 
 ## Repository readiness
 
 ```bash
-hawk readiness
-hawk readiness --format json
-hawk readiness --min-tier 2
+keenrule readiness
+keenrule readiness --format json
+keenrule readiness --min-tier 2
 ```
 
-`hawk readiness` runs offline and assesses static local repository posture for safe AI coding agent workflows across 6 pillars (`agent-containment`, `secret-state-hygiene`, `verification-loop`, `ci-gate-integrity`, `reproducibility`, and stack-conditional `operational-signals`), grading repositories into concrete prerequisite tiers (**Tier 0** through **Tier 3**).
+`keenrule readiness` runs offline and assesses static local repository posture for safe AI coding agent workflows across 6 pillars (`agent-containment`, `secret-state-hygiene`, `verification-loop`, `ci-gate-integrity`, `reproducibility`, and stack-conditional `operational-signals`), grading repositories into concrete prerequisite tiers (**Tier 0** through **Tier 3**).
 
-- **Strictly non-blocking by default:** exits `0` unless you pass `--min-tier <0..3>` as an explicit onboarding gate, and never runs inside `hawk check`, `hawk hook-stop`, or `hawk hook-pretool`.
+- **Strictly non-blocking by default:** exits `0` unless you pass `--min-tier <0..3>` as an explicit onboarding gate, and never runs inside `keenrule check`, `keenrule hook-stop`, or `keenrule hook-pretool`.
 - **Honest local boundary:** emits a sibling versioned `ReadinessReport` JSON schema (`schema_version: "1.0"`, leaving `CheckReport` unchanged) and explicitly lists controls that cannot be verified locally (SCM branch protection / required reviewers, developer `~/.claude/settings.json`, live cloud / AWS Well-Architected posture, and DB backups / rollback alarms).
 
 ## Issue queues
 
 ```bash
-hawk issues --max 5
-hawk issues --format json
-hawk issues --provider github --create
-hawk issues --provider linear --team <TEAM_ID> --create
+keenrule issues --max 5
+keenrule issues --format json
+keenrule issues --provider github --create
+keenrule issues --provider linear --team <TEAM_ID> --create
 ```
 
-Drafts are deduplicated with `<!-- hawk-issue-key: ... -->`. GitHub uses the `gh` CLI. Linear uses `LINEAR_API_KEY`.
+Drafts are deduplicated with `<!-- keenrule-issue-key: ... -->`. GitHub uses the `gh` CLI. Linear uses `LINEAR_API_KEY`.

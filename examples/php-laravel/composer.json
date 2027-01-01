@@ -1,6 +1,6 @@
 {
   "name": "acme/php-laravel-example",
-  "description": "Minimal Laravel + PHPUnit example for Hawk guardrails",
+  "description": "Minimal Laravel + PHPUnit example for Keenrule guardrails",
   "type": "project",
   "require": {
     "php": "^8.3",

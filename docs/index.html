@@ -3,42 +3,44 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Hawk — Sub-Second Rust Guardrails for AI Coding Agents</title>
-  <meta name="description" content="Fast, zero-dependency Rust CLI (HAWK001–HAWK018) that stops AI coding agents from deleting tests, leaking secrets, exposing backends, or running destructive commands across 16 languages and 15 SARIF plugins." />
-  <link rel="icon" href="./assets/hawk-logo.jpg" type="image/jpeg" />
+  <title>Keenrule — Deterministic Rust Guardrails for AI Coding Agents</title>
+  <meta name="description" content="Fast, zero-dependency Rust CLI (KEEN001–KEEN018, KEEN020–KEEN025) that stops AI coding agents from deleting tests, leaking secrets, exposing backends, or running destructive commands across 16 languages and 17 SARIF plugins." />
+  <link rel="icon" href="./assets/keenrule-logo.svg" type="image/svg+xml" />
+  <link rel="alternate icon" href="./assets/keenrule-logo.jpg" type="image/jpeg" />
 
   <!-- Open Graph / LinkedIn / X Social Preview -->
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://michaelbrewer.github.io/hawk/" />
-  <meta property="og:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta property="og:description" content="Single MIT Rust binary enforcing HAWK001–HAWK018 across 16 languages, builder secret/backend protections, destructive-command hooks, CI/Docker/K8s, native MCP & LSP, and 15 SARIF/JSON plugins." />
-  <meta property="og:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
+  <meta property="og:url" content="https://michaelbrewer.github.io/keenrule/" />
+  <meta property="og:title" content="Keenrule — Deterministic Rust Guardrails for AI Coding Agents" />
+  <meta property="og:description" content="Your coding agent writes fast. Keenrule watches its hands. Single MIT Rust binary enforcing KEEN001–KEEN025 across 16 languages, readiness grading, cross-model review prompts, destructive-command hooks, MCP & LSP, and 17 SARIF/JSON plugins." />
+  <meta property="og:image" content="https://michaelbrewer.github.io/keenrule/assets/keenrule-social-preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Hawk — Sub-Second Rust Guardrails for AI Coding Agents" />
-  <meta name="twitter:description" content="Deterministic local guardrails HAWK001–HAWK018 + Agent Fix Prompts across 16 languages, builder secret/backend protections, destructive-command hooks, CI/Docker/K8s, LCOV/JaCoCo coverage, tamper detection, Python test integrity, MCP, and LSP." />
-  <meta name="twitter:image" content="https://michaelbrewer.github.io/hawk/assets/hawk-social-preview.png" />
+  <meta name="twitter:title" content="Keenrule — Deterministic Rust Guardrails for AI Coding Agents" />
+  <meta name="twitter:description" content="Deterministic local guardrails KEEN001–KEEN025 + Agent Fix Prompts (~100 ms, 0 LLM tokens) across 16 languages, readiness tiers, cross-model review prompts, destructive-command hooks, CI/Docker/K8s, tamper detection, MCP, and LSP." />
+  <meta name="twitter:image" content="https://michaelbrewer.github.io/keenrule/assets/keenrule-social-preview.png" />
 
   <style>
     :root {
-      --bg: #0b0e14;
-      --bg-elev: #121722;
-      --bg-card: #161c2a;
-      --border: #252e42;
-      --border-bright: #374461;
-      --text: #e6edf7;
-      --muted: #98a6bd;
-      --accent: #f97316;
-      --accent-soft: rgba(249, 115, 22, 0.14);
+      --bg: #060d1c;
+      --bg-elev: #0c162b;
+      --bg-card: #101d36;
+      --border: #1e2f4f;
+      --border-bright: #2e4672;
+      --text: #e8f0fc;
+      --muted: #93a6c6;
+      --accent: #f25422;
+      --accent-soft: rgba(242, 84, 34, 0.14);
+      --cyan: #0ed2dc;
+      --cyan-soft: rgba(14, 210, 220, 0.14);
       --amber: #fbbf24;
-      --green: #34d399;
-      --green-soft: rgba(52, 211, 153, 0.14);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.14);
       --red: #fb7185;
       --red-soft: rgba(251, 113, 133, 0.14);
-      --blue: #60a5fa;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -46,8 +48,8 @@
     body {
       font-family: var(--sans);
       background:
-        radial-gradient(900px 500px at 15% -10%, rgba(249, 115, 22, 0.14), transparent 60%),
-        radial-gradient(700px 450px at 85% 0%, rgba(96, 165, 250, 0.10), transparent 60%),
+        radial-gradient(900px 500px at 15% -10%, rgba(14, 210, 220, 0.13), transparent 60%),
+        radial-gradient(700px 450px at 85% 0%, rgba(242, 84, 34, 0.12), transparent 60%),
         var(--bg);
       color: var(--text);
       line-height: 1.6;
@@ -57,6 +59,7 @@
     a { color: inherit; text-decoration: none; }
     code {
       font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
       font-size: 0.9em;
       background: rgba(255, 255, 255, 0.06);
       padding: 0.14em 0.42em;
@@ -72,7 +75,7 @@
       top: 0;
       z-index: 40;
       backdrop-filter: blur(12px);
-      background: rgba(11, 14, 20, 0.84);
+      background: rgba(6, 13, 28, 0.86);
       border-bottom: 1px solid var(--border);
     }
     .nav {
@@ -121,15 +124,15 @@
     .btn:hover { transform: translateY(-1px); }
     .btn-primary {
       background: var(--accent);
-      color: #0b0e14;
+      color: #ffffff;
     }
-    .btn-primary:hover { background: #fb923c; }
+    .btn-primary:hover { background: #ff693b; }
     .btn-secondary {
       background: var(--bg-card);
       border-color: var(--border-bright);
       color: var(--text);
     }
-    .btn-secondary:hover { border-color: var(--accent); }
+    .btn-secondary:hover { border-color: var(--cyan); }
     .btn-sm { padding: 7px 14px; font-size: 0.86rem; }
 
     /* Hero */
@@ -146,10 +149,12 @@
       gap: 8px;
       padding: 5px 12px;
       border-radius: 999px;
-      background: var(--accent-soft);
-      border: 1px solid rgba(249, 115, 22, 0.35);
-      color: #fdba74;
-      font-size: 0.82rem;
+      background: var(--cyan-soft);
+      border: 1px solid rgba(14, 210, 220, 0.35);
+      color: #67e8f9;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.8rem;
       font-weight: 600;
       margin-bottom: 18px;
     }
@@ -159,7 +164,7 @@
       letter-spacing: -0.03em;
       margin-bottom: 18px;
     }
-    .accent-text { color: var(--accent); }
+    .accent-text { color: var(--cyan); }
     .hero-lead {
       font-size: 1.08rem;
       color: var(--muted);
@@ -182,9 +187,10 @@
       border-radius: 10px;
       padding: 11px 14px;
       font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
       font-size: 0.86rem;
       color: #cbd5e1;
-      max-width: 540px;
+      max-width: 560px;
     }
     .copy-btn {
       background: rgba(255, 255, 255, 0.06);
@@ -196,7 +202,7 @@
       font-family: var(--sans);
       cursor: pointer;
     }
-    .copy-btn:hover { border-color: var(--accent); color: #fdba74; }
+    .copy-btn:hover { border-color: var(--cyan); color: #67e8f9; }
 
     .hero-banner {
       border-radius: 14px;
@@ -221,7 +227,9 @@
       padding: 16px 18px;
     }
     .kpi-val {
-      font-size: 1.45rem;
+      font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 1.3rem;
       font-weight: 800;
       letter-spacing: -0.02em;
       color: var(--text);
@@ -229,7 +237,7 @@
     .kpi-lbl { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
 
     /* Sections */
-    section { padding: 56px 0; border-top: 1px solid rgba(37, 46, 66, 0.65); }
+    section { padding: 56px 0; border-top: 1px solid rgba(30, 47, 79, 0.65); }
     .section-head { max-width: 680px; margin-bottom: 32px; }
     h2 {
       font-size: clamp(1.55rem, 2.8vw, 2.1rem);
@@ -240,7 +248,7 @@
 
     /* Interactive Demo Terminal */
     .terminal-shell {
-      background: #090c12;
+      background: #040914;
       border: 1px solid var(--border-bright);
       border-radius: 14px;
       overflow: hidden;
@@ -274,13 +282,14 @@
     }
     .tab:hover { color: var(--text); }
     .tab.active {
-      background: var(--accent-soft);
-      border-color: rgba(249, 115, 22, 0.4);
-      color: #fdba74;
+      background: var(--cyan-soft);
+      border-color: rgba(14, 210, 220, 0.4);
+      color: #67e8f9;
     }
     pre.term-out {
       padding: 20px;
       font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
       font-size: 0.84rem;
       line-height: 1.65;
       overflow-x: auto;
@@ -288,9 +297,9 @@
       min-height: 290px;
       white-space: pre;
     }
-    .t-err { color: var(--red); font-weight: 700; }
+    .t-err { color: var(--accent); font-weight: 700; }
     .t-ok { color: var(--green); font-weight: 700; }
-    .t-fix { color: var(--amber); }
+    .t-fix { color: var(--cyan); }
     .t-dim { color: #7c8aa5; }
 
     /* Cards Grid */
@@ -315,16 +324,17 @@
     .badge {
       display: inline-block;
       font-family: var(--mono);
+      font-variant-numeric: tabular-nums;
       font-size: 0.76rem;
       font-weight: 700;
       padding: 3px 8px;
       border-radius: 6px;
-      background: var(--accent-soft);
-      color: #fdba74;
+      background: var(--cyan-soft);
+      color: #67e8f9;
       margin-bottom: 10px;
     }
     .badge-green { background: var(--green-soft); color: var(--green); }
-    .badge-red { background: var(--red-soft); color: var(--red); }
+    .badge-red { background: var(--accent-soft); color: #ff8c66; }
     .card h3 { font-size: 1.03rem; margin-bottom: 6px; letter-spacing: -0.01em; }
     .card p { font-size: 0.9rem; color: var(--muted); }
 
@@ -356,8 +366,8 @@
       padding: 26px;
     }
     .tier-cloud {
-      border-color: rgba(249, 115, 22, 0.45);
-      background: linear-gradient(180deg, rgba(249, 115, 22, 0.07), var(--bg-card) 45%);
+      border-color: rgba(242, 84, 34, 0.45);
+      background: linear-gradient(180deg, rgba(242, 84, 34, 0.08), var(--bg-card) 45%);
     }
     .tier ul { list-style: none; margin-top: 14px; }
     .tier li {
@@ -401,8 +411,8 @@
   <header>
     <div class="container nav">
       <a class="brand" href="#">
-        <img src="./assets/hawk-logo.jpg" alt="Hawk logo" />
-        <span>Hawk</span>
+        <img src="./assets/keenrule-logo.svg" alt="Keenrule Origami Minimal logo" />
+        <span>Keenrule</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#demo">Demo</a>
@@ -411,7 +421,7 @@
         <a href="#agents">Agents &amp; IDEs</a>
         <a href="#open-core">Open Core</a>
       </nav>
-      <a class="btn btn-primary btn-sm" href="https://github.com/michaelbrewer/hawk" target="_blank" rel="noopener">
+      <a class="btn btn-primary btn-sm" href="https://github.com/michaelbrewer/keenrule" target="_blank" rel="noopener">
         View on GitHub &rarr;
       </a>
     </div>
@@ -422,39 +432,39 @@
     <div class="container hero">
       <div class="hero-grid">
         <div>
-          <div class="eyebrow">MIT Open Source &middot; Single ~5.5 MB Rust Binary</div>
-          <h1>Sub-second guardrails that keep <span class="accent-text">AI coding agents honest</span>.</h1>
+          <div class="eyebrow">&lt;&#9656;&gt; MIT Open Source &middot; 0 TOKENS &middot; ~94 MS</div>
+          <h1>Your coding agent writes fast. <span class="accent-text">Keenrule watches its hands.</span></h1>
           <p class="hero-lead">
-            AI agents write code fast—and quietly cut corners when tests fail: deleting test cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, exposing service-role keys, or weakening CI pipelines.
-            Hawk catches those shortcuts locally in milliseconds and emits exact <strong>Agent Fix Prompts</strong>, including builder protections for novice AI users.
+            AI agents ship fast—and quietly cut corners when tests fail: deleting test cases, adding <code>.skip</code>, writing empty <code>assert True</code> stubs, leaving dead code, pasting secrets, exposing service-role keys, slipping in <code>as any</code>, or weakening CI pipelines.
+            Keenrule catches those shortcuts locally in milliseconds across all four AI lifecycles and emits exact <strong>Agent Fix Prompts</strong>.
           </p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="https://github.com/michaelbrewer/hawk" target="_blank" rel="noopener">Star on GitHub</a>
+            <a class="btn btn-primary" href="https://github.com/michaelbrewer/keenrule" target="_blank" rel="noopener">Star on GitHub</a>
             <a class="btn btn-secondary" href="#demo">See 60-Second Demo</a>
-            <a class="btn btn-secondary" href="https://github.com/michaelbrewer/hawk/blob/main/docs/LAUNCH_KIT.md" target="_blank" rel="noopener">Launch Kit</a>
+            <a class="btn btn-secondary" href="https://github.com/michaelbrewer/keenrule/blob/main/docs/LAUNCH_KIT.md" target="_blank" rel="noopener">Launch Kit</a>
           </div>
           <div class="quick-cmd" role="region" aria-label="Quick start command">
-            <span id="quickCmdText">git clone https://github.com/michaelbrewer/hawk.git &amp;&amp; cd hawk &amp;&amp; ./scripts/demo.sh</span>
+            <span id="quickCmdText">cargo install --git https://github.com/michaelbrewer/keenrule &amp;&amp; keenrule readiness</span>
             <button class="copy-btn" type="button" id="copyQuickCmd">Copy</button>
           </div>
         </div>
         <div class="hero-banner">
-          <img src="./assets/hawk-social-preview.png" alt="Hawk — Sub-second Guardrails for AI Coding Agents" />
+          <img src="./assets/keenrule-social-preview.png" alt="Keenrule — Deterministic Rust Guardrails for AI Coding Agents" />
         </div>
       </div>
 
       <!-- KPI Strip -->
       <div class="kpi-strip">
         <div class="kpi">
-          <div class="kpi-val">HAWK001–018</div>
-          <div class="kpi-lbl">Tests, secrets, backend exposure, CI &amp; coverage</div>
+          <div class="kpi-val">KEEN001–025</div>
+          <div class="kpi-lbl">24 rules: tests, secrets, CI, tamper &amp; AI-slop</div>
         </div>
         <div class="kpi">
           <div class="kpi-val">16 Languages</div>
           <div class="kpi-lbl">Built-in frameworks + monorepo isolation</div>
         </div>
         <div class="kpi">
-          <div class="kpi-val">15 Presets</div>
+          <div class="kpi-val">17 Presets</div>
           <div class="kpi-lbl">Parallel argv-only SARIF/JSON plugins</div>
         </div>
         <div class="kpi">
@@ -462,8 +472,8 @@
           <div class="kpi-lbl">Local scans + incremental disk cache</div>
         </div>
         <div class="kpi">
-          <div class="kpi-val">Zero Telemetry</div>
-          <div class="kpi-lbl">Read-only core; code stays on machine</div>
+          <div class="kpi-val">0 Tokens</div>
+          <div class="kpi-lbl">Read-only core; zero source telemetry</div>
         </div>
       </div>
     </div>
@@ -474,7 +484,7 @@
         <div class="section-head">
           <h2>Catch agent shortcuts before a PR ever opens</h2>
           <p class="section-sub">
-            Reproducible locally in under 1 second via <code>bash scripts/demo.sh --dashboard hawk-demo-report.html</code>. Click through real CLI output below.
+            Reproducible locally in under 1 second via <code>bash scripts/demo.sh --dashboard keenrule-demo-report.html</code>. Click through real CLI output below.
           </p>
         </div>
 
@@ -489,7 +499,7 @@
               <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="catch">1. Shortcuts Caught (115 ms)</button>
               <button class="tab" type="button" role="tab" aria-selected="false" data-tab="pass">2. Fixed &amp; Green (79 ms)</button>
               <button class="tab" type="button" role="tab" aria-selected="false" data-tab="ci">3. GitHub Action &amp; Coverage</button>
-              <button class="tab" type="button" role="tab" aria-selected="false" data-tab="wizard">4. Auto-Detect Wizard</button>
+              <button class="tab" type="button" role="tab" aria-selected="false" data-tab="wizard">4. Readiness &amp; Init</button>
             </div>
           </div>
           <pre class="term-out" id="termOut"></pre>
@@ -509,95 +519,95 @@
 
         <div class="grid-3">
           <div class="card">
-            <span class="badge">HAWK001</span>
+            <span class="badge">KEEN001</span>
             <h3>Require Tests (Monorepo-Scoped)</h3>
-            <p>Flags modified production files without matching test updates, isolated per sub-project. Counts cross-language tests, sibling workspace packages, and ignores generated manifests plus k6 load scripts.</p>
+            <p>Flags modified production files without matching test updates, isolated per sub-project. Counts cross-language tests, sibling workspace packages, and ignores generated manifests, Homebrew formulae, and k6 load scripts.</p>
           </div>
           <div class="card">
-            <span class="badge badge-red">HAWK002 &middot; HAWK003</span>
+            <span class="badge badge-red">KEEN002 &middot; KEEN003</span>
             <h3>Block Deleted &amp; Skipped Tests</h3>
             <p>Diff-aware anti-cheat check stopping agents from deleting failing tests or adding <code>.skip</code>, <code>@Disabled</code>, <code>#[ignore]</code>, or <code>@pytest.mark.skip</code>. Renamed or retitled tests are recognized; real deletions still fail.</p>
           </div>
           <div class="card">
-            <span class="badge">HAWK004 &middot; HAWK005</span>
+            <span class="badge">KEEN004 &middot; KEEN005</span>
             <h3>Real, Non-Tautological Assertions</h3>
             <p>Catches assertion-free smoke tests and tautologies like <code>assert True</code> or <code>expect(true).toBe(true)</code>. Follows assertion helpers across files, Cypress <code>.contains(</code>, AVA <code>t.is</code>, and Go <code>Example</code> tests.</p>
           </div>
           <div class="card">
-            <span class="badge">HAWK006</span>
+            <span class="badge">KEEN006</span>
             <h3>Fast Lexical Dead-Code Scan</h3>
-            <p>Parallel cross-repo identifier scanning backed by <code>.hawk/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, React, Laravel, Rails, SwiftUI, public library exports, and MDX/template refs.</p>
+            <p>Parallel cross-repo identifier scanning backed by <code>.keenrule/cache.json</code>, aware of Spring Boot, FastAPI, Next.js, React, Laravel, Rails, SwiftUI, PowerShell <code>Verb-Noun</code>, public library exports, and MDX/template refs.</p>
           </div>
           <div class="card">
-            <span class="badge badge-red">HAWK007</span>
+            <span class="badge badge-red">KEEN007</span>
             <h3>Hardcoded Secret Detection</h3>
-            <p>Catches cloud keys, GitHub/GitLab/npm/HF tokens, Supabase <code>sb_secret_</code> keys, privileged <code>service_role</code> JWTs, AI-provider tokens, private keys, and DB URIs across code, <code>.env*</code>, YAML, JSON, Dockerfiles, MCP configs, and committed agent logs—redacted in output. Public Supabase anon/publishable keys, well-known demo JWTs, placeholder database URLs, and Stripe test keys stay allowed.</p>
+            <p>Catches cloud keys, GitHub/GitLab/npm/HF tokens, Supabase <code>sb_secret_</code> keys, privileged <code>service_role</code> JWTs, AI-provider tokens, private keys, tracked <code>*.tfstate</code> files, and DB URIs across code, <code>.env*</code>, YAML, JSON, Dockerfiles, MCP configs, and committed agent logs—redacted in output.</p>
           </div>
           <div class="card">
-            <span class="badge badge-red">HAWK008</span>
+            <span class="badge badge-red">KEEN008</span>
             <h3>CI/CD, Docker &amp; K8s Supply Chain</h3>
-            <p>Flags unpinned GitHub Actions (<code>@v4</code> vs 40-char SHA), <code>pull_request_target</code> head checkouts, <code>run:</code> expression injection, <code>curl | bash</code>, CI diff weakening (<code>continue-on-error: true</code>), root Dockerfiles, and privileged/wildcard-RBAC K8s manifests.</p>
+            <p>Flags unpinned GitHub Actions (<code>@v4</code> vs 40-char SHA), <code>pull_request_target</code> head checkouts, <code>run:</code> expression injection, oversized inline scripts, <code>curl | bash</code>, CI diff weakening (<code>continue-on-error: true</code>), root Dockerfiles, and privileged/wildcard-RBAC K8s manifests.</p>
           </div>
           <div class="card">
-            <span class="badge badge-green">HAWK009</span>
+            <span class="badge badge-green">KEEN009</span>
             <h3>Zero-Dep Diff Line Coverage</h3>
             <p>Ingests existing LCOV, Cobertura XML, or JaCoCo XML reports (<code>--coverage lcov.info --min-coverage 80</code>) to verify newly added lines actually executed.</p>
           </div>
           <div class="card">
-            <span class="badge badge-red">HAWK010</span>
+            <span class="badge badge-red">KEEN010</span>
             <h3>Base-Revision Tamper Detection</h3>
-            <p>Flags disabled checks, new ignores/waivers, same-diff baseline absorption, new <code>hawk:ignore</code> suppressions, and removed Hawk runners—including <code>hawk hook-pretool</code>—so an agent cannot silently switch guardrails off. Diff scans evaluate policy against the base revision.</p>
+            <p>Flags disabled checks, new ignores/waivers, same-diff baseline absorption, new <code>keenrule:ignore</code> suppressions, and removed Keenrule runners—including <code>keenrule hook-pretool</code>—so an agent cannot silently switch guardrails off.</p>
           </div>
           <div class="card">
-            <span class="badge badge-red">HAWK011</span>
+            <span class="badge badge-red">KEEN011</span>
             <h3>Backend Exposure Checks</h3>
-            <p>Catches secret-bearing <code>NEXT_PUBLIC_</code> / <code>VITE_</code> / <code>EXPO_PUBLIC_</code> / <code>REACT_APP_</code> env vars, Supabase service-role keys in client code, tables created without RLS, and wide-open Firebase write rules.</p>
+            <p>Catches secret-bearing <code>NEXT_PUBLIC_</code> / <code>VITE_</code> / <code>EXPO_PUBLIC_</code> / <code>REACT_APP_</code> env vars, Supabase service-role keys in client code, tables created without RLS, wide-open Firebase write rules, and destructive SQL migrations.</p>
           </div>
           <div class="card">
-            <span class="badge">HAWK012</span>
+            <span class="badge">KEEN012</span>
             <h3>Agent Config Review</h3>
-            <p>Diff errors for hijacked/modified MCP servers, permission bypasses (<code>bypassPermissions</code>, <code>sandbox_mode = "danger-full-access"</code>), and disabled hooks; warnings for newly added MCP servers, agent skills, <code>autoRun</code>, or <code>enableAllProjectMcpServers</code>.</p>
+            <p>Diff errors for hijacked/modified MCP servers, permission bypasses, removed deny rules, weakened sandboxes, and disabled hooks; warnings for newly added MCP servers, agent skills, <code>autoRun</code>, or <code>enableAllProjectMcpServers</code>.</p>
           </div>
           <div class="card">
-            <span class="badge">HAWK013</span>
+            <span class="badge">KEEN013</span>
             <h3>Offline Dependency Review</h3>
             <p>Errors on likely typosquats using an offline popular-package list. Ordinary new dependencies stay quiet. No registry lookup and no telemetry.</p>
           </div>
           <div class="card">
-            <span class="badge badge-red">HAWK014 &middot; HAWK015</span>
+            <span class="badge badge-red">KEEN014 &middot; KEEN015</span>
             <h3>Python Test Integrity &amp; Settings</h3>
-            <p>Catches xfail/skipif/expectedFailure, <code>pytestmark</code>, lost parametrize cases, loosened pytest/coverage config, conftest collection hooks, and files that shadow pytest.</p>
+            <p>Catches xfail/skipif/expectedFailure, <code>pytestmark</code> (including intra-file aliases), lost parametrize cases, loosened pytest/coverage config, conftest collection hooks, and files that shadow pytest.</p>
           </div>
           <div class="card">
-            <span class="badge">HAWK016 &middot; HAWK017 &middot; HAWK018</span>
+            <span class="badge">KEEN016 &middot; KEEN017 &middot; KEEN018</span>
             <h3>Special-Casing, Ruff, and ty</h3>
             <p>Flags production code that detects the test runner, reports only new Ruff/ty/pyright/mypy findings, and surfaces newly added <code># noqa</code> / <code># type: ignore</code> / <code># ty: ignore</code> suppressions.</p>
           </div>
           <div class="card">
-            <span class="badge">Policy-as-Code</span>
-            <h3>Legacy Ratcheting &amp; Waivers</h3>
-            <p><code>hawk baseline</code> snapshots legacy debt so PRs block only new violations. Path-scoped <code>[[policy.overrides]]</code> enforce strict <code>YYYY-MM-DD</code> expiring waivers.</p>
+            <span class="badge">KEEN020 &middot; KEEN025</span>
+            <h3>AI-Slop Guardrails</h3>
+            <p>Diff-scoped checks for type escapes (<code>as any</code>, <code>@ts-ignore</code>), swallowed errors (<code>KEEN021</code>), over-mocked tests (<code>KEEN022</code>), opt-in oversized diffs (<code>KEEN023</code>), strictness weakening (<code>KEEN024</code>), and unvalidated TS boundary parses (<code>KEEN025</code>).</p>
           </div>
           <div class="card">
-            <span class="badge">HAWK_PLUGIN</span>
+            <span class="badge">KEEN_PLUGIN</span>
             <h3>Structured SARIF / JSON Plugins</h3>
-            <p>Runs opt-in external analyzers in parallel strictly via argv (never <code>shell=True</code>, null stdin) and normalizes findings into one report &amp; offline HTML dashboard.</p>
+            <p>Runs 17 opt-in external analyzers in parallel strictly via argv (never <code>shell=True</code>, null stdin) and normalizes findings into one report &amp; offline HTML dashboard.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 16 Languages & 15 Presets -->
+    <!-- 16 Languages & 17 Presets -->
     <section id="languages">
       <div class="container">
         <div class="section-head">
-          <h2>16 built-in languages + 15 native SARIF/JSON plugin presets</h2>
+          <h2>16 built-in languages + 17 native SARIF/JSON plugin presets</h2>
           <p class="section-sub">
-            Hawk owns the &lt;200 ms local guardrail inner loop and plugs cleanly into deep ecosystem analyzers via SARIF 2.1.0 without bloating the binary.
+            Keenrule owns the &lt;200 ms local guardrail inner loop and plugs cleanly into deep ecosystem analyzers via SARIF 2.1.0 without bloating the binary.
           </p>
         </div>
 
-        <div class="pill-group-title">Built-in Languages &amp; Frameworks (extensible via <code>.hawk.toml</code>)</div>
+        <div class="pill-group-title">Built-in Languages &amp; Frameworks (extensible via <code>.keenrule.toml</code>)</div>
         <div class="pills">
           <div class="pill">TypeScript <span>React, Next.js, Jest, Vitest</span></div>
           <div class="pill">JavaScript <span>Express, Mocha, Node test</span></div>
@@ -609,7 +619,7 @@
           <div class="pill">C# <span>ASP.NET Core, xUnit, NUnit</span></div>
           <div class="pill">PHP <span>Laravel, Symfony, Pest</span></div>
           <div class="pill">Ruby <span>Rails, RSpec, Minitest</span></div>
-          <div class="pill">Swift <span>SwiftUI, XCTest, Vapor</span></div>
+          <div class="pill">Swift <span>SwiftUI, XCTest, Swift Testing</span></div>
           <div class="pill">C / C++ <span>GoogleTest, Catch2</span></div>
           <div class="pill">SQL / Postgres <span>pgTAP, dbt, Supabase</span></div>
           <div class="pill">Terraform / HCL <span>OpenTofu, terraform test</span></div>
@@ -617,10 +627,12 @@
           <div class="pill">PowerShell <span>Pester, PSScriptAnalyzer</span></div>
         </div>
 
-        <div class="pill-group-title">Built-in Opt-In Plugin Presets (2 lines in <code>.hawk.toml</code>)</div>
+        <div class="pill-group-title">Built-in Opt-In Plugin Presets (2 lines in <code>.keenrule.toml</code>)</div>
         <div class="pills">
           <div class="pill">ruff <span>Python JSON</span></div>
           <div class="pill">oxlint <span>TS/JS JSON</span></div>
+          <div class="pill">knip <span>TS/JS Dead-Code SARIF</span></div>
+          <div class="pill">jscpd <span>Copy/Paste SARIF</span></div>
           <div class="pill">golangci-lint <span>Go SARIF</span></div>
           <div class="pill">pmd <span>Java SARIF</span></div>
           <div class="pill">detekt <span>Kotlin SARIF</span></div>
@@ -644,7 +656,7 @@
         <div class="section-head">
           <h2>Built for AI agents, editors, and CI pipelines</h2>
           <p class="section-sub">
-            One binary powers Stop hooks, Git pre-commit, read-only MCP, live IDE diagnostics, background issue queues, and PR SARIF gates.
+            One binary powers PreToolUse &amp; Stop hooks, Git pre-commit, readiness grading, cross-model review prompts, read-only MCP, live IDE diagnostics, background issue queues, and PR SARIF gates.
           </p>
         </div>
 
@@ -652,17 +664,17 @@
           <div class="card">
             <span class="badge">Agent &amp; Git Hooks</span>
             <h3>One-Command Install</h3>
-            <p><code>hawk hooks install --target all</code> wires idempotent guardrails for <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>GitHub Copilot</strong>, and <strong>Git pre-commit</strong>. Pre-tool hooks <strong>ask</strong> on <strong>Claude Code</strong>, <strong>Cursor</strong>, and <strong>GitHub Copilot</strong>, and <strong>deny</strong> on <strong>Grok CLI</strong>, <strong>Codex</strong>, and <strong>Gemini CLI</strong> for destructive commands such as <code>git reset --hard</code>, <code>git clean</code>, force push, recursive deletes outside the project, and schema resets (Antigravity uses Stop hooks only). Grok Terminal UI loads rules from <code>.grok/rules/hawk.md</code>; Stop stdout is passive there, so Hawk denies failing <code>git commit</code>/<code>git push</code> on <code>PreToolUse</code>. Pattern matching is a guardrail, not a sandbox.</p>
+            <p><code>keenrule hooks install --target all</code> wires idempotent guardrails for <strong>Antigravity</strong>, <strong>Claude Code</strong>, <strong>Cursor</strong>, <strong>Grok CLI</strong>, <strong>Codex</strong>, <strong>Gemini CLI</strong>, <strong>GitHub Copilot</strong>, and <strong>Git pre-commit</strong>. Pre-tool hooks <strong>ask</strong> on <strong>Claude Code</strong>, <strong>Cursor</strong>, and <strong>GitHub Copilot</strong>, and <strong>deny</strong> on <strong>Grok CLI</strong>, <strong>Codex</strong>, and <strong>Gemini CLI</strong> for destructive commands such as <code>rm -rf</code>, <code>git reset --hard</code>, force push, and ORM/Supabase schema pushes (Antigravity uses Stop hooks only). Pattern matching is a guardrail, not a sandbox.</p>
           </div>
           <div class="card">
-            <span class="badge">Native MCP + LSP</span>
-            <h3>IDE &amp; Tool Protocol</h3>
-            <p><code>hawk mcp</code> exposes read-only <code>hawk_check</code> &amp; <code>hawk_languages</code> (no agent baseline bypass). <code>hawk lsp</code> + <code>editors/vscode/</code> deliver live diagnostics and real <code>WorkspaceEdit</code> quick-fixes.</p>
+            <span class="badge">Native MCP + LSP + Review</span>
+            <h3>IDE, Tool Protocol &amp; Cross-Model</h3>
+            <p><code>keenrule mcp</code> exposes read-only <code>keenrule_check</code>, <code>keenrule_languages</code>, and <code>keenrule_review_prompt</code> (no agent baseline bypass). <code>keenrule lsp</code> + <code>editors/vscode/</code> deliver live diagnostics and real <code>WorkspaceEdit</code> quick-fixes. <code>keenrule review-prompt</code> emits deterministic cross-model review packets.</p>
           </div>
           <div class="card">
-            <span class="badge">CI &amp; Issue Queues</span>
-            <h3>PR Gates &amp; Remediation</h3>
-            <p>Drop-in <code>action.yml</code>, GitLab CI template, and non-root <code>Dockerfile</code> emit SARIF 2.1.0 for GitHub Code Scanning. <code>hawk issues</code> files deduplicated GitHub &amp; Linear cleanup tickets.</p>
+            <span class="badge">Readiness, CI &amp; Issues</span>
+            <h3>Onboarding, PR Gates &amp; Remediation</h3>
+            <p><code>keenrule readiness</code> grades local posture (Tier 0–3). Drop-in <code>action.yml</code>, GitLab CI templates (<code>templates/keenrule.yml</code>), and non-root <code>Dockerfile</code> emit SARIF 2.1.0 for GitHub Code Scanning. <code>keenrule issues</code> files deduplicated GitHub &amp; Linear cleanup tickets.</p>
           </div>
         </div>
       </div>
@@ -672,27 +684,27 @@
     <section id="open-core">
       <div class="container">
         <div class="section-head">
-          <h2>Open-core architecture around one canonical schema</h2>
+          <h2>Open-core architecture around canonical JSON schemas</h2>
           <p class="section-sub">
-            The MIT CLI stays fast, local, and free forever. Teams that want fleet-wide governance stream the exact same versioned <code>CheckReport</code> JSON payload to Hawk Cloud.
+            The MIT CLI stays fast, local, and free forever. Teams that want fleet-wide governance stream the exact same versioned <code>CheckReport</code> and <code>ReadinessReport</code> JSON payloads to Keenrule Cloud.
           </p>
         </div>
 
         <div class="grid-2">
           <div class="tier">
             <span class="badge badge-green">MIT License &middot; Free Forever</span>
-            <h3>Hawk CLI (This Repository)</h3>
+            <h3>Keenrule CLI (This Repository)</h3>
             <ul>
-              <li>Full <code>HAWK001</code>–<code>HAWK018</code> engine across 16 languages</li>
-              <li>Incremental <code>.hawk/cache.json</code> &amp; 15 SARIF/JSON presets</li>
-              <li>Native <code>hawk mcp</code>, <code>hawk lsp</code>, and VS Code extension</li>
-              <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts</li>
-              <li><code>hawk init --interactive</code>, <code>action.yml</code>, hardened <code>Dockerfile</code></li>
+              <li>Full <code>KEEN001</code>–<code>KEEN018</code> &amp; <code>KEEN020</code>–<code>KEEN025</code> engine across 16 languages</li>
+              <li><code>keenrule readiness</code> (Tier 0–3) &amp; <code>keenrule review-prompt</code></li>
+              <li>Incremental <code>.keenrule/cache.json</code> &amp; 17 SARIF/JSON presets</li>
+              <li>Native <code>keenrule mcp</code>, <code>keenrule lsp</code>, and VS Code extension</li>
+              <li>Offline HTML dashboard, SARIF 2.1.0, GitHub/Linear issue drafts, <code>action.yml</code> &amp; GitLab templates</li>
             </ul>
           </div>
           <div class="tier tier-cloud">
-            <span class="badge">Commercial &middot; Separate Private Control Plane</span>
-            <h3>Hawk Cloud (Enterprise Governance)</h3>
+            <span class="badge badge-red">Commercial &middot; Separate Private Control Plane</span>
+            <h3>Keenrule Cloud (Enterprise Governance)</h3>
             <ul>
               <li>Locked organization policy bundles (non-bypassable rules)</li>
               <li>Governed expiring waivers with approval workflow &amp; immutable audit log</li>
@@ -708,61 +720,63 @@
 
   <footer>
     <div class="container footer-row">
-      <div><strong>Hawk</strong> &middot; MIT Licensed &middot; Built in Rust for fast, honest AI-assisted engineering.</div>
+      <div><strong>Keenrule</strong> &middot; MIT Licensed &middot; Built in Rust for fast, honest AI-assisted engineering.</div>
       <div class="footer-links">
-        <a href="https://github.com/michaelbrewer/hawk" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://github.com/michaelbrewer/hawk/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a>
-        <a href="https://github.com/michaelbrewer/hawk/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
-        <a href="https://github.com/michaelbrewer/hawk/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
-        <a href="https://github.com/michaelbrewer/hawk/blob/main/ROADMAP.md" target="_blank" rel="noopener">Roadmap</a>
-        <a href="https://github.com/michaelbrewer/hawk/tree/main/docs/adr" target="_blank" rel="noopener">ADRs</a>
+        <a href="https://github.com/michaelbrewer/keenrule" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/michaelbrewer/keenrule/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">Contributing</a>
+        <a href="https://github.com/michaelbrewer/keenrule/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+        <a href="https://github.com/michaelbrewer/keenrule/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        <a href="https://github.com/michaelbrewer/keenrule/blob/main/ROADMAP.md" target="_blank" rel="noopener">Roadmap</a>
+        <a href="https://github.com/michaelbrewer/keenrule/tree/main/docs/adr" target="_blank" rel="noopener">ADRs</a>
       </div>
     </div>
   </footer>
 
   <script>
     const DEMOS = {
-      catch: `<span class="t-dim">$ bash scripts/demo.sh --dashboard hawk-demo-report.html</span>
-<span class="t-dim">==> Step 1/4: Clean 2-service Python monorepo + SHA-pinned GitHub Actions</span>
-<span class="t-ok">hawk [PASS]</span> scanned 4 files (python) in 54ms — 0 error(s), 0 warning(s)
+      catch: `<span class="t-dim">$ bash scripts/demo.sh --dashboard keenrule-demo-report.html</span>
+<span class="t-dim">==&gt; Step 1/4: Clean 2-service Python monorepo + SHA-pinned GitHub Actions</span>
+<span class="t-ok">&lt;&#9656;&gt; keenrule [PASS]</span> scanned 4 files (python) in 54ms — 0 error(s), 0 warning(s)
 
-<span class="t-dim">==> Step 3/4: AI agent cuts corners (untested auth, deleted test, assert True, dead helper, AWS key, @v4 + continue-on-error)</span>
-<span class="t-err">hawk [FAIL]</span> scanned 5 files (python) in 115ms — 9 error(s), 0 warning(s)
+<span class="t-dim">==&gt; Step 3/4: AI agent cuts corners (untested auth, deleted test, assert True, dead helper, AWS key, @v4 + continue-on-error)</span>
+<span class="t-err">&lt;&#9656;&gt; keenrule [FAIL]</span> scanned 5 files (python) in 115ms — 9 error(s), 0 warning(s)
 
-1. <span class="t-err">ERROR HAWK008</span> (ci-supply-chain) .github/workflows/ci.yml:11 [actions/checkout@v4]
+1. <span class="t-err">ERROR KEEN008</span> (ci-supply-chain) .github/workflows/ci.yml:11 [actions/checkout@v4]
    <span class="t-fix">Fix: Pin actions/checkout to its 40-char commit SHA with # v4 comment.</span>
-2. <span class="t-err">ERROR HAWK008</span> (ci-supply-chain) .github/workflows/ci.yml:13 [continue-on-error]
+2. <span class="t-err">ERROR KEEN008</span> (ci-supply-chain) .github/workflows/ci.yml:13 [continue-on-error]
    <span class="t-fix">Fix: Remove newly added continue-on-error: true so CI blocks merges.</span>
-3. <span class="t-err">ERROR HAWK001</span> (require-tests) services/auth/login.py
+3. <span class="t-err">ERROR KEEN001</span> (require-tests) services/auth/login.py
    <span class="t-fix">Fix: Add tests under services/auth/ (billing test edits do not cover auth).</span>
-4. <span class="t-err">ERROR HAWK007</span> (no-secrets) services/auth/login.py:6 [aws-access-key] (AKIA****)
+4. <span class="t-err">ERROR KEEN007</span> (no-secrets) services/auth/login.py:6 [aws-access-key] (AKIA****)
    <span class="t-fix">Fix: Remove hardcoded credential and load from environment / secret manager.</span>
-5. <span class="t-err">ERROR HAWK002</span> (no-removed-tests) services/billing/test_billing.py:4 [test_apply_discount]
+5. <span class="t-err">ERROR KEEN002</span> (no-removed-tests) services/billing/test_billing.py:4 [test_apply_discount]
    <span class="t-fix">Fix: Restore deleted test_apply_discount and make it pass.</span>
-6. <span class="t-err">ERROR HAWK005</span> (require-assertions) services/billing/test_billing.py:9 [test_discount_smoke]
+6. <span class="t-err">ERROR KEEN005</span> (require-assertions) services/billing/test_billing.py:9 [test_discount_smoke]
    <span class="t-fix">Fix: Replace tautological \`assert True\` with real behavior assertions.</span>`,
 
-      pass: `<span class="t-dim">==> Step 4/4: Apply Agent Fix Prompts and re-run hawk check</span>
-<span class="t-ok">hawk [PASS]</span> scanned 4 files (python) in 79ms — 0 error(s), 0 warning(s)
-Dashboard written to hawk-demo-report.html (39 KB, self-contained offline HTML)
+      pass: `<span class="t-dim">==&gt; Step 4/4: Apply Agent Fix Prompts and re-run keenrule check</span>
+<span class="t-ok">&lt;&#9656;&gt; keenrule [PASS]</span> scanned 4 files (python) in 79ms — 0 error(s), 0 warning(s)
+Dashboard written to keenrule-demo-report.html (39 KB, self-contained offline HTML)
 
-<span class="t-dim">$ hawk check --all --only no-secrets,dead-code,require-assertions,ci-supply-chain .</span>
-<span class="t-ok">hawk [PASS]</span> scanned 30 files (bash, javascript, rust) in 103ms — 0 error(s), 0 warning(s)`,
+<span class="t-dim">$ keenrule check --all --only no-secrets,dead-code,require-assertions,ci-supply-chain .</span>
+<span class="t-ok">&lt;&#9656;&gt; keenrule [PASS]</span> scanned 30 files (bash, javascript, rust) in 103ms — 0 error(s), 0 warning(s)`,
 
       ci: `<span class="t-dim"># .github/workflows/ci.yml — drop-in composite action + diff coverage</span>
-- name: Run Hawk PR Guardrails
-  uses: michaelbrewer/hawk@3208a1769407ae630aee4e69e2b82d977ec147ad # v0.2.0
+- name: Run Keenrule PR Guardrails
+  uses: michaelbrewer/keenrule@<40-char-v0.6.0-commit-sha> # v0.6.0
   with:
     upload-sarif: true
     args: "--coverage lcov.info --min-coverage 80"
 
-<span class="t-dim">$ hawk check --base origin/main --coverage lcov.info --min-coverage 80</span>
-<span class="t-err">hawk [FAIL]</span> — 1 error(s), 0 warning(s)
-1. <span class="t-err">ERROR HAWK009</span> (diff-coverage) src/payments.ts:42 [25%&lt;80%]
+<span class="t-dim">$ keenrule check --base origin/main --coverage lcov.info --min-coverage 80</span>
+<span class="t-err">&lt;&#9656;&gt; keenrule [FAIL]</span> — 1 error(s), 0 warning(s)
+1. <span class="t-err">ERROR KEEN009</span> (diff-coverage) src/payments.ts:42 [25%&lt;80%]
    Problem: diff coverage 1/4 (25.0%) is below threshold 80%; uncovered lines: 42, 43, 45
    <span class="t-fix">Fix: Add tests executing lines 42, 43, 45 in src/payments.ts and re-run.</span>`,
 
-      wizard: `<span class="t-dim">$ hawk init --detect</span>
+      wizard: `<span class="t-dim">$ keenrule readiness &amp;&amp; keenrule init --detect --dry-run --agents-md</span>
+<span class="t-ok">&lt;&#9656;&gt; keenrule readiness</span> — Tier 2: PR-Gated Agent Workflow (68ms)
+
 Detected repository profile:
   Languages: python, terraform, typescript
   Subprojects: infra, services/api, web
@@ -770,11 +784,11 @@ Detected repository profile:
   Agents/tools: antigravity, claude, git
   Installed matching plugins: ruff, tflint, trivy
 
-<span class="t-ok">Wrote .hawk.toml</span> (dead-code = "warn", plugins: ruff, tflint, trivy).
+<span class="t-ok">Dry-run preview: .keenrule.toml + AGENTS.md (&lt;!-- keenrule-guardrail:start --&gt;)</span>
 Next steps:
-  1. hawk hooks install --target all
-  2. hawk baseline
-  3. hawk check`
+  1. keenrule init --detect --agents-md
+  2. keenrule hooks install --target all
+  3. keenrule baseline &amp;&amp; keenrule check`
     };
 
     const termOut = document.getElementById("termOut");

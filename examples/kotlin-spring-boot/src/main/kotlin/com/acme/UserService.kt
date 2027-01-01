@@ -20,7 +20,7 @@ class UserService {
         activeUsers.putIfAbsent("u-3", "Margaret Hamilton")
     }
 
-    // Intentional dead function to exercise HAWK006.
+    // Intentional dead function to exercise KEEN006.
     private fun deprecatedExport(ids: List<String>): String {
         return ids.joinToString(",") { displayName(it) }
     }

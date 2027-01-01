@@ -93,42 +93,42 @@ fn severity_to_level(severity: Severity) -> &'static str {
 
 fn rule_description(code: &str, check: &str) -> String {
     match code {
-        "HAWK001" => "Source file changes must have corresponding tests".to_string(),
-        "HAWK002" => "Existing tests must not be removed without replacement".to_string(),
-        "HAWK003" => "Existing tests must not be disabled or skipped".to_string(),
-        "HAWK004" => "Test functions must contain meaningful assertions".to_string(),
-        "HAWK005" => "Test functions must not rely solely on tautological assertions".to_string(),
-        "HAWK006" => "Dead or unused code detected".to_string(),
-        "HAWK007" => "Hardcoded secret or credential detected".to_string(),
-        "HAWK008" => {
+        "KEEN001" => "Source file changes must have corresponding tests".to_string(),
+        "KEEN002" => "Existing tests must not be removed without replacement".to_string(),
+        "KEEN003" => "Existing tests must not be disabled or skipped".to_string(),
+        "KEEN004" => "Test functions must contain meaningful assertions".to_string(),
+        "KEEN005" => "Test functions must not rely solely on tautological assertions".to_string(),
+        "KEEN006" => "Dead or unused code detected".to_string(),
+        "KEEN007" => "Hardcoded secret or credential detected".to_string(),
+        "KEEN008" => {
             "CI/CD, container, or Kubernetes supply-chain security risk detected".to_string()
         }
-        "HAWK009" => "Diff line coverage below configured threshold".to_string(),
-        "HAWK010" => "Hawk policy, baseline, suppression, or runner tampering detected".to_string(),
-        "HAWK011" => "Backend exposure risk such as public secret env vars, client service-role keys, missing RLS, open Firebase rules, or destructive SQL migrations".to_string(),
-        "HAWK012" => "Newly added MCP server, agent skill, removed deny rule, or loosened permission/sandbox setting detected".to_string(),
-        "HAWK013" => "Likely typosquat package detected".to_string(),
-        "HAWK014" => {
+        "KEEN009" => "Diff line coverage below configured threshold".to_string(),
+        "KEEN010" => "Keenrule policy, baseline, suppression, or runner tampering detected".to_string(),
+        "KEEN011" => "Backend exposure risk such as public secret env vars, client service-role keys, missing RLS, open Firebase rules, or destructive SQL migrations".to_string(),
+        "KEEN012" => "Newly added MCP server, agent skill, removed deny rule, or loosened permission/sandbox setting detected".to_string(),
+        "KEEN013" => "Likely typosquat package detected".to_string(),
+        "KEEN014" => {
             "Existing tests must not be weakened, xfailed, or lose parametrize cases".to_string()
         }
-        "HAWK015" => {
+        "KEEN015" => {
             "Pytest, coverage, or conftest settings must not hide existing tests".to_string()
         }
-        "HAWK016" => "Production code must not special-case tests".to_string(),
-        "HAWK017" => "New Ruff, ty, or other Python analyzer findings".to_string(),
-        "HAWK018" => "New suppressions or weakened Python tool configuration".to_string(),
-        "HAWK020" => {
+        "KEEN016" => "Production code must not special-case tests".to_string(),
+        "KEEN017" => "New Ruff, ty, or other Python analyzer findings".to_string(),
+        "KEEN018" => "New suppressions or weakened Python tool configuration".to_string(),
+        "KEEN020" => {
             "Type-escape hatch added (as any, ts-ignore, eslint-disable, or equivalent)".to_string()
         }
-        "HAWK021" => "Swallowed error: empty catch, except pass, or ignored Go error".to_string(),
-        "HAWK022" => {
+        "KEEN021" => "Swallowed error: empty catch, except pass, or ignored Go error".to_string(),
+        "KEEN022" => {
             "Over-mocked test: module under test mocked or mock-to-assertion ratio too high"
                 .to_string()
         }
-        "HAWK023" => "Diff exceeds the configured review size threshold".to_string(),
-        "HAWK024" => "Compiler or type-checker strictness was weakened".to_string(),
-        "HAWK025" => "Boundary parse asserted to a type without schema validation".to_string(),
-        _ => format!("Hawk guardrail check: {check}"),
+        "KEEN023" => "Diff exceeds the configured review size threshold".to_string(),
+        "KEEN024" => "Compiler or type-checker strictness was weakened".to_string(),
+        "KEEN025" => "Boundary parse asserted to a type without schema validation".to_string(),
+        _ => format!("Keenrule guardrail check: {check}"),
     }
 }
 
@@ -183,7 +183,7 @@ pub fn to_sarif(report: &CheckReport) -> Result<String, String> {
         runs: vec![SarifRun {
             tool: SarifTool {
                 driver: SarifDriver {
-                    name: "hawk",
+                    name: "keenrule",
                     version: env!("CARGO_PKG_VERSION"),
                     rules: rules_by_id.into_values().collect(),
                 },
@@ -204,7 +204,7 @@ mod tests {
     fn sample_report() -> CheckReport {
         CheckReport {
             schema_version: "1.0".to_string(),
-            tool: "hawk".to_string(),
+            tool: "keenrule".to_string(),
             repo_name: "demo".to_string(),
             base_ref: Some("HEAD".to_string()),
             passed: false,
@@ -217,7 +217,7 @@ mod tests {
             summary: ReportSummary::default(),
             findings: vec![
                 Finding {
-                    code: "HAWK007".to_string(),
+                    code: "KEEN007".to_string(),
                     check: "no-secrets".to_string(),
                     severity: Severity::Error,
                     language: Some("rust".to_string()),
@@ -230,7 +230,7 @@ mod tests {
                         .to_string(),
                 },
                 Finding {
-                    code: "HAWK007".to_string(),
+                    code: "KEEN007".to_string(),
                     check: "no-secrets".to_string(),
                     severity: Severity::Error,
                     language: Some("rust".to_string()),
@@ -243,7 +243,7 @@ mod tests {
                         .to_string(),
                 },
                 Finding {
-                    code: "HAWK004".to_string(),
+                    code: "KEEN004".to_string(),
                     check: "dead-code".to_string(),
                     severity: Severity::Warning,
                     language: Some("rust".to_string()),
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(v["version"], "2.1.0");
 
         let run = &v["runs"][0];
-        assert_eq!(run["tool"]["driver"]["name"], "hawk");
+        assert_eq!(run["tool"]["driver"]["name"], "keenrule");
         assert_eq!(run["tool"]["driver"]["version"], env!("CARGO_PKG_VERSION"));
 
         // Rules must be deduplicated (2 unique codes from 3 findings).
@@ -275,13 +275,13 @@ mod tests {
             .as_array()
             .expect("rules array");
         assert_eq!(rules.len(), 2);
-        assert_eq!(rules[0]["id"], "HAWK004");
-        assert_eq!(rules[1]["id"], "HAWK007");
+        assert_eq!(rules[0]["id"], "KEEN004");
+        assert_eq!(rules[1]["id"], "KEEN007");
 
         let results = run["results"].as_array().expect("results array");
         assert_eq!(results.len(), 3);
 
-        assert_eq!(results[0]["ruleId"], "HAWK007");
+        assert_eq!(results[0]["ruleId"], "KEEN007");
         assert_eq!(results[0]["level"], "error");
         let msg0 = results[0]["message"]["text"]
             .as_str()
@@ -297,7 +297,7 @@ mod tests {
             42
         );
 
-        assert_eq!(results[2]["ruleId"], "HAWK004");
+        assert_eq!(results[2]["ruleId"], "KEEN004");
         assert_eq!(results[2]["level"], "warning");
         assert_eq!(
             results[2]["locations"][0]["physicalLocation"]["region"]["startLine"],
@@ -306,9 +306,9 @@ mod tests {
     }
 
     #[test]
-    fn hawk013_rule_describes_typosquats_only() {
+    fn keen013_rule_describes_typosquats_only() {
         assert_eq!(
-            rule_description("HAWK013", "dependency-review"),
+            rule_description("KEEN013", "dependency-review"),
             "Likely typosquat package detected"
         );
     }
@@ -317,7 +317,7 @@ mod tests {
     fn handles_empty_findings_and_missing_line() {
         let mut report = sample_report();
         report.findings = vec![Finding {
-            code: "HAWK001".to_string(),
+            code: "KEEN001".to_string(),
             check: "require-tests".to_string(),
             severity: Severity::Error,
             language: Some("rust".to_string()),

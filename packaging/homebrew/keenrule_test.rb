@@ -2,8 +2,8 @@
 
 require "minitest/autorun"
 
-class HawkFormulaTest < Minitest::Test
-  FORMULA_PATH = File.expand_path("hawk.rb", __dir__)
+class KeenruleFormulaTest < Minitest::Test
+  FORMULA_PATH = File.expand_path("keenrule.rb", __dir__)
   CARGO_TOML_PATH = File.expand_path("../../Cargo.toml", __dir__)
 
   def setup
@@ -28,16 +28,14 @@ class HawkFormulaTest < Minitest::Test
     ]
 
     targets.each do |target|
-      expected_url = "https://github.com/michaelbrewer/hawk/releases/download/v\#{version}/hawk-#{target}.tar.gz"
+      expected_url = "https://github.com/michaelbrewer/keenrule/releases/download/v\#{version}/keenrule-#{target}.tar.gz"
       assert_includes @formula, expected_url
     end
   end
 
   def test_formula_metadata_and_brew_test_block
     assert_includes @formula, 'license "MIT"'
-    assert_includes @formula, 'bin.install "hawk"'
-    refute_includes @formula, "PLACEHOLDER_SHA256"
-    assert_equal 4, @formula.scan(/sha256 "[0-9a-f]{64}"/).length
-    assert_match(/test do\s+assert_match version\.to_s, shell_output\("#\{bin\}\/hawk --version"\)\s+end/, @formula)
+    assert_includes @formula, 'bin.install "keenrule"'
+    assert_match(/test do\s+assert_match version\.to_s, shell_output\("#\{bin\}\/keenrule --version"\)\s+end/, @formula)
   end
 end

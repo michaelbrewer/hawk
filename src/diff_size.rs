@@ -1,4 +1,4 @@
-//! `HAWK023`: opt-in diff-size threshold for oversized pull requests.
+//! `KEEN023`: opt-in diff-size threshold for oversized pull requests.
 
 use crate::checks;
 use crate::git;
@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 
-pub const RULE_CODE: &str = "HAWK023";
+pub const RULE_CODE: &str = "KEEN023";
 pub const CHECK_NAME: &str = "diff-size";
 pub const DEFAULT_MAX_DIFF_LINES: usize = 800;
 
@@ -280,7 +280,7 @@ fn skip_path(path: &str) -> bool {
         dir.split('/').any(|seg| {
             matches!(
                 seg,
-                "dist" | "vendor" | ".hawk" | "node_modules" | "target" | "build"
+                "dist" | "vendor" | ".keenrule" | "node_modules" | "target" | "build"
             )
         })
     }) {
@@ -310,15 +310,15 @@ mod tests {
         fn new(name: &str) -> Self {
             let id = COUNTER.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!(
-                "hawk_diff_size_{name}_{}_{}",
+                "keenrule_diff_size_{name}_{}_{}",
                 std::process::id(),
                 id
             ));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             run_git(&dir, &["init", "-q", "-b", "main"]);
-            run_git(&dir, &["config", "user.email", "test@hawk.dev"]);
-            run_git(&dir, &["config", "user.name", "Hawk Test"]);
+            run_git(&dir, &["config", "user.email", "test@keenrule.dev"]);
+            run_git(&dir, &["config", "user.name", "Keenrule Test"]);
             Self { dir }
         }
 
@@ -372,10 +372,10 @@ mod tests {
     fn skip_path_handles_top_level_and_nested_generated_dirs() {
         assert!(skip_path("dist/app.js"));
         assert!(skip_path("vendor/pkg/a.go"));
-        assert!(skip_path(".hawk/cache.json"));
+        assert!(skip_path(".keenrule/cache.json"));
         assert!(skip_path("packages/web/dist/app.js"));
         assert!(skip_path("node_modules/foo/index.js"));
-        assert!(skip_path("target/debug/hawk"));
+        assert!(skip_path("target/debug/keenrule"));
         assert!(skip_path("build/out.js"));
         assert!(skip_path("Cargo.lock"));
         assert!(skip_path("yarn.lock"));

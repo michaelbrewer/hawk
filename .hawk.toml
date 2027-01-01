@@ -1,4 +1,0 @@
-# Hawk self-guarding configuration
-ignore = [
-  "examples/",
-]

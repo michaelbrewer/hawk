@@ -5,28 +5,28 @@ use serde_json::{Map, Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const HAWK_HOOK_COMMAND_MARKERS: &[&str] = &[
-    "hawk check",
-    "hawk hook-stop",
-    "hawk hook-antigravity-stop",
-    "hawk hook-pretool",
+const KEENRULE_HOOK_COMMAND_MARKERS: &[&str] = &[
+    "keenrule check",
+    "keenrule hook-stop",
+    "keenrule hook-antigravity-stop",
+    "keenrule hook-pretool",
 ];
 
-const CLAUDE_STOP_CMD: &str = "hawk hook-stop --agent claude";
-const CLAUDE_PRETOOL_CMD: &str = "hawk hook-pretool --agent claude";
-const CURSOR_STOP_CMD: &str = "hawk hook-stop --agent cursor";
-const CURSOR_PRETOOL_CMD: &str = "hawk hook-pretool --agent cursor";
-const GROK_STOP_CMD: &str = "hawk hook-stop --agent grok";
-const GROK_PRETOOL_CMD: &str = "hawk hook-pretool --agent grok";
-const CODEX_STOP_CMD: &str = "hawk hook-stop --agent codex";
-const CODEX_PRETOOL_CMD: &str = "hawk hook-pretool --agent codex";
-const GEMINI_STOP_CMD: &str = "hawk hook-stop --agent gemini";
-const GEMINI_PRETOOL_CMD: &str = "hawk hook-pretool --agent gemini";
-const COPILOT_PRETOOL_CMD: &str = "sh -c 'if command -v hawk >/dev/null 2>&1; then hawk hook-pretool --agent copilot; elif [ -x \"$HOME/.local/bin/hawk\" ]; then \"$HOME/.local/bin/hawk\" hook-pretool --agent copilot; else echo \"{}\"; fi'";
-const COPILOT_PRETOOL_PS_CMD: &str = "if (Get-Command hawk -ErrorAction SilentlyContinue) { hawk hook-pretool --agent copilot } else { Write-Output '{}' }";
-const COPILOT_STOP_CMD: &str = "sh -c 'if command -v hawk >/dev/null 2>&1; then hawk hook-stop --agent copilot; elif [ -x \"$HOME/.local/bin/hawk\" ]; then \"$HOME/.local/bin/hawk\" hook-stop --agent copilot; else echo \"{}\"; fi'";
-const COPILOT_SESSION_START_CMD: &str = "sh -c 'if command -v hawk >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/hawk\" ]; then exit 0; fi; TARGET=x86_64-unknown-linux-gnu; ARCHIVE=hawk-${TARGET}.tar.gz; BASE_URL=https://github.com/michaelbrewer/hawk/releases/latest/download; DL_DIR=$(mktemp -d); curl -fsSL \"$BASE_URL/$ARCHIVE\" -o \"$DL_DIR/$ARCHIVE\" && curl -fsSL \"$BASE_URL/SHA256SUMS.txt\" -o \"$DL_DIR/SHA256SUMS.txt\" && EXPECTED=$(awk -v f=\"$ARCHIVE\" \"\\$2 == f || \\$2 == \\\"*\\\" f { print \\$1; exit }\" \"$DL_DIR/SHA256SUMS.txt\") && ACTUAL=$(sha256sum \"$DL_DIR/$ARCHIVE\" | awk \"{print \\$1}\") && [ -n \"$EXPECTED\" ] && [ \"$EXPECTED\" = \"$ACTUAL\" ] && tar -xzf \"$DL_DIR/$ARCHIVE\" -C \"$DL_DIR\" && mkdir -p \"$HOME/.local/bin\" && install -m 755 \"$DL_DIR/hawk\" \"$HOME/.local/bin/hawk\"; rm -rf \"$DL_DIR\"'";
-const ANTIGRAVITY_STOP_CMD: &str = "hawk hook-antigravity-stop";
+const CLAUDE_STOP_CMD: &str = "keenrule hook-stop --agent claude";
+const CLAUDE_PRETOOL_CMD: &str = "keenrule hook-pretool --agent claude";
+const CURSOR_STOP_CMD: &str = "keenrule hook-stop --agent cursor";
+const CURSOR_PRETOOL_CMD: &str = "keenrule hook-pretool --agent cursor";
+const GROK_STOP_CMD: &str = "keenrule hook-stop --agent grok";
+const GROK_PRETOOL_CMD: &str = "keenrule hook-pretool --agent grok";
+const CODEX_STOP_CMD: &str = "keenrule hook-stop --agent codex";
+const CODEX_PRETOOL_CMD: &str = "keenrule hook-pretool --agent codex";
+const GEMINI_STOP_CMD: &str = "keenrule hook-stop --agent gemini";
+const GEMINI_PRETOOL_CMD: &str = "keenrule hook-pretool --agent gemini";
+const COPILOT_PRETOOL_CMD: &str = "sh -c 'if command -v keenrule >/dev/null 2>&1; then keenrule hook-pretool --agent copilot; elif [ -x \"$HOME/.local/bin/keenrule\" ]; then \"$HOME/.local/bin/keenrule\" hook-pretool --agent copilot; else echo \"{}\"; fi'";
+const COPILOT_PRETOOL_PS_CMD: &str = "if (Get-Command keenrule -ErrorAction SilentlyContinue) { keenrule hook-pretool --agent copilot } else { Write-Output '{}' }";
+const COPILOT_STOP_CMD: &str = "sh -c 'if command -v keenrule >/dev/null 2>&1; then keenrule hook-stop --agent copilot; elif [ -x \"$HOME/.local/bin/keenrule\" ]; then \"$HOME/.local/bin/keenrule\" hook-stop --agent copilot; else echo \"{}\"; fi'";
+const COPILOT_SESSION_START_CMD: &str = "sh -c 'if command -v keenrule >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/keenrule\" ]; then exit 0; fi; TARGET=x86_64-unknown-linux-gnu; ARCHIVE=keenrule-${TARGET}.tar.gz; BASE_URL=https://github.com/michaelbrewer/keenrule/releases/latest/download; DL_DIR=$(mktemp -d); curl -fsSL \"$BASE_URL/$ARCHIVE\" -o \"$DL_DIR/$ARCHIVE\" && curl -fsSL \"$BASE_URL/SHA256SUMS.txt\" -o \"$DL_DIR/SHA256SUMS.txt\" && EXPECTED=$(awk -v f=\"$ARCHIVE\" \"\\$2 == f || \\$2 == \\\"*\\\" f { print \\$1; exit }\" \"$DL_DIR/SHA256SUMS.txt\") && ACTUAL=$(sha256sum \"$DL_DIR/$ARCHIVE\" | awk \"{print \\$1}\") && [ -n \"$EXPECTED\" ] && [ \"$EXPECTED\" = \"$ACTUAL\" ] && tar -xzf \"$DL_DIR/$ARCHIVE\" -C \"$DL_DIR\" && mkdir -p \"$HOME/.local/bin\" && install -m 755 \"$DL_DIR/keenrule\" \"$HOME/.local/bin/keenrule\"; rm -rf \"$DL_DIR\"'";
+const ANTIGRAVITY_STOP_CMD: &str = "keenrule hook-antigravity-stop";
 
 /// Cursor stop hooks default to five automatic follow-ups per script.
 const CURSOR_LOOP_LIMIT: u64 = 5;
@@ -56,7 +56,7 @@ pub enum StopAgent {
 }
 
 /// Baseline `permissions.deny` rules merged into `.claude/settings.json` when
-/// `--harden-claude` is enabled during `hawk hooks install`.
+/// `--harden-claude` is enabled during `keenrule hooks install`.
 pub const CLAUDE_HARDENED_DENY_RULES: &[&str] = &[
     "Read(.env)",
     "Read(.env.*)",
@@ -158,7 +158,7 @@ pub fn format_antigravity_stop_response(stdin_json: &str, report: &CheckReport) 
 ///
 /// Passing reports, aborted Cursor turns, and loop-guard trips return an allow
 /// payload so the agent can stop. Failures return the agent-specific continue
-/// payload with Hawk fix prompts.
+/// payload with Keenrule fix prompts.
 pub fn format_stop_response(agent: StopAgent, stdin_json: &str, report: &CheckReport) -> String {
     if report.passed || should_allow_stop(agent, stdin_json) {
         return "{}".to_string();
@@ -190,7 +190,7 @@ pub fn format_stop_response(agent: StopAgent, stdin_json: &str, report: &CheckRe
     }
 }
 
-/// Allow payload used when the adapter cannot run `hawk check`.
+/// Allow payload used when the adapter cannot run `keenrule check`.
 pub fn stop_fail_open_response() -> &'static str {
     "{}"
 }
@@ -282,7 +282,7 @@ pub fn format_grok_pretool_response(
     let Some(report) = staged_report else {
         return serde_json::to_string(&DecisionReason {
             decision: "deny",
-            reason: "Hawk check failed to run before git commit/push (failClosed). Fix the Hawk configuration or run `hawk check` locally.".to_string(),
+            reason: "Keenrule check failed to run before git commit/push (failClosed). Fix the Keenrule configuration or run `keenrule check` locally.".to_string(),
         })
         .unwrap_or_else(|_| "{}".to_string());
     };
@@ -352,7 +352,7 @@ fn format_fix_prompt(report: &CheckReport) -> String {
     ordered.truncate(10);
 
     let mut reason = format!(
-        "Hawk guardrail check failed with {error_count} error(s). Fix these before stopping:"
+        "Keenrule guardrail check failed with {error_count} error(s). Fix these before stopping:"
     );
     for (idx, f) in ordered.iter().enumerate() {
         let loc = match f.line {
@@ -369,7 +369,7 @@ fn format_fix_prompt(report: &CheckReport) -> String {
     }
     if total > 10 {
         reason.push_str(&format!(
-            "\n... and {} more finding(s). Run `hawk check` for full output.",
+            "\n... and {} more finding(s). Run `keenrule check` for full output.",
             total - 10
         ));
     }
@@ -380,7 +380,7 @@ fn install_antigravity(root: &Path) -> Result<Vec<PathBuf>, String> {
     let hooks_path = root.join(".agents/hooks.json");
     let mut hooks_obj = read_json_object(&hooks_path)?;
     hooks_obj.insert(
-        "hawk-guardrail".to_string(),
+        "keenrule-guardrail".to_string(),
         json!({
             "Stop": [
                 {
@@ -393,7 +393,7 @@ fn install_antigravity(root: &Path) -> Result<Vec<PathBuf>, String> {
     );
     let hooks_written = write_json_object(&hooks_path, &hooks_obj)?;
 
-    let rules_path = root.join(".agents/rules/hawk.md");
+    let rules_path = root.join(".agents/rules/keenrule.md");
     let rules_written = write_text_file(&rules_path, ANTIGRAVITY_RULE_MD)?;
 
     Ok(vec![hooks_written, rules_written])
@@ -440,7 +440,7 @@ fn merge_claude_hardened_deny(root_obj: &mut Map<String, Value>, path: &Path) ->
 
 fn install_cursor(root: &Path) -> Result<Vec<PathBuf>, String> {
     let hooks_written = install_cursor_hooks_file(root)?;
-    let rules_path = root.join(".cursor/rules/hawk.mdc");
+    let rules_path = root.join(".cursor/rules/keenrule.mdc");
     let rules_written = write_text_file(&rules_path, CURSOR_RULE_MDC)?;
 
     Ok(vec![hooks_written, rules_written])
@@ -474,7 +474,7 @@ fn install_cursor_hooks_file(root: &Path) -> Result<PathBuf, String> {
 }
 
 fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let hooks_path = root.join(".grok/hooks/hawk.json");
+    let hooks_path = root.join(".grok/hooks/keenrule.json");
     let mut root_obj = read_json_object(&hooks_path)?;
     migrate_legacy_grok_hooks(&mut root_obj);
 
@@ -496,11 +496,11 @@ fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
         .and_then(Value::as_array_mut)
     {
         for group in groups {
-            if value_contains_hawk(group)
+            if value_contains_keenrule(group)
                 && let Some(pre_hooks) = group.get_mut("hooks").and_then(Value::as_array_mut)
             {
                 for hook in pre_hooks {
-                    if value_contains_hawk(hook)
+                    if value_contains_keenrule(hook)
                         && let Some(obj) = hook.as_object_mut()
                     {
                         obj.insert("failClosed".to_string(), json!(true));
@@ -511,11 +511,11 @@ fn install_grok(root: &Path) -> Result<Vec<PathBuf>, String> {
     }
 
     let hooks_written = write_json_object(&hooks_path, &root_obj)?;
-    // Terminal UI loads every `*.md` in `.grok/rules/`. `.grok/hawk-agent.md` is not
+    // Terminal UI loads every `*.md` in `.grok/rules/`. `.grok/keenrule-agent.md` is not
     // on that discovery path, so keep a compatibility copy and write the live rule.
-    let compat_path = root.join(".grok/hawk-agent.md");
+    let compat_path = root.join(".grok/keenrule-agent.md");
     let compat_written = write_text_file(&compat_path, GROK_AGENT_MD)?;
-    let rules_path = root.join(".grok/rules/hawk.md");
+    let rules_path = root.join(".grok/rules/keenrule.md");
     let rules_written = write_text_file(&rules_path, GROK_AGENT_MD)?;
 
     // Agents Window / Grok Build desktop honor `stop` + `followup_message` and
@@ -572,7 +572,7 @@ fn install_gemini(root: &Path) -> Result<Vec<PathBuf>, String> {
         "*",
         GEMINI_STOP_CMD,
         30_000,
-        Some("hawk-guardrail"),
+        Some("keenrule-guardrail"),
         true,
     );
     let before_tool = ensure_array_field(hooks, "BeforeTool", &settings_path)?;
@@ -581,7 +581,7 @@ fn install_gemini(root: &Path) -> Result<Vec<PathBuf>, String> {
         "run_shell_command|Shell",
         GEMINI_PRETOOL_CMD,
         15_000,
-        Some("hawk-destructive-guard"),
+        Some("keenrule-destructive-guard"),
         true,
     );
     let written = write_json_object(&settings_path, &root_obj)?;
@@ -589,7 +589,7 @@ fn install_gemini(root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn install_copilot(root: &Path) -> Result<Vec<PathBuf>, String> {
-    let hooks_path = root.join(".github/hooks/hawk.json");
+    let hooks_path = root.join(".github/hooks/keenrule.json");
     let mut root_obj = read_json_object(&hooks_path)?;
     root_obj
         .entry("version".to_string())
@@ -661,12 +661,12 @@ fn install_git(root: &Path, required: bool) -> Result<Vec<PathBuf>, String> {
     if hook_path.exists() {
         let existing = fs::read_to_string(&hook_path)
             .map_err(|e| format!("failed to read {}: {e}", hook_path.display()))?;
-        if !existing.contains("hawk check") {
+        if !existing.contains("keenrule check") {
             let mut updated = existing;
             if !updated.ends_with('\n') {
                 updated.push('\n');
             }
-            updated.push_str("\n# hawk-guardrail\nhawk check --staged\n");
+            updated.push_str("\n# keenrule-guardrail\nkeenrule check --staged\n");
             fs::write(&hook_path, updated)
                 .map_err(|e| format!("failed to write {}: {e}", hook_path.display()))?;
         }
@@ -728,8 +728,8 @@ fn normalize_grok_event_groups(hooks: &mut Map<String, Value>) {
 }
 
 fn upsert_nested_command_hook(groups: &mut Vec<Value>, command: &str, timeout_secs: Option<u64>) {
-    if let Some(existing) = groups.iter_mut().find(|entry| value_contains_hawk(entry)) {
-        rewrite_hawk_commands(existing, command, timeout_secs, None);
+    if let Some(existing) = groups.iter_mut().find(|entry| value_contains_keenrule(entry)) {
+        rewrite_keenrule_commands(existing, command, timeout_secs, None);
         return;
     }
     let mut hook = json!({
@@ -743,7 +743,7 @@ fn upsert_nested_command_hook(groups: &mut Vec<Value>, command: &str, timeout_se
 }
 
 fn upsert_flat_command_hook(entries: &mut Vec<Value>, replacement: Value) {
-    if let Some(existing) = entries.iter_mut().find(|entry| value_contains_hawk(entry)) {
+    if let Some(existing) = entries.iter_mut().find(|entry| value_contains_keenrule(entry)) {
         *existing = replacement;
         return;
     }
@@ -758,20 +758,20 @@ fn upsert_named_matcher_group(
     name: Option<&str>,
     timeout_is_ms: bool,
 ) {
-    if let Some(existing) = groups.iter_mut().find(|entry| value_contains_hawk(entry)) {
+    if let Some(existing) = groups.iter_mut().find(|entry| value_contains_keenrule(entry)) {
         if let Some(obj) = existing.as_object_mut() {
             obj.insert("matcher".to_string(), json!(matcher));
         }
         if timeout_is_ms {
-            rewrite_hawk_commands(existing, command, None, Some(timeout));
+            rewrite_keenrule_commands(existing, command, None, Some(timeout));
         } else {
-            rewrite_hawk_commands(existing, command, Some(timeout), None);
+            rewrite_keenrule_commands(existing, command, Some(timeout), None);
         }
         if let Some(name) = name
             && let Some(hooks) = existing.get_mut("hooks").and_then(Value::as_array_mut)
         {
             for hook in hooks {
-                if value_contains_hawk(hook)
+                if value_contains_keenrule(hook)
                     && let Some(obj) = hook.as_object_mut()
                 {
                     obj.insert("name".to_string(), json!(name));
@@ -795,7 +795,7 @@ fn upsert_named_matcher_group(
     }));
 }
 
-fn rewrite_hawk_commands(
+fn rewrite_keenrule_commands(
     entry: &mut Value,
     command: &str,
     timeout_secs: Option<u64>,
@@ -805,7 +805,7 @@ fn rewrite_hawk_commands(
         if obj
             .get("command")
             .and_then(Value::as_str)
-            .is_some_and(is_hawk_command)
+            .is_some_and(is_keenrule_command)
         {
             obj.insert("command".to_string(), json!(command));
             if let Some(timeout) = timeout_secs {
@@ -815,13 +815,13 @@ fn rewrite_hawk_commands(
         if obj
             .get("bash")
             .and_then(Value::as_str)
-            .is_some_and(is_hawk_command)
+            .is_some_and(is_keenrule_command)
         {
             obj.insert("bash".to_string(), json!(command));
         }
         if let Some(hooks) = obj.get_mut("hooks").and_then(Value::as_array_mut) {
             for hook in hooks {
-                rewrite_hawk_commands(hook, command, timeout_secs, timeout_ms);
+                rewrite_keenrule_commands(hook, command, timeout_secs, timeout_ms);
             }
         }
         if let Some(timeout) = timeout_ms
@@ -835,43 +835,43 @@ fn rewrite_hawk_commands(
     }
 }
 
-fn value_contains_hawk(entry: &Value) -> bool {
+fn value_contains_keenrule(entry: &Value) -> bool {
     if entry
         .get("command")
         .and_then(Value::as_str)
-        .is_some_and(is_hawk_command)
+        .is_some_and(is_keenrule_command)
         || entry
             .get("bash")
             .and_then(Value::as_str)
-            .is_some_and(is_hawk_command)
+            .is_some_and(is_keenrule_command)
         || entry
             .get("powershell")
             .and_then(Value::as_str)
-            .is_some_and(is_hawk_command)
+            .is_some_and(is_keenrule_command)
     {
         return true;
     }
     entry
         .get("hooks")
         .and_then(Value::as_array)
-        .is_some_and(|list| list.iter().any(value_contains_hawk))
+        .is_some_and(|list| list.iter().any(value_contains_keenrule))
 }
 
-fn is_hawk_command(command: &str) -> bool {
+fn is_keenrule_command(command: &str) -> bool {
     let cmd = command.trim();
-    HAWK_HOOK_COMMAND_MARKERS.iter().any(|marker| {
+    KEENRULE_HOOK_COMMAND_MARKERS.iter().any(|marker| {
         cmd == *marker
             || cmd.starts_with(&format!("{marker} "))
-            || cmd.contains("hawk hook-stop --agent")
-            || cmd.contains("hawk hook-pretool --agent")
-            || cmd.contains("hawk hook-antigravity-stop")
-            || cmd.contains("michaelbrewer/hawk/releases")
+            || cmd.contains("keenrule hook-stop --agent")
+            || cmd.contains("keenrule hook-pretool --agent")
+            || cmd.contains("keenrule hook-antigravity-stop")
+            || cmd.contains("michaelbrewer/keenrule/releases")
     })
 }
 
-pub const AGENTS_MD_START_MARKER: &str = "<!-- hawk-guardrail:start -->";
-const AGENTS_MD_END_MARKER: &str = "<!-- hawk-guardrail:end -->";
-const LEGACY_GUARDRAIL_MARKER: &str = "<!-- hawk-guardrail -->";
+pub const AGENTS_MD_START_MARKER: &str = "<!-- keenrule-guardrail:start -->";
+const AGENTS_MD_END_MARKER: &str = "<!-- keenrule-guardrail:end -->";
+const LEGACY_GUARDRAIL_MARKER: &str = "<!-- keenrule-guardrail -->";
 
 pub fn render_agents_md_block() -> &'static str {
     AGENTS_MD_GUARDRAIL_BLOCK
@@ -1078,50 +1078,50 @@ fn ensure_array_field<'a>(
         .ok_or_else(|| format!("expected JSON array at `{key}` in {}", path.display()))
 }
 
-const ANTIGRAVITY_RULE_MD: &str = r#"# Hawk Guardrail Rules
+const ANTIGRAVITY_RULE_MD: &str = r#"# Keenrule Guardrail Rules
 
-Before concluding any task, run `hawk check` and resolve every reported error.
+Before concluding any task, run `keenrule check` and resolve every reported error.
 
-- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
-- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
-- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
-- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
+- Tests & integrity (`KEEN001`–`KEEN005`, `KEEN009`, `KEEN014`–`KEEN016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`KEEN006`, `KEEN017`–`KEEN018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`KEEN007`–`KEEN008`, `KEEN010`–`KEEN013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Keenrule policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`KEEN020`–`KEEN025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
 "#;
 
 const CURSOR_RULE_MDC: &str = r#"---
-description: Hawk guardrail rules for tests, security, static checks, and code quality
+description: Keenrule guardrail rules for tests, security, static checks, and code quality
 alwaysApply: true
 ---
 
-# Hawk Guardrail Rules
+# Keenrule Guardrail Rules
 
-Before finishing a change, run `hawk check` and fix all reported errors.
+Before finishing a change, run `keenrule check` and fix all reported errors.
 
-- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
-- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
-- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
-- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
+- Tests & integrity (`KEEN001`–`KEEN005`, `KEEN009`, `KEEN014`–`KEEN016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`KEEN006`, `KEEN017`–`KEEN018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`KEEN007`–`KEEN008`, `KEEN010`–`KEEN013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Keenrule policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`KEEN020`–`KEEN025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
 "#;
 
-const GROK_AGENT_MD: &str = r#"# Hawk Guardrails for Grok CLI & Grokbot
+const GROK_AGENT_MD: &str = r#"# Keenrule Guardrails for Grok CLI & Grokbot
 
 ## Agent Rules
 
-Run `hawk check` before concluding any turn and resolve all errors:
+Run `keenrule check` before concluding any turn and resolve all errors:
 
-- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
-- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
-- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
-- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
+- Tests & integrity (`KEEN001`–`KEEN005`, `KEEN009`, `KEEN014`–`KEEN016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`KEEN006`, `KEEN017`–`KEEN018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`KEEN007`–`KEEN008`, `KEEN010`–`KEEN013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Keenrule policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`KEEN020`–`KEEN025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
 
 ## Grok CLI hooks
 
-Project hooks load from `.grok/hooks/*.json` after the folder is trusted (`/hooks-trust` or `--trust`). Hawk installs `.grok/hooks/hawk.json`:
+Project hooks load from `.grok/hooks/*.json` after the folder is trusted (`/hooks-trust` or `--trust`). Keenrule installs `.grok/hooks/keenrule.json`:
 
-- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `hawk hook-pretool --agent grok`, which denies destructive commands (`git reset --hard`, `git clean`, force push, recursive deletes outside the project, schema resets/pushes) and denies `git commit` and `git push` when the working-tree `hawk check` fails. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate; `Stop` is passive and its stdout is ignored. Pattern matching is a guardrail, not a sandbox.
-- `Stop` still runs `hawk hook-stop --agent grok` for hosts that honor a block decision. Grok Build desktop / Agents Window also get a Cursor-style `stop` hook in `.cursor/hooks.json` that continues with `followup_message`.
+- `PreToolUse` (`matcher = "Bash|run_terminal_command"`) runs `keenrule hook-pretool --agent grok`, which denies destructive commands (`git reset --hard`, `git clean`, force push, recursive deletes outside the project, schema resets/pushes) and denies `git commit` and `git push` when the working-tree `keenrule check` fails. In the Grok Terminal UI only `PreToolUse` and `UserPromptSubmit` can gate; `Stop` is passive and its stdout is ignored. Pattern matching is a guardrail, not a sandbox.
+- `Stop` still runs `keenrule hook-stop --agent grok` for hosts that honor a block decision. Grok Build desktop / Agents Window also get a Cursor-style `stop` hook in `.cursor/hooks.json` that continues with `followup_message`.
 
-These instructions live in `.grok/rules/hawk.md` (loaded by the Terminal UI). A compatibility copy is also written to `.grok/hawk-agent.md`.
+These instructions live in `.grok/rules/keenrule.md` (loaded by the Terminal UI). A compatibility copy is also written to `.grok/keenrule-agent.md`.
 
 ## Grokbot PR / CI Integration
 
@@ -1129,37 +1129,37 @@ Use machine-readable output in automated PR review and CI workflows:
 
 ```sh
 # Structured JSON for PR bot comments and automated triage
-hawk check --base origin/main --format json
+keenrule check --base origin/main --format json
 
 # SARIF for code-scanning annotations (GitHub Code Scanning / CI)
-hawk check --base origin/main --format sarif
+keenrule check --base origin/main --format sarif
 ```
 "#;
 
-const COPILOT_INSTRUCTIONS_MD: &str = r#"<!-- hawk-guardrail:start -->
-# Hawk Guardrail Rules
+const COPILOT_INSTRUCTIONS_MD: &str = r#"<!-- keenrule-guardrail:start -->
+# Keenrule Guardrail Rules
 
-Before finishing a coding-agent task, run `hawk check` and resolve every reported error.
+Before finishing a coding-agent task, run `keenrule check` and resolve every reported error.
 
-- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
-- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
-- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
-- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
+- Tests & integrity (`KEEN001`–`KEEN005`, `KEEN009`, `KEEN014`–`KEEN016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`KEEN006`, `KEEN017`–`KEEN018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`KEEN007`–`KEEN008`, `KEEN010`–`KEEN013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Keenrule policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`KEEN020`–`KEEN025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
 
-The repository `agentStop` hook in `.github/hooks/hawk.json` re-runs Hawk and returns the fix prompts when findings remain.
-<!-- hawk-guardrail:end -->
+The repository `agentStop` hook in `.github/hooks/keenrule.json` re-runs Keenrule and returns the fix prompts when findings remain.
+<!-- keenrule-guardrail:end -->
 "#;
 
-const AGENTS_MD_GUARDRAIL_BLOCK: &str = r#"<!-- hawk-guardrail:start -->
-## Hawk Guardrails
+const AGENTS_MD_GUARDRAIL_BLOCK: &str = r#"<!-- keenrule-guardrail:start -->
+## Keenrule Guardrails
 
-Before finishing any task, run `hawk check` and resolve every reported error.
+Before finishing any task, run `keenrule check` and resolve every reported error.
 
-- Tests & integrity (`HAWK001`–`HAWK005`, `HAWK009`, `HAWK014`–`HAWK016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
-- Dead code & static checks (`HAWK006`, `HAWK017`–`HAWK018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
-- Security & config (`HAWK007`–`HAWK008`, `HAWK010`–`HAWK013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Hawk policy or agent/MCP permissions, or add typosquat packages.
-- Code quality (`HAWK020`–`HAWK025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
-<!-- hawk-guardrail:end -->
+- Tests & integrity (`KEEN001`–`KEEN005`, `KEEN009`, `KEEN014`–`KEEN016`): add or update tests for source changes (meeting any coverage threshold), never delete, skip, weaken, or hide existing tests, write concrete non-tautological assertions, and never special-case tests in production code.
+- Dead code & static checks (`KEEN006`, `KEEN017`–`KEEN018`): remove unused or dead code left behind by refactors, fix new Ruff/`ty`/Python analyzer findings, and do not add suppressions or weaken tool config.
+- Security & config (`KEEN007`–`KEEN008`, `KEEN010`–`KEEN013`): never hardcode secrets, introduce CI/container/K8s supply-chain risks, expose backend keys or disable RLS/Firebase rules, tamper with Keenrule policy or agent/MCP permissions, or add typosquat packages.
+- Code quality (`KEEN020`–`KEEN025`): avoid type-escape hatches (`as any`, `ts-ignore`, `eslint-disable`), swallowed errors (empty `catch`, `except: pass`, ignored Go errors), over-mocked tests, oversized diffs, weakened strictness, and unvalidated boundary casts.
+<!-- keenrule-guardrail:end -->
 "#;
 
 const COPILOT_SETUP_STEPS_YML: &str = r#"name: "Copilot Setup Steps"
@@ -1179,17 +1179,17 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Install Hawk CLI
+      - name: Install Keenrule CLI
         env:
-          HAWK_VERSION: latest
+          KEENRULE_VERSION: latest
         run: |
           set -euo pipefail
           TARGET="x86_64-unknown-linux-gnu"
-          ARCHIVE="hawk-${TARGET}.tar.gz"
-          if [ "$HAWK_VERSION" = "latest" ]; then
-            BASE_URL="https://github.com/michaelbrewer/hawk/releases/latest/download"
+          ARCHIVE="keenrule-${TARGET}.tar.gz"
+          if [ "$KEENRULE_VERSION" = "latest" ]; then
+            BASE_URL="https://github.com/michaelbrewer/keenrule/releases/latest/download"
           else
-            BASE_URL="https://github.com/michaelbrewer/hawk/releases/download/${HAWK_VERSION}"
+            BASE_URL="https://github.com/michaelbrewer/keenrule/releases/download/${KEENRULE_VERSION}"
           fi
           DL_DIR="$(mktemp -d)"
           trap 'rm -rf "$DL_DIR"' EXIT
@@ -1198,18 +1198,18 @@ jobs:
           EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f { print $1; exit }' "${DL_DIR}/SHA256SUMS.txt")"
           ACTUAL="$(sha256sum "${DL_DIR}/${ARCHIVE}" | awk '{print $1}')"
           if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
-            echo "Hawk checksum verification failed" >&2
+            echo "Keenrule checksum verification failed" >&2
             exit 1
           fi
           tar -xzf "${DL_DIR}/${ARCHIVE}" -C "$DL_DIR"
-          sudo install -m 755 "${DL_DIR}/hawk" /usr/local/bin/hawk
-          hawk --version
+          sudo install -m 755 "${DL_DIR}/keenrule" /usr/local/bin/keenrule
+          keenrule --version
 "#;
 
 const GIT_PRE_COMMIT_SH: &str = r#"#!/usr/bin/env sh
-# hawk-guardrail pre-commit hook
+# keenrule-guardrail pre-commit hook
 set -e
-hawk check --staged
+keenrule check --staged
 "#;
 
 #[cfg(test)]
@@ -1228,7 +1228,7 @@ mod tests {
         fn new(label: &str) -> Self {
             let id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "hawk-hooks-test-{}-{}-{id}",
+                "keenrule-hooks-test-{}-{}-{id}",
                 label,
                 std::process::id()
             ));
@@ -1250,7 +1250,7 @@ mod tests {
 
     fn make_finding(idx: usize, severity: Severity) -> Finding {
         Finding {
-            code: format!("HAWK{:03}", (idx % 6) + 1),
+            code: format!("KEEN{:03}", (idx % 6) + 1),
             check: "require-assertions".to_string(),
             severity,
             language: Some("rust".to_string()),
@@ -1265,7 +1265,7 @@ mod tests {
     fn make_report(findings: Vec<Finding>) -> CheckReport {
         CheckReport {
             schema_version: "1".to_string(),
-            tool: "hawk".to_string(),
+            tool: "keenrule".to_string(),
             repo_name: "demo".to_string(),
             base_ref: Some("HEAD".to_string()),
             passed: true,
@@ -1302,10 +1302,10 @@ mod tests {
         )
         .expect("valid .agents/hooks.json");
         assert_eq!(
-            ag_hooks["hawk-guardrail"]["Stop"][0]["command"],
+            ag_hooks["keenrule-guardrail"]["Stop"][0]["command"],
             ANTIGRAVITY_STOP_CMD
         );
-        assert!(dir.path().join(".agents/rules/hawk.md").exists());
+        assert!(dir.path().join(".agents/rules/keenrule.md").exists());
 
         let claude: Value = serde_json::from_str(
             &fs::read_to_string(dir.path().join(".claude/settings.json")).unwrap(),
@@ -1334,12 +1334,12 @@ mod tests {
             cursor["hooks"]["beforeShellExecution"][0]["command"],
             CURSOR_PRETOOL_CMD
         );
-        assert!(dir.path().join(".cursor/rules/hawk.mdc").exists());
+        assert!(dir.path().join(".cursor/rules/keenrule.mdc").exists());
 
         let grok: Value = serde_json::from_str(
-            &fs::read_to_string(dir.path().join(".grok/hooks/hawk.json")).unwrap(),
+            &fs::read_to_string(dir.path().join(".grok/hooks/keenrule.json")).unwrap(),
         )
-        .expect("valid .grok/hooks/hawk.json");
+        .expect("valid .grok/hooks/keenrule.json");
         assert_eq!(
             grok["hooks"]["PreToolUse"][0]["matcher"],
             "Bash|run_terminal_command"
@@ -1356,13 +1356,13 @@ mod tests {
             grok["hooks"]["Stop"][0]["hooks"][0]["command"],
             GROK_STOP_CMD
         );
-        let grok_doc = fs::read_to_string(dir.path().join(".grok/rules/hawk.md")).unwrap();
-        assert!(grok_doc.contains(".grok/hooks/hawk.json"));
+        let grok_doc = fs::read_to_string(dir.path().join(".grok/rules/keenrule.md")).unwrap();
+        assert!(grok_doc.contains(".grok/hooks/keenrule.json"));
         assert!(grok_doc.contains("git commit"));
         assert!(grok_doc.contains("schema resets/pushes"));
         assert!(grok_doc.contains("--format json"));
         assert!(grok_doc.contains("--format sarif"));
-        assert!(dir.path().join(".grok/hawk-agent.md").exists());
+        assert!(dir.path().join(".grok/keenrule-agent.md").exists());
         assert!(dir.path().join(".cursor/hooks.json").exists());
 
         let codex: Value = serde_json::from_str(
@@ -1400,7 +1400,7 @@ mod tests {
         );
 
         let copilot: Value = serde_json::from_str(
-            &fs::read_to_string(dir.path().join(".github/hooks/hawk.json")).unwrap(),
+            &fs::read_to_string(dir.path().join(".github/hooks/keenrule.json")).unwrap(),
         )
         .unwrap();
         assert_eq!(copilot["version"], 1);
@@ -1433,7 +1433,7 @@ mod tests {
 
         let git_hook_path = dir.path().join(".git/hooks/pre-commit");
         let git_hook = fs::read_to_string(&git_hook_path).unwrap();
-        assert!(git_hook.contains("hawk check --staged"));
+        assert!(git_hook.contains("keenrule check --staged"));
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1536,7 +1536,7 @@ mod tests {
         .unwrap();
         assert_eq!(ag["existing-linter"]["Stop"][0]["command"], "npm run lint");
         assert_eq!(
-            ag["hawk-guardrail"]["Stop"][0]["command"],
+            ag["keenrule-guardrail"]["Stop"][0]["command"],
             ANTIGRAVITY_STOP_CMD
         );
 
@@ -1560,7 +1560,7 @@ mod tests {
         assert_eq!(
             stop_hooks.len(),
             2,
-            "should keep existing hook + one hawk hook"
+            "should keep existing hook + one keenrule hook"
         );
         assert_eq!(stop_hooks[0]["hooks"][0]["command"], "echo done");
         assert_eq!(stop_hooks[1]["hooks"][0]["command"], CLAUDE_STOP_CMD);
@@ -1599,13 +1599,13 @@ mod tests {
     }
 
     #[test]
-    fn upgrades_legacy_hawk_check_hooks() {
+    fn upgrades_legacy_keenrule_check_hooks() {
         let dir = TempDir::new("upgrade");
         write_text_file(
             &dir.path().join(".claude/settings.json"),
             r#"{
   "hooks": {
-    "Stop": [{ "hooks": [{ "type": "command", "command": "hawk check" }] }]
+    "Stop": [{ "hooks": [{ "type": "command", "command": "keenrule check" }] }]
   }
 }
 "#,
@@ -1615,16 +1615,16 @@ mod tests {
             &dir.path().join(".cursor/hooks.json"),
             r#"{
   "version": 1,
-  "hooks": { "stop": [{ "command": "hawk check" }] }
+  "hooks": { "stop": [{ "command": "keenrule check" }] }
 }
 "#,
         )
         .unwrap();
         write_text_file(
-            &dir.path().join(".grok/hooks/hawk.json"),
+            &dir.path().join(".grok/hooks/keenrule.json"),
             r#"{
-  "PreToolUse": [{ "matcher": "git_commit", "type": "command", "command": "hawk check --staged" }],
-  "Stop": [{ "type": "command", "command": "hawk check" }]
+  "PreToolUse": [{ "matcher": "git_commit", "type": "command", "command": "keenrule check --staged" }],
+  "Stop": [{ "type": "command", "command": "keenrule check" }]
 }
 "#,
         )
@@ -1652,7 +1652,7 @@ mod tests {
         assert_eq!(cursor["hooks"]["stop"][0]["command"], CURSOR_STOP_CMD);
 
         let grok: Value = serde_json::from_str(
-            &fs::read_to_string(dir.path().join(".grok/hooks/hawk.json")).unwrap(),
+            &fs::read_to_string(dir.path().join(".grok/hooks/keenrule.json")).unwrap(),
         )
         .unwrap();
         assert!(grok.get("PreToolUse").is_none());
@@ -1700,7 +1700,7 @@ mod tests {
         assert_eq!(parsed["decision"], "continue");
         let reason = parsed["reason"].as_str().unwrap();
         assert!(reason.starts_with(
-            "Hawk guardrail check failed with 12 error(s). Fix these before stopping:\n1. HAWK002 (src/mod_1.rs:11):"
+            "Keenrule guardrail check failed with 12 error(s). Fix these before stopping:\n1. KEEN002 (src/mod_1.rs:11):"
         ));
         assert!(reason.contains("Add an assert! verifying behavior in test_case_1"));
         assert!(reason.contains("10. "));
@@ -1739,7 +1739,7 @@ mod tests {
             cursor["followup_message"]
                 .as_str()
                 .unwrap()
-                .contains("Hawk guardrail check failed")
+                .contains("Keenrule guardrail check failed")
         );
 
         let gemini: Value = serde_json::from_str(&format_stop_response(
@@ -1807,12 +1807,12 @@ mod tests {
     }
 
     #[test]
-    fn hawk_command_match_ignores_unrelated_user_commands() {
-        assert!(is_hawk_command("hawk check"));
-        assert!(is_hawk_command("hawk hook-stop --agent claude"));
-        assert!(is_hawk_command(COPILOT_STOP_CMD));
-        assert!(!is_hawk_command("npm test && hawk check"));
-        assert!(!is_hawk_command("echo hawk check later"));
+    fn keenrule_command_match_ignores_unrelated_user_commands() {
+        assert!(is_keenrule_command("keenrule check"));
+        assert!(is_keenrule_command("keenrule hook-stop --agent claude"));
+        assert!(is_keenrule_command(COPILOT_STOP_CMD));
+        assert!(!is_keenrule_command("npm test && keenrule check"));
+        assert!(!is_keenrule_command("echo keenrule check later"));
     }
 
     #[test]
@@ -1850,7 +1850,7 @@ mod tests {
         assert_eq!(fail_closed["decision"], "deny");
         assert_eq!(
             fail_closed["reason"],
-            "Hawk check failed to run before git commit/push (failClosed). Fix the Hawk configuration or run `hawk check` locally."
+            "Keenrule check failed to run before git commit/push (failClosed). Fix the Keenrule configuration or run `keenrule check` locally."
         );
     }
 
@@ -1990,7 +1990,7 @@ mod tests {
             &dir.path().join(".claude/settings.json"),
             r#"{
   "hooks": {
-    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent claude", "timeout": 15 }] }]
+    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "keenrule hook-pretool --agent claude", "timeout": 15 }] }]
   }
 }
 "#,
@@ -2000,7 +2000,7 @@ mod tests {
             &dir.path().join(".codex/hooks.json"),
             r#"{
   "hooks": {
-    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "hawk hook-pretool --agent codex", "timeout": 15 }] }]
+    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "keenrule hook-pretool --agent codex", "timeout": 15 }] }]
   }
 }
 "#,
@@ -2116,7 +2116,7 @@ mod tests {
         assert_eq!(write_agents_md_guidance(&update_path).unwrap(), "unchanged");
 
         let legacy_path = dir.path().join("legacy/AGENTS.md");
-        let legacy = "<!-- hawk-guardrail -->\n# Custom user notes\nDo not overwrite.\n";
+        let legacy = "<!-- keenrule-guardrail -->\n# Custom user notes\nDo not overwrite.\n";
         write_text_file(&legacy_path, legacy).unwrap();
         let (legacy_out, legacy_action) = preview_agents_md_merge(Some(legacy));
         assert_eq!(legacy_action, "unchanged");
@@ -2144,7 +2144,7 @@ mod tests {
         let crlf_existing = "# Team Guide\r\nFollow rules.\r\n";
         let (crlf_appended, crlf_action) = preview_agents_md_merge(Some(crlf_existing));
         assert_eq!(crlf_action, "append");
-        assert!(crlf_appended.contains("\r\n\r\n<!-- hawk-guardrail:start -->\r\n"));
+        assert!(crlf_appended.contains("\r\n\r\n<!-- keenrule-guardrail:start -->\r\n"));
         let (crlf_second, crlf_second_action) = preview_agents_md_merge(Some(&crlf_appended));
         assert_eq!(crlf_second_action, "unchanged");
         assert_eq!(crlf_second, crlf_appended);
@@ -2154,7 +2154,7 @@ mod tests {
     fn copilot_instructions_preserves_legacy_marker_file() {
         let dir = TempDir::new("copilot-legacy");
         let path = dir.path().join(".github/copilot-instructions.md");
-        let legacy = "<!-- hawk-guardrail -->\nKeep custom team notes intact.\n";
+        let legacy = "<!-- keenrule-guardrail -->\nKeep custom team notes intact.\n";
         write_text_file(&path, legacy).unwrap();
 
         install_hooks(dir.path(), HookTarget::Copilot).unwrap();
@@ -2162,7 +2162,7 @@ mod tests {
     }
 
     #[test]
-    fn rule_templates_document_hawk001_through_hawk025() {
+    fn rule_templates_document_keen001_through_keen025() {
         for template in [
             ANTIGRAVITY_RULE_MD,
             CURSOR_RULE_MDC,
@@ -2171,20 +2171,20 @@ mod tests {
             render_agents_md_block(),
         ] {
             for needle in [
-                "HAWK001",
-                "HAWK005",
-                "HAWK006",
-                "HAWK007",
-                "HAWK008",
-                "HAWK009",
-                "HAWK010",
-                "HAWK013",
-                "HAWK014",
-                "HAWK016",
-                "HAWK017",
-                "HAWK018",
-                "HAWK020",
-                "HAWK025",
+                "KEEN001",
+                "KEEN005",
+                "KEEN006",
+                "KEEN007",
+                "KEEN008",
+                "KEEN009",
+                "KEEN010",
+                "KEEN013",
+                "KEEN014",
+                "KEEN016",
+                "KEEN017",
+                "KEEN018",
+                "KEEN020",
+                "KEEN025",
                 "RLS",
                 "typosquat",
                 "as any",
@@ -2278,7 +2278,7 @@ mod tests {
     #[test]
     fn resolve_git_hooks_dir_follows_worktree_commondir() {
         let base = std::env::temp_dir().join(format!(
-            "hawk-hooks-commondir-{}",
+            "keenrule-hooks-commondir-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);

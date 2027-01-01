@@ -535,7 +535,7 @@ index 1111111..2222222 100644
 
     #[test]
     fn added_lines_with_numbers_handles_diffs_untracked_and_unborn_head() {
-        let tmp = std::env::temp_dir().join(format!("hawk_git_lines_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("keenrule_git_lines_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
 
@@ -640,7 +640,7 @@ index 1111111..2222222 100644
 
     #[test]
     fn diff_numstat_all_handles_real_repo_and_non_git_dir() {
-        let base = std::env::temp_dir().join(format!("hawk-git-numstat-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("keenrule-git-numstat-{}", std::process::id()));
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
@@ -669,8 +669,8 @@ index 1111111..2222222 100644
         };
 
         run(&["init", "-q", "-b", "main"]);
-        run(&["config", "user.email", "test@hawk.dev"]);
-        run(&["config", "user.name", "Hawk Test"]);
+        run(&["config", "user.email", "test@keenrule.dev"]);
+        run(&["config", "user.name", "Keenrule Test"]);
         fs::write(base.join("old name.rs"), "fn a() {}\nfn b() {}\n").unwrap();
         fs::write(base.join("Cargo.lock"), "v1\n").unwrap();
         run(&["add", "-A"]);
@@ -712,7 +712,7 @@ index 1111111..2222222 100644
     #[test]
     fn added_line_map_ignores_mnemonic_prefix_ext_diff_and_tracks_renames() {
         let base = std::env::temp_dir().join(format!(
-            "hawk_git_added_map_{}",
+            "keenrule_git_added_map_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -742,8 +742,8 @@ index 1111111..2222222 100644
         };
 
         run(&["init", "-q", "-b", "main"]);
-        run(&["config", "user.email", "test@hawk.dev"]);
-        run(&["config", "user.name", "Hawk Test"]);
+        run(&["config", "user.email", "test@keenrule.dev"]);
+        run(&["config", "user.name", "Keenrule Test"]);
         // Enable mnemonic prefixes (i/, w/), forced color, and a broken external diff tool to verify overrides.
         run(&["config", "diff.mnemonicPrefix", "true"]);
         run(&["config", "diff.external", "false"]);
