@@ -6,7 +6,7 @@ use hawk::lang::LanguageRegistry;
 use hawk::report::{CheckReport, Severity};
 use hawk::{
     dashboard, destructive, fix, git, issues, load_config_and_registry, lsp, mcp, plugins, policy,
-    run_with_policy, sarif, tamper, wizard,
+    review, run_with_policy, sarif, tamper, wizard,
 };
 use std::fs;
 use std::io::{self, Read};
@@ -177,6 +177,61 @@ enum Commands {
         /// Path to config file
         #[arg(long)]
         config: Option<PathBuf>,
+    },
+
+    /// Generate a cross-model review prompt containing diff metadata, findings, and static blind spots
+    ReviewPrompt {
+        /// Repository or directory path to scan
+        #[arg(default_value = ".")]
+        path: PathBuf,
+
+        /// Git ref to diff against (default: HEAD)
+        #[arg(long, default_value = "HEAD")]
+        base: String,
+
+        /// Inspect staged git changes only
+        #[arg(long)]
+        staged: bool,
+
+        /// Scan all files in the repository
+        #[arg(long)]
+        all: bool,
+
+        /// Run only specific checks (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+
+        /// Skip specific checks (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        skip: Vec<String>,
+
+        /// Path to a baseline file to ratchet legacy findings
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+
+        /// Ignore any existing baseline file and report all findings
+        #[arg(long)]
+        no_baseline: bool,
+
+        /// Disable reading/writing the local incremental cache (.hawk/cache.json)
+        #[arg(long)]
+        no_cache: bool,
+
+        /// Path to an LCOV, Cobertura XML, or JaCoCo XML coverage report for diff line-coverage enforcement (HAWK009)
+        #[arg(long)]
+        coverage: Option<PathBuf>,
+
+        /// Minimum changed-line coverage percentage required when --coverage is provided (default: 80.0)
+        #[arg(long, default_value_t = 80.0)]
+        min_coverage: f64,
+
+        /// Path to config file (default: <path>/.hawk.toml)
+        #[arg(long)]
+        config: Option<PathBuf>,
+
+        /// Optional file path to write the review prompt (prints to stdout when omitted)
+        #[arg(long)]
+        output: Option<PathBuf>,
     },
 
     /// Run Hawk as an MCP (Model Context Protocol) stdio server for AI coding agents
@@ -615,6 +670,52 @@ fn main() -> ExitCode {
                     },
                 }
                 ExitCode::SUCCESS
+            }
+        }
+
+        Commands::ReviewPrompt {
+            path,
+            base,
+            staged,
+            all,
+            only,
+            skip,
+            baseline,
+            no_baseline,
+            no_cache,
+            coverage,
+            min_coverage,
+            config,
+            output,
+        } => {
+            let root = fs::canonicalize(&path).unwrap_or(path);
+            let opts = CheckOptions {
+                root,
+                base_ref: base,
+                staged,
+                all,
+                only,
+                skip,
+                no_cache,
+                coverage_file: coverage,
+                min_coverage,
+            };
+            match review::generate_review_prompt(&opts, config, baseline, no_baseline, false) {
+                Ok((_outcome, prompt)) => {
+                    if let Some(out_path) = output {
+                        if let Err(e) = fs::write(&out_path, &prompt) {
+                            eprintln!("hawk error: failed to write {}: {e}", out_path.display());
+                            return ExitCode::from(2);
+                        }
+                    } else {
+                        print!("{prompt}");
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("hawk error: {e}");
+                    ExitCode::from(2)
+                }
             }
         }
 

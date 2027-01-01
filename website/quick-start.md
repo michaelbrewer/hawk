@@ -59,6 +59,7 @@ hawk check --base origin/main
 hawk languages
 hawk mcp                  # read-only MCP stdio server
 hawk lsp                  # IDE diagnostics and quick-fixes
+hawk review-prompt --base origin/main  # cross-model review prompt with findings & blind spots
 hawk issues --max 5       # dry-run GitHub/Linear issue drafts
 hawk fix --pin-actions --dry-run
 hawk check --base origin/main --coverage lcov.info --min-coverage 80

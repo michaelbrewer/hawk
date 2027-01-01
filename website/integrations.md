@@ -84,7 +84,7 @@ hawk mcp
 hawk lsp
 ```
 
-`hawk mcp` is a read-only newline-delimited JSON-RPC 2.0 stdio server exposing `hawk_check` and `hawk_languages`. Baselining stays a human CLI action. Workspace plugins stay disabled unless `HAWK_TRUST_PLUGINS=1`.
+`hawk mcp` is a read-only newline-delimited JSON-RPC 2.0 stdio server exposing `hawk_check`, `hawk_languages`, and `hawk_review_prompt` (which generates a cross-model review prompt with diff metadata, findings, and unjudged blind spots). Baselining stays a human CLI action. Workspace plugins stay disabled unless `HAWK_TRUST_PLUGINS=1`.
 
 `hawk lsp` publishes diagnostics on open/change/save and offers `WorkspaceEdit` quick-fixes. Editor setup lives in [`editors/vscode/`](https://github.com/michaelbrewer/hawk/blob/main/editors/vscode/README.md).
 

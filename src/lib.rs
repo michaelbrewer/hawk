@@ -25,6 +25,7 @@ pub mod parse;
 pub mod plugins;
 pub mod policy;
 pub mod report;
+pub mod review;
 pub mod sarif;
 pub mod secrets;
 pub mod slop;
