@@ -40,6 +40,13 @@ pub struct ChecksConfig {
     pub test_special_casing: bool,
     pub python_analyzers: bool,
     pub silenced_checks: bool,
+    pub type_escape: bool,
+    pub swallowed_errors: bool,
+    pub over_mocking: bool,
+    pub diff_size: bool,
+    pub max_diff_lines: usize,
+    pub strictness_weakening: bool,
+    pub unvalidated_parse: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -125,6 +132,13 @@ impl Default for ChecksConfig {
             test_special_casing: true,
             python_analyzers: true,
             silenced_checks: true,
+            type_escape: true,
+            swallowed_errors: true,
+            over_mocking: true,
+            diff_size: false,
+            max_diff_lines: 800,
+            strictness_weakening: true,
+            unvalidated_parse: true,
         }
     }
 }
@@ -202,6 +216,14 @@ test_settings = true
 test_special_casing = true
 python_analyzers = true
 silenced_checks = true
+type_escape = true
+swallowed_errors = true
+over_mocking = true
+strictness_weakening = true
+unvalidated_parse = true
+# Opt-in oversized-diff review flag (HAWK023). Off by default.
+# diff_size = true
+# max_diff_lines = 800
 
 # Policy-as-code for gradual legacy migration (off | warn | error):
 # [policy]
@@ -232,7 +254,7 @@ silenced_checks = true
 # [frameworks.python]
 # entrypoint_annotations = ["@my_app.task"]
 
-# Plug in a structured built-in preset (ruff, oxlint, shellcheck, hadolint, trivy, zizmor, sqruff)
+# Plug in a structured built-in preset (ruff, oxlint, knip, jscpd, shellcheck, hadolint, trivy, zizmor, sqruff)
 # or any custom CLI (SARIF/JSON output is parsed into canonical file/line findings):
 # [[plugins]]
 # name = "ruff"

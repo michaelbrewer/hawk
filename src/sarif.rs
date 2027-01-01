@@ -117,6 +117,17 @@ fn rule_description(code: &str, check: &str) -> String {
         "HAWK016" => "Production code must not special-case tests".to_string(),
         "HAWK017" => "New Ruff, ty, or other Python analyzer findings".to_string(),
         "HAWK018" => "New suppressions or weakened Python tool configuration".to_string(),
+        "HAWK020" => {
+            "Type-escape hatch added (as any, ts-ignore, eslint-disable, or equivalent)".to_string()
+        }
+        "HAWK021" => "Swallowed error: empty catch, except pass, or ignored Go error".to_string(),
+        "HAWK022" => {
+            "Over-mocked test: module under test mocked or mock-to-assertion ratio too high"
+                .to_string()
+        }
+        "HAWK023" => "Diff exceeds the configured review size threshold".to_string(),
+        "HAWK024" => "Compiler or type-checker strictness was weakened".to_string(),
+        "HAWK025" => "Boundary parse asserted to a type without schema validation".to_string(),
         _ => format!("Hawk guardrail check: {check}"),
     }
 }

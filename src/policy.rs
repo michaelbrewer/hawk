@@ -54,12 +54,21 @@ impl BaselineEntry {
             code: f.code.clone(),
             file: f.file.clone(),
             symbol: f.symbol.clone(),
-            // Bind secret, CI/container, tamper, exposure, and agent-config findings per line so
-            // adding a second issue in the same file is never masked; keep HAWK001–HAWK006 and
-            // HAWK013 (`typosquat:<name>` is already unique per package) resilient to line shifts.
+            // Bind secret, CI/container, tamper, exposure, agent-config, and AI-slop findings per
+            // line so adding a second issue in the same file is never masked; keep HAWK001–HAWK006
+            // and HAWK013 (`typosquat:<name>` is already unique per package) resilient to line shifts.
             line: if matches!(
                 f.code.as_str(),
-                "HAWK007" | "HAWK008" | "HAWK010" | "HAWK011" | "HAWK012"
+                "HAWK007"
+                    | "HAWK008"
+                    | "HAWK010"
+                    | "HAWK011"
+                    | "HAWK012"
+                    | "HAWK020"
+                    | "HAWK021"
+                    | "HAWK022"
+                    | "HAWK024"
+                    | "HAWK025"
             ) {
                 f.line
             } else {
@@ -145,11 +154,21 @@ pub fn apply_policy(
             None
         };
 
-        // Unconfigured HAWK011–HAWK013 keep native warning severity. Other checks
-        // still default to error, matching the pre-existing policy behavior.
+        // Unconfigured HAWK011–HAWK013 and HAWK020–HAWK025 keep native warning severity. Other
+        // checks still default to error, matching the pre-existing policy behavior.
         let mut level = lookup_rule(&policy.rules, &finding).unwrap_or_else(|| {
-            if matches!(finding.code.as_str(), "HAWK011" | "HAWK012" | "HAWK013")
-                && finding.severity == Severity::Warning
+            if matches!(
+                finding.code.as_str(),
+                "HAWK011"
+                    | "HAWK012"
+                    | "HAWK013"
+                    | "HAWK020"
+                    | "HAWK021"
+                    | "HAWK022"
+                    | "HAWK023"
+                    | "HAWK024"
+                    | "HAWK025"
+            ) && finding.severity == Severity::Warning
             {
                 RuleLevel::Warn
             } else {
@@ -792,5 +811,46 @@ mod tests {
         let entry = BaselineEntry::from_finding(&finding);
         assert_eq!(entry.line, None);
         assert_eq!(entry.symbol.as_deref(), Some("typosquat:expresz"));
+    }
+
+    #[test]
+    fn unconfigured_slop_warnings_stay_warn_while_other_warnings_default_to_error() {
+        let warn_finding = |code: &str, check: &str| {
+            let mut f = sample_finding(code, check, "src/app.ts", Some("sym"));
+            f.severity = Severity::Warning;
+            f
+        };
+
+        let report = sample_report(vec![
+            warn_finding("HAWK020", "type-escape"),
+            warn_finding("HAWK021", "swallowed-errors"),
+            warn_finding("HAWK022", "over-mocking"),
+            warn_finding("HAWK023", "diff-size"),
+            warn_finding("HAWK024", "strictness-weakening"),
+            warn_finding("HAWK025", "unvalidated-parse"),
+            warn_finding("HAWK014", "test-integrity"),
+            warn_finding("HAWK018", "silenced-checks"),
+            warn_finding("HAWK_PLUGIN", "plugin:ruff"),
+        ]);
+
+        let outcome = apply_policy(report, &PolicyConfig::default(), None, "2026-06-01");
+        assert!(!outcome.report.passed);
+        assert_eq!(outcome.report.summary.warnings, 6);
+        assert_eq!(outcome.report.summary.errors, 3);
+
+        let by_code: BTreeMap<&str, Severity> = outcome
+            .report
+            .findings
+            .iter()
+            .map(|f| (f.code.as_str(), f.severity))
+            .collect();
+        for code in [
+            "HAWK020", "HAWK021", "HAWK022", "HAWK023", "HAWK024", "HAWK025",
+        ] {
+            assert_eq!(by_code.get(code), Some(&Severity::Warning), "code={code}");
+        }
+        for code in ["HAWK014", "HAWK018", "HAWK_PLUGIN"] {
+            assert_eq!(by_code.get(code), Some(&Severity::Error), "code={code}");
+        }
     }
 }

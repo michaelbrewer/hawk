@@ -30,11 +30,19 @@ test_settings = true
 test_special_casing = true
 python_analyzers = true
 silenced_checks = true
+type_escape = true
+swallowed_errors = true
+over_mocking = true
+strictness_weakening = true
+unvalidated_parse = true
+# Opt-in oversized-diff review flag (HAWK023). Off by default.
+# diff_size = true
+# max_diff_lines = 800
 ```
 
 `HAWK017` invokes already-installed local analyzers and skips any tool that is not on `PATH`. It does not install Ruff or ty.
 
-On diff scans, `HAWK010` evaluates this file against the base revision. A working-tree edit that disables a check (including `backend_exposure`, `agent_config`, or `dependency_review`), adds an ignore, or adds a `[pretool].allow` entry is itself a finding, and the rest of the scan keeps the base policy.
+On diff scans, `HAWK010` evaluates this file against the base revision. A working-tree edit that disables a check (including `backend_exposure`, `agent_config`, `dependency_review`, or `HAWK020`–`HAWK025`), weakens policy defaults, raises `max_diff_lines`, adds an ignore, or adds a `[pretool].allow` entry is itself a finding, and the rest of the scan keeps the base policy.
 
 ## Policy, baselines, and waivers
 
@@ -47,6 +55,7 @@ dead-code = "warn"
 HAWK011 = "error"
 HAWK012 = "warn"
 HAWK013 = "error"
+HAWK020 = "error"
 
 [[policy.overrides]]
 paths = ["legacy/**"]
@@ -59,7 +68,7 @@ dead-code = "off"
 backend-exposure = "warn"
 ```
 
-Rules can be keyed by either rule code (`HAWK011`, `HAWK012`, `HAWK013`) or check name (`backend-exposure`, `agent-config`, `dependency-review`). By default, high-risk `HAWK012` findings (`mcp-server-modified`, `permission-bypass`, `hooks-disabled`), `HAWK013`, and critical `HAWK011` findings emit `error`, while lower-risk `HAWK012` findings (`mcp-server-added`, `skill-added`, `skill-modified`, `auto-run`, `mcp-auto-enable`) and Supabase missing-RLS / Firebase open-read `HAWK011` findings emit `warn`. You can escalate `HAWK012 = "error"` in `[policy.rules]` or scope temporary waivers in `[[policy.overrides]]`.
+Rules can be keyed by either rule code (`HAWK011`–`HAWK013`, `HAWK020`–`HAWK025`) or check name (`backend-exposure`, `agent-config`, `dependency-review`, `type-escape`, `swallowed-errors`, `over-mocking`, `diff-size`, `strictness-weakening`, `unvalidated-parse`). By default, high-risk `HAWK012` findings (`mcp-server-modified`, `permission-bypass`, `hooks-disabled`), `HAWK013`, and critical `HAWK011` findings emit `error`, while lower-risk `HAWK012` findings (`mcp-server-added`, `skill-added`, `skill-modified`, `auto-run`, `mcp-auto-enable`), Supabase missing-RLS / Firebase open-read `HAWK011` findings, and `HAWK020`–`HAWK025` emit `warn` (`HAWK023` is off unless `diff_size = true`). You can escalate any of `HAWK012` or `HAWK020`–`HAWK025` to `"error"` in `[policy.rules]` (same-PR `hawk:ignore` comments cannot hide `HAWK020`–`HAWK025` once promoted to `error`) or scope temporary waivers in `[[policy.overrides]]`.
 
 1. Run `hawk baseline` once to commit `.hawk-baseline.json`.
 2. On every PR, `hawk check --base origin/main` blocks only new violations.
@@ -104,11 +113,19 @@ Built-in languages: TypeScript, JavaScript, Python, Java, Kotlin, C#, Go, Rust, 
 name = "ruff"
 
 [[plugins]]
+name = "knip"
+
+[[plugins]]
+name = "jscpd"
+
+[[plugins]]
 name = "vulture"
 command = "vulture"
 args = ["src"]
 languages = ["python"]
 ```
+
+Hawk includes 17 built-in opt-in SARIF/JSON presets (see [rules](rules.md#hawk_plugin)). `knip` emits SARIF on stdout; `jscpd` writes its SARIF report to an isolated temporary directory without modifying the repository.
 
 Plugins execute argv-only, never through a shell. Treat `[[plugins]]` as a trust boundary when scanning untrusted repositories.
 

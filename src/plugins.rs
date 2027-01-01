@@ -2,10 +2,38 @@ use crate::config::ExternalPlugin;
 use crate::report::{Finding, Severity};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_FINDINGS_PER_PLUGIN: usize = 200;
+const OUTPUT_DIR_PLACEHOLDER: &str = "{output_dir}";
+static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempDirGuard(PathBuf);
+
+impl TempDirGuard {
+    fn create() -> std::io::Result<Self> {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "hawk-plugin-{}-{nanos}-{seq}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginFormat {
@@ -25,6 +53,7 @@ pub struct PluginPreset {
     pub args: &'static [&'static str],
     pub languages: &'static [&'static str],
     pub format: PluginFormat,
+    pub temp_output_file: Option<&'static str>,
     pub description: &'static str,
 }
 
@@ -35,6 +64,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["check", "--output-format", "json", "--no-fix", "."],
         languages: &["python"],
         format: PluginFormat::Ruff,
+        temp_output_file: None,
         description: "Python linter and code quality analyzer (JSON output).",
     },
     PluginPreset {
@@ -43,6 +73,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["--format", "json", "."],
         languages: &["typescript", "javascript"],
         format: PluginFormat::Oxlint,
+        temp_output_file: None,
         description: "Fast JavaScript/TypeScript linter (JSON output).",
     },
     PluginPreset {
@@ -51,6 +82,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["--format=json"],
         languages: &["bash"],
         format: PluginFormat::Shellcheck,
+        temp_output_file: None,
         description: "Shell script static analyzer (JSON output; pass target script paths in args).",
     },
     PluginPreset {
@@ -59,6 +91,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["--format", "json", "Dockerfile"],
         languages: &[],
         format: PluginFormat::Hadolint,
+        temp_output_file: None,
         description: "Dockerfile linter (JSON output; override args for non-default Dockerfile paths).",
     },
     PluginPreset {
@@ -67,6 +100,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["fs", "--format", "sarif", "--quiet", "."],
         languages: &[],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "Filesystem vulnerability and misconfiguration scanner (SARIF output).",
     },
     PluginPreset {
@@ -75,6 +109,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["--format=sarif", "--offline", "."],
         languages: &[],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "GitHub Actions security analyzer (offline SARIF output).",
     },
     PluginPreset {
@@ -83,6 +118,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["lint", "--format", "json", "."],
         languages: &["sql"],
         format: PluginFormat::Auto,
+        temp_output_file: None,
         description: "SQL linter and style checker (JSON output).",
     },
     PluginPreset {
@@ -91,6 +127,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["run", "--out-format", "sarif"],
         languages: &["go"],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "Go meta-linter aggregating govet, staticcheck, errcheck, unused (SARIF output).",
     },
     PluginPreset {
@@ -99,6 +136,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["analyse", "--error-format=sarif", "--no-progress"],
         languages: &["php"],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "PHP static analyzer for types and dead code (SARIF output).",
     },
     PluginPreset {
@@ -107,6 +145,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["lint", "--reporter", "sarif"],
         languages: &["swift"],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "Swift linter and style analyzer (SARIF output).",
     },
     PluginPreset {
@@ -115,6 +154,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["check", "-d", ".", "-f", "sarif", "-R", "rulesets/java/quickstart.xml"],
         languages: &["java"],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "Java AST analyzer for bugs, code smells, and unused code (SARIF output).",
     },
     PluginPreset {
@@ -123,6 +163,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["--input", ".", "--report", "sarif:/dev/stdout"],
         languages: &["kotlin"],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "Kotlin AST static analyzer for complexity, smells, and bugs (SARIF output).",
     },
     PluginPreset {
@@ -131,6 +172,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["--format", "sarif"],
         languages: &["terraform"],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "Terraform/OpenTofu provider and syntax linter (SARIF output).",
     },
     PluginPreset {
@@ -139,6 +181,7 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["-d", ".", "-o", "sarif", "--quiet"],
         languages: &["terraform"],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "IaC security and compliance scanner for Terraform/K8s/Docker (SARIF output).",
     },
     PluginPreset {
@@ -147,7 +190,34 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
         args: &["iac", "scan", "--path", ".", "--format", "sarif"],
         languages: &["terraform"],
         format: PluginFormat::Sarif,
+        temp_output_file: None,
         description: "Wiz CLI IaC scanner bridging static code to cloud context (SARIF output).",
+    },
+    PluginPreset {
+        name: "knip",
+        command: "knip",
+        args: &["--reporter", "sarif", "--no-progress"],
+        languages: &["typescript", "javascript"],
+        format: PluginFormat::Sarif,
+        temp_output_file: None,
+        description: "JS/TS unused files, exports, and dependencies (SARIF on stdout).",
+    },
+    PluginPreset {
+        name: "jscpd",
+        command: "jscpd",
+        args: &[
+            ".",
+            "--reporters",
+            "sarif",
+            "--output",
+            OUTPUT_DIR_PLACEHOLDER,
+            "--silent",
+            "--no-tips",
+        ],
+        languages: &[],
+        format: PluginFormat::Sarif,
+        temp_output_file: Some("jscpd-report.sarif"),
+        description: "Copy-paste duplication detector (SARIF report via isolated temp directory).",
     },
 ];
 
@@ -180,6 +250,7 @@ struct ResolvedPlugin {
     args: Vec<String>,
     languages: Vec<String>,
     format: PluginFormat,
+    temp_output_file: Option<&'static str>,
 }
 
 impl ResolvedPlugin {
@@ -211,6 +282,7 @@ impl ResolvedPlugin {
         let format = preset
             .map(|p| p.format)
             .unwrap_or_else(|| infer_format_from_meta(&plugin.name, &command));
+        let temp_output_file = preset.and_then(|p| p.temp_output_file);
 
         Self {
             name: plugin.name.clone(),
@@ -218,6 +290,7 @@ impl ResolvedPlugin {
             args,
             languages,
             format,
+            temp_output_file,
         }
     }
 
@@ -289,9 +362,45 @@ fn execute_plugin(root: &Path, plugin: &ResolvedPlugin) -> Vec<Finding> {
     let check_name = format!("plugin:{}", plugin.name);
     let lang = plugin.languages.first().map(String::as_str);
 
+    let (temp_report, resolved_args) = if let Some(filename) = plugin.temp_output_file
+        && plugin
+            .args
+            .iter()
+            .any(|arg| arg.contains(OUTPUT_DIR_PLACEHOLDER))
+    {
+        let guard = match TempDirGuard::create() {
+            Ok(g) => g,
+            Err(e) => {
+                return vec![Finding {
+                    code: "HAWK_PLUGIN".to_string(),
+                    check: check_name,
+                    severity: Severity::Error,
+                    language: lang.map(str::to_string),
+                    file: ".hawk.toml".to_string(),
+                    line: None,
+                    symbol: None,
+                    message: format!(
+                        "Failed to create isolated temp directory for plugin '{}': {e}",
+                        plugin.name
+                    ),
+                    fix: "Check temporary directory permissions and available disk space, then re-run `hawk check`.".to_string(),
+                }];
+            }
+        };
+        let dir_str = guard.0.to_string_lossy().into_owned();
+        let args = plugin
+            .args
+            .iter()
+            .map(|arg| arg.replace(OUTPUT_DIR_PLACEHOLDER, &dir_str))
+            .collect();
+        (Some((guard, filename)), args)
+    } else {
+        (None, plugin.args.clone())
+    };
+
     // Strictly argv-only execution with null stdin so plugins never hang or corrupt LSP/MCP stdio.
     let output = match Command::new(&plugin.command)
-        .args(&plugin.args)
+        .args(&resolved_args)
         .current_dir(root)
         .stdin(Stdio::null())
         .output()
@@ -324,6 +433,18 @@ fn execute_plugin(root: &Path, plugin: &ResolvedPlugin) -> Vec<Finding> {
     let parsed = parse_plugin_output(&plugin.name, plugin.format, lang, root, &stdout);
     if !parsed.is_empty() {
         return parsed;
+    }
+
+    if let Some((ref guard, filename)) = temp_report {
+        let report_path = guard.0.join(filename);
+        if std::fs::symlink_metadata(&report_path).is_ok_and(|m| m.file_type().is_file())
+            && let Ok(report) = std::fs::read_to_string(&report_path)
+        {
+            let from_file = parse_plugin_output(&plugin.name, plugin.format, lang, root, &report);
+            if !from_file.is_empty() {
+                return from_file;
+            }
+        }
     }
 
     if !output.status.success() {
@@ -1074,7 +1195,6 @@ fn truncate_snippet(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
     fn preset_lookup_and_format_parsing() {
@@ -1088,6 +1208,8 @@ mod tests {
             "trivy",
             "zizmor",
             "sqruff",
+            "knip",
+            "jscpd",
         ] {
             assert!(names.contains(&expected), "missing preset {expected}");
         }
@@ -1100,6 +1222,17 @@ mod tests {
         let trivy = resolve_preset("trivy").unwrap();
         assert_eq!(trivy.format, PluginFormat::Sarif);
         assert!(trivy.args.contains(&"sarif"));
+
+        let knip = resolve_preset("knip").unwrap();
+        assert_eq!(knip.format, PluginFormat::Sarif);
+        assert!(knip.args.contains(&"sarif"));
+
+        let jscpd = resolve_preset("jscpd").unwrap();
+        assert_eq!(jscpd.format, PluginFormat::Sarif);
+        assert!(jscpd.args.contains(&"sarif"));
+        assert!(jscpd.args.contains(&OUTPUT_DIR_PLACEHOLDER));
+        assert!(!jscpd.args.contains(&".hawk"));
+        assert_eq!(jscpd.temp_output_file, Some("jscpd-report.sarif"));
 
         assert!(resolve_preset("nonexistent").is_none());
 
@@ -1192,6 +1325,49 @@ mod tests {
             findings[1].fix,
             "Pin actions/checkout to a full commit SHA."
         );
+    }
+
+    #[test]
+    fn parses_knip_and_jscpd_sarif_output() {
+        let root = Path::new("/workspace/repo");
+        let knip = r#"{
+            "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+            "version": "2.1.0",
+            "runs": [{
+                "tool": { "driver": { "name": "knip", "rules": [{ "id": "knip/exports" }] } },
+                "results": [{
+                    "ruleId": "knip/exports",
+                    "level": "error",
+                    "message": { "text": "Unused export: unusedExport" },
+                    "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/used.ts" }, "region": { "startLine": 2 } } }]
+                }]
+            }]
+        }"#;
+        let knip_findings =
+            parse_plugin_output("knip", PluginFormat::Sarif, Some("typescript"), root, knip);
+        assert_eq!(knip_findings.len(), 1);
+        assert_eq!(knip_findings[0].file, "src/used.ts");
+        assert_eq!(knip_findings[0].line, Some(2));
+        assert_eq!(knip_findings[0].code, "HAWK_PLUGIN_knip/exports");
+
+        let jscpd = r#"{
+            "version": "2.1.0",
+            "runs": [{
+                "tool": { "driver": { "name": "jscpd" } },
+                "results": [{
+                    "ruleId": "jscpd/duplicate-code",
+                    "level": "warning",
+                    "message": { "text": "Duplicated code block (44 tokens), duplicated at [src/dup_b.ts:1](0)" },
+                    "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/dup_a.ts" }, "region": { "startLine": 1 } } }]
+                }]
+            }]
+        }"#;
+        let jscpd_findings = parse_plugin_output("jscpd", PluginFormat::Sarif, None, root, jscpd);
+        assert_eq!(jscpd_findings.len(), 1);
+        assert_eq!(jscpd_findings[0].file, "src/dup_a.ts");
+        assert_eq!(jscpd_findings[0].line, Some(1));
+        assert_eq!(jscpd_findings[0].severity, Severity::Warning);
+        assert!(jscpd_findings[0].message.contains("Duplicated code block"));
     }
 
     #[test]
@@ -1392,5 +1568,85 @@ mod tests {
             normalize_path("file:///C:/work/repo/src/my%20file.rs", root),
             "src/my file.rs"
         );
+    }
+
+    #[test]
+    fn jscpd_preset_resolves_temp_output_file_and_never_creates_dot_hawk() {
+        let resolved = ResolvedPlugin::from_config(&ExternalPlugin {
+            name: "jscpd".into(),
+            command: String::new(),
+            args: Vec::new(),
+            languages: Vec::new(),
+        });
+        assert_eq!(resolved.temp_output_file, Some("jscpd-report.sarif"));
+        assert!(resolved.args.iter().any(|a| a == OUTPUT_DIR_PLACEHOLDER));
+        assert!(!resolved.args.iter().any(|a| a == ".hawk"));
+
+        let root_guard = TempDirGuard::create().expect("create test root");
+        let missing = ResolvedPlugin {
+            command: "hawk-nonexistent-jscpd-binary-xyz".into(),
+            ..resolved
+        };
+        let findings = execute_plugin(&root_guard.0, &missing);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].code, "HAWK_PLUGIN");
+        assert!(!root_guard.0.join(".hawk").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn temp_output_file_reads_report_cleans_up_and_ignores_stale_dot_hawk() {
+        let root_guard = TempDirGuard::create().expect("create test root");
+        let stale_dir = root_guard.0.join(".hawk");
+        std::fs::create_dir_all(&stale_dir).expect("create stale .hawk");
+        std::fs::write(
+            stale_dir.join("jscpd-report.sarif"),
+            r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"jscpd"}},"results":[{"ruleId":"jscpd/duplicate-code","level":"warning","message":{"text":"Stale report"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"stale/file.ts"},"region":{"startLine":99}}}]}]}]}"#,
+        )
+        .expect("write stale sarif");
+
+        let make_plugin = |script: &str| ResolvedPlugin {
+            name: "jscpd".into(),
+            command: "sh".into(),
+            args: vec![
+                "-c".into(),
+                script.into(),
+                "_".into(),
+                OUTPUT_DIR_PLACEHOLDER.into(),
+            ],
+            languages: Vec::new(),
+            format: PluginFormat::Sarif,
+            temp_output_file: Some("jscpd-report.sarif"),
+        };
+
+        let ok_plugin = make_plugin(
+            r#"printf '%s' "$1" > seen_dir.txt; printf '%s' '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"jscpd"}},"results":[{"ruleId":"jscpd/duplicate-code","level":"warning","message":{"text":"Duplicated block"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/dup.ts"},"region":{"startLine":5}}}]}]}]}' > "$1/jscpd-report.sarif""#,
+        );
+
+        let findings = execute_plugin(&root_guard.0, &ok_plugin);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, "HAWK_PLUGIN_jscpd/duplicate-code");
+        assert_eq!(findings[0].file, "src/dup.ts");
+        assert_eq!(findings[0].line, Some(5));
+
+        let seen_dir = std::fs::read_to_string(root_guard.0.join("seen_dir.txt")).unwrap();
+        assert!(!seen_dir.is_empty());
+        assert!(
+            !Path::new(&seen_dir).exists(),
+            "temp dir must be deleted on return: {seen_dir}"
+        );
+
+        let empty_ok = make_plugin(
+            r#"printf '%s' '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"jscpd"}},"results":[]}]}' > "$1/jscpd-report.sarif""#,
+        );
+        assert!(execute_plugin(&root_guard.0, &empty_ok).is_empty());
+
+        let failing_plugin = make_plugin("echo 'jscpd crashed' >&2; exit 2");
+        let err_findings = execute_plugin(&root_guard.0, &failing_plugin);
+        assert_eq!(err_findings.len(), 1, "{err_findings:?}");
+        assert_eq!(err_findings[0].code, "HAWK_PLUGIN");
+        assert_eq!(err_findings[0].severity, Severity::Error);
+        assert!(err_findings[0].message.contains("exited with code 2"));
+        assert_ne!(err_findings[0].file, "stale/file.ts");
     }
 }

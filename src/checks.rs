@@ -1,19 +1,26 @@
 use crate::agent_cfg;
+use crate::boundary;
 use crate::cache::{self, CachedDecl, CachedFileEntry, CachedTestCase, ScanCache};
 use crate::ci_sec;
 use crate::config::{self, Config};
 use crate::deps;
 use crate::exposure;
 use crate::coverage;
+use crate::diff_size;
+use crate::escape;
 use crate::git::{self, FileChange, FileStatus};
 use crate::lang::{LanguageRegistry, LanguageSpec};
+use crate::mocking;
 use crate::parse::{self, DeclaredSymbol, TestCase};
 use crate::plugins;
 use crate::report::{CheckReport, Finding, ReportSummary, Severity};
 use crate::analyzers;
 use crate::integrity;
 use crate::secrets;
+use crate::slop;
 use crate::special;
+use crate::strictness;
+use crate::swallow;
 use crate::tamper;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -129,6 +136,16 @@ pub fn run_checks(
     let run_special = check_enabled("test-special-casing", cfg.checks.test_special_casing, opts);
     let run_analyzers = check_enabled("python-analyzers", cfg.checks.python_analyzers, opts);
     let run_silenced = check_enabled("silenced-checks", cfg.checks.silenced_checks, opts);
+    let run_type_escape = check_enabled("type-escape", cfg.checks.type_escape, opts);
+    let run_swallowed = check_enabled("swallowed-errors", cfg.checks.swallowed_errors, opts);
+    let run_over_mocking = check_enabled("over-mocking", cfg.checks.over_mocking, opts);
+    let run_diff_size = check_enabled("diff-size", cfg.checks.diff_size, opts);
+    let run_strictness = check_enabled(
+        "strictness-weakening",
+        cfg.checks.strictness_weakening,
+        opts,
+    );
+    let run_unvalidated = check_enabled("unvalidated-parse", cfg.checks.unvalidated_parse, opts);
 
     let mut checks_run = Vec::new();
     if run_require_tests {
@@ -175,6 +192,24 @@ pub fn run_checks(
     }
     if run_silenced {
         checks_run.push("silenced-checks".to_string());
+    }
+    if run_type_escape {
+        checks_run.push("type-escape".to_string());
+    }
+    if run_swallowed {
+        checks_run.push("swallowed-errors".to_string());
+    }
+    if run_over_mocking {
+        checks_run.push("over-mocking".to_string());
+    }
+    if run_diff_size {
+        checks_run.push("diff-size".to_string());
+    }
+    if run_strictness {
+        checks_run.push("strictness-weakening".to_string());
+    }
+    if run_unvalidated {
+        checks_run.push("unvalidated-parse".to_string());
     }
 
     let default_ignores = config::default_ignore_dirs();
@@ -418,7 +453,94 @@ pub fn run_checks(
         }
     }
 
-    // 9. HAWK010: tamper-detection (diff-aware; evaluated against the base revision)
+    // 9. HAWK020–HAWK025: AI-slop checks on newly added lines (or the whole tree with --all).
+    if run_type_escape || run_swallowed || run_over_mocking || run_unvalidated || run_strictness {
+        let change_rows: Vec<slop::SlopChange> = changes
+            .iter()
+            .map(|ch| slop::SlopChange {
+                rel_path: ch.rel_path.clone(),
+                git_path: ch.git_path.clone(),
+                status: ch.status.clone(),
+            })
+            .collect();
+        let repo_rows: Vec<slop::SlopRepoFile<'_>> = repo_files
+            .iter()
+            .map(|rf| slop::SlopRepoFile {
+                rel_path: rf.rel_path.clone(),
+                lang: rf.lang,
+            })
+            .collect();
+        let slop_files = slop::collect_slop_files(slop::CollectCtx {
+            root: &opts.root,
+            git_root: git_root.as_deref(),
+            base_ref: &opts.base_ref,
+            staged: opts.staged,
+            all: opts.all,
+            in_git_repo,
+            changes: &change_rows,
+            repo_files: &repo_rows,
+            registry,
+        });
+        if run_type_escape {
+            findings.extend(escape::scan_files(&slop_files));
+        }
+        if run_swallowed {
+            findings.extend(swallow::scan_files(&slop_files));
+        }
+        if run_over_mocking {
+            findings.extend(mocking::scan_files(&slop_files));
+        }
+        if run_unvalidated {
+            findings.extend(boundary::scan_files(&slop_files));
+        }
+        if run_strictness {
+            for file in &slop_files {
+                findings.extend(strictness::scan_csharp_nullable(
+                    &file.rel_path,
+                    &file.content,
+                    file.added_lines.as_ref(),
+                ));
+            }
+        }
+    }
+
+    // HAWK024: compiler/type-checker strictness weakenings in config diffs (Python tool config skipped).
+    if run_strictness
+        && in_git_repo
+        && let Some(ref gr) = git_root
+    {
+        let scoped_changes: Vec<FileChange> = changes
+            .iter()
+            .map(|ch| FileChange {
+                path: ch.git_path.clone(),
+                status: ch.status.clone(),
+            })
+            .collect();
+        findings.extend(strictness::scan(
+            &opts.root,
+            gr,
+            &opts.base_ref,
+            opts.staged,
+            &scoped_changes,
+        ));
+    }
+
+    // HAWK023: opt-in oversized diff review flag.
+    if run_diff_size
+        && !opts.all
+        && let Some(ref gr) = git_root
+    {
+        findings.extend(diff_size::scan(
+            &opts.root,
+            gr,
+            &opts.base_ref,
+            opts.staged,
+            cfg.checks.max_diff_lines,
+            &cfg.ignore,
+        ));
+    }
+
+    // 10. HAWK010: tamper-detection (diff-aware; evaluated against the base revision)
     if run_tamper && let Some(ref snap) = base_snapshot {
         let has_sql = raw_changes
             .iter()
@@ -2302,7 +2424,7 @@ fn normalize_rel(p: &Path) -> String {
         .to_string()
 }
 
-fn is_ignored(rel_path: &str, default_ignores: &[&str], user_ignores: &[String]) -> bool {
+pub(crate) fn is_ignored(rel_path: &str, default_ignores: &[&str], user_ignores: &[String]) -> bool {
     let rel = rel_path.trim_start_matches("./");
     if rel
         .split('/')

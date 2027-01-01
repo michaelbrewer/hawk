@@ -12,7 +12,7 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 
 ---
 
-## Built-in Guardrails (`HAWK001`–`HAWK018`)
+## Built-in Guardrails (`HAWK001`–`HAWK018`, `HAWK020`–`HAWK025`)
 
 | Check | Rule Code | What It Catches |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 | `no-secrets` | `HAWK007` | Hardcoded API keys, tokens, private keys, and DB connection strings (redacted in output; scans code + `.env`/YAML/JSON/TOML/Dockerfile, plus committed MCP configs, agent settings, and chat/transcript logs such as `.claude/`, `.cursor/`, `.vscode/mcp.json`, and `.jsonl`). Covers Supabase `sb_secret_` keys and `service_role` JWTs, Stripe `sk_live_`, Anthropic, OpenAI, OpenRouter, xAI, Groq, Linear, Slack, SendGrid, Resend, and Google keys. Intentionally public keys such as Supabase anon/publishable keys, well-known `supabase-demo` JWTs, placeholder/example database URLs, Stripe test keys, and test/fixture paths are ignored. |
 | `ci-supply-chain` | `HAWK008` | Unpinned GitHub Actions (`@v4` vs 40-char SHA), `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening (`continue-on-error: true` / removed `hawk check`), root/unpinned Dockerfiles, and privileged/wildcard-RBAC Kubernetes manifests. |
 | `diff-coverage` | `HAWK009` | Changed executable lines below threshold (`--coverage lcov.info\|coverage.xml\|jacoco.xml --min-coverage 80`) from Jest/Vitest/pytest/Go/Cargo/JaCoCo. |
-| `tamper-detection` | `HAWK010` | Diff-aware policy tampering: disabled checks (including `HAWK011`–`HAWK013`), new ignores, waivers, or `[pretool].allow` entries, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, `disableAllHooks: true`, and removed or weakened Hawk hook/CI runners (including `hawk hook-pretool`). Evaluated against the **base** revision so the weakening cannot hide the finding. |
+| `tamper-detection` | `HAWK010` | Diff-aware policy tampering: disabled checks (including `HAWK011`–`HAWK018` and `HAWK020`–`HAWK025`), weakened policy defaults, raised `max_diff_lines`, new ignores, waivers, or `[pretool].allow` entries, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions (cannot hide `HAWK007`, `HAWK008`, `HAWK011`, or `HAWK020`–`HAWK025` promoted to `error`), `disableAllHooks: true`, and removed or weakened Hawk hook/CI runners (including `hawk hook-pretool`). Evaluated against the **base** revision so the weakening cannot hide the finding. |
 | `backend-exposure` | `HAWK011` | Builder backend mistakes: secret-bearing `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_` / `REACT_APP_` env vars, Supabase service-role usage in client code, Supabase tables created without RLS, disabled RLS, and wide-open Firebase rules. |
 | `agent-config` | `HAWK012` | Diff review of agent configs: **error** on `mcp-server-modified`, `permission-bypass`, and `hooks-disabled`; **warning** on `mcp-server-added`, `skill-added`, `skill-modified`, `auto-run`, and `mcp-auto-enable`. |
 | `dependency-review` | `HAWK013` | Diff review of offline typosquat names close to popular packages (**error**) across `package.json`, `requirements*.txt`/`requirements*.in`, `pyproject.toml`, and `Cargo.toml`. Ordinary new dependencies are not flagged. No registry lookup; scans stay offline. |
@@ -34,7 +34,13 @@ AI coding agents are great at shipping code quickly—and notorious for cutting 
 | `test-special-casing` | `HAWK016` | Production code that checks whether a test runner is active, reads test files, or returns a base test's expected value for its exact input. |
 | `python-analyzers` | `HAWK017` | New findings from installed `ruff` and `ty` versus the base revision (warnings). `pyright`, `mypy`, `bandit`, and `vulture` run only when the repo already configures them. Missing tools are skipped. |
 | `silenced-checks` | `HAWK018` | Newly added `# noqa`, `# type: ignore`, `# ty: ignore` (and similar) suppressions, plus weakened Ruff/ty/mypy/pyright config. |
-| `plugin:<name>` | `HAWK_PLUGIN` | Structured file/line findings from 15 built-in opt-in parallel argv-only external analyzers (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, or any SARIF tool). |
+| `type-escape` | `HAWK020` | Newly added type-escape hatches: `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, and equivalents (`cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Python `# type: ignore` / `# noqa` are handled by `HAWK018`. Default: **warning**. |
+| `swallowed-errors` | `HAWK021` | Empty `catch` blocks, Python `except: pass`, and unambiguous ignored Go errors (`_ = err`, empty `if err != nil {}`). A nearby explanatory comment waives the finding. Default: **warning**. |
+| `over-mocking` | `HAWK022` | Tests that mock the module under test, plus a mock-to-assertion ratio heuristic (≥4 mocks and mocks > 2× assertions). Default: **warning**. |
+| `diff-size` | `HAWK023` | Opt-in oversized-diff review flag (`[checks] diff_size = true`, default `max_diff_lines = 800`). Off by default. Default: **warning**. |
+| `strictness-weakening` | `HAWK024` | Diffs that weaken compiler/type-checker strictness (`tsconfig`/`jsconfig` `strict`/`noImplicitAny`/`strictNullChecks`/…, Java `failOnWarning`/`-Werror`, C# `Nullable`/`TreatWarningsAsErrors`/`#nullable disable`). Python tool config is handled by `HAWK018`. Default: **warning**. |
+| `unvalidated-parse` | `HAWK025` | Narrow TypeScript boundary check for `JSON.parse(...) as T` and `.json() as T` without nearby schema validation. Skips test files and `as unknown`. Default: **warning**. |
+| `plugin:<name>` | `HAWK_PLUGIN` | Structured file/line findings from 17 built-in opt-in parallel argv-only external analyzers (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, `knip`, `jscpd`, or any SARIF tool). |
 
 ---
 
@@ -206,7 +212,7 @@ Hawk is designed around a single canonical, versioned **`CheckReport` JSON schem
 
 - **Open-Source Core (MIT — this repository):**
   - Fast local Rust CLI (`hawk check`, `hawk baseline`, `hawk hooks install`, `hawk issues`, `hawk mcp`, `hawk lsp`, `hawk languages`, `hawk init`)
-  - Built-in multi-language guardrails (`HAWK001`–`HAWK018`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 15 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`)
+  - Built-in multi-language guardrails (`HAWK001`–`HAWK018`, `HAWK020`–`HAWK025`), incremental `.hawk/cache.json`, drop-in [`action.yml`](action.yml) & [`Dockerfile`](Dockerfile), and 17 built-in SARIF/JSON structured plugin presets (`ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, `knip`, `jscpd`)
   - Zero-dependency static HTML dashboard (`--dashboard hawk-report.html`) with one-click agent fix prompts and JSON/SARIF export
 - **Future Hosted Cloud (Commercial):**
   - Ingests the exact same `CheckReport` JSON payload via `POST /v1/reports`

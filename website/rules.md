@@ -1,11 +1,11 @@
 ---
 title: Rules reference
-description: Built-in Hawk guardrails HAWK001 through HAWK018, plus HAWK_PLUGIN findings from opt-in analyzers.
+description: Built-in Hawk guardrails HAWK001 through HAWK018 and HAWK020 through HAWK025, plus HAWK_PLUGIN findings from opt-in analyzers.
 ---
 
 # Rules reference
 
-Hawk ships built-in guardrails `HAWK001`–`HAWK018`. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Each finding includes a deterministic Agent Fix Prompt.
+Hawk ships built-in guardrails `HAWK001`–`HAWK018` and `HAWK020`–`HAWK025`. Diff scans (`--base`, `--staged`, or the default `HEAD` comparison) are the intended PR workflow. Each finding includes a deterministic Agent Fix Prompt.
 
 | Code | Check | What it catches |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Hawk ships built-in guardrails `HAWK001`–`HAWK018`. Diff scans (`--base`, `--s
 | `HAWK007` | `no-secrets` | Hardcoded cloud keys, SaaS/AI tokens (Supabase `sb_secret_`, `service_role` JWTs, Stripe `sk_live_`, Anthropic, OpenAI, OpenRouter, xAI, Groq, Linear, Slack, SendGrid, Resend, Google), private keys, and DB connection strings across source, `.env*`, config files, and committed agent configs/transcripts (`.claude/`, `.cursor/`, `.vscode/mcp.json`, `.jsonl`). Values are redacted. |
 | `HAWK008` | `ci-supply-chain` | Unpinned GitHub Actions, `pull_request_target` + head checkout, `run:` expression injection, `curl \| bash`, secret exfiltration, CI diff weakening, root or unpinned Dockerfiles, and privileged or wildcard-RBAC Kubernetes manifests. |
 | `HAWK009` | `diff-coverage` | Changed executable lines below `--min-coverage` when `--coverage` points at LCOV, Cobertura XML, or JaCoCo XML. |
-| `HAWK010` | `tamper-detection` | Diff-aware policy tampering: disabled checks (including `HAWK011`–`HAWK013`), new ignores, waivers, or `[pretool].allow` entries, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, `disableAllHooks: true`, and removed or weakened Hawk hook/CI runners (including `hawk hook-pretool`). |
+| `HAWK010` | `tamper-detection` | Diff-aware policy tampering: disabled checks (including `HAWK011`–`HAWK018` and `HAWK020`–`HAWK025`), weakened policy defaults, raised `max_diff_lines` thresholds, new ignores, waivers, or `[pretool].allow` entries, baseline edits that hide findings in the same diff, new `hawk:ignore` suppressions, `disableAllHooks: true`, and removed or weakened Hawk hook/CI runners (including `hawk hook-pretool`). |
 | `HAWK011` | `backend-exposure` | Secret-bearing public client env prefixes (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`, `PUBLIC_`), Supabase service-role/`sb_secret_` usage in client code, Supabase tables created without RLS (warning) or with RLS disabled (error), and wide-open Firebase rules. |
 | `HAWK012` | `agent-config` | Diff-aware review of agent configs: **error** on modified existing MCP servers (`mcp-server-modified`), permission bypasses (`permission-bypass`), and disabled hooks (`hooks-disabled`); **warning** on newly added MCP servers (`mcp-server-added`), added/modified skills (`skill-added`, `skill-modified`), `auto-run`, and `mcp-auto-enable`. |
 | `HAWK013` | `dependency-review` | Diff-aware errors for likely offline typosquat package names in dependency manifests (`package.json`, `requirements*.txt`/`requirements*.in`, `pyproject.toml`, `Cargo.toml`). Ordinary new dependencies stay quiet; no registry lookup. |
@@ -27,7 +27,13 @@ Hawk ships built-in guardrails `HAWK001`–`HAWK018`. Diff scans (`--base`, `--s
 | `HAWK016` | `test-special-casing` | Production code that checks whether a test runner is active, reads test files, or returns a base test's expected value for its exact input. |
 | `HAWK017` | `python-analyzers` | New findings from installed `ruff` and `ty` versus the base revision. `pyright`, `mypy`, `bandit`, and `vulture` run only when the repo already configures them. Missing tools are skipped. |
 | `HAWK018` | `silenced-checks` | Newly added `# noqa`, `# type: ignore`, `# ty: ignore`, and similar suppressions, plus weakened Ruff/ty/mypy/pyright config. |
-| `HAWK_PLUGIN` | `plugin:<name>` | Structured file/line findings from opt-in argv-only analyzers. |
+| `HAWK020` | `type-escape` | Newly added type-escape hatches (`as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`, `cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Python `# type: ignore` and `# noqa` stay under `HAWK018`. Default: **warning**. |
+| `HAWK021` | `swallowed-errors` | Empty `catch` blocks, Python `except: pass`, and unambiguous ignored Go errors (`_ = err`, empty `if err != nil {}`). A nearby explanatory comment waives the finding. Default: **warning**. |
+| `HAWK022` | `over-mocking` | Tests that mock the module under test, plus a mock-to-assertion ratio heuristic (≥4 mocks and mocks > 2× assertions). Default: **warning**. |
+| `HAWK023` | `diff-size` | Opt-in oversized-diff review flag (`diff_size = true`, default `max_diff_lines = 800`). **Off** by default; **warning** when enabled. |
+| `HAWK024` | `strictness-weakening` | Diffs that weaken compiler or type-checker strictness (`tsconfig`/`jsconfig` strict flags, Java `failOnWarning`/`-Werror`, C# `Nullable`/`TreatWarningsAsErrors`/`#nullable disable`). Python tool config stays under `HAWK018`. Default: **warning**. |
+| `HAWK025` | `unvalidated-parse` | Narrow TypeScript boundary check for `JSON.parse(...) as T` and `.json() as T` without nearby schema validation. Skips test files and `as unknown`. Default: **warning**. |
+| `HAWK_PLUGIN` | `plugin:<name>` | Structured file/line findings from 17 built-in opt-in argv-only SARIF/JSON analyzers (or custom SARIF tools). |
 
 ## HAWK001 — require tests
 
@@ -63,9 +69,9 @@ hawk check --base origin/main --coverage lcov.info --min-coverage 80
 
 ## HAWK010 — tamper detection
 
-Diff scans evaluate checks (including `HAWK011`–`HAWK013`), ignores, policy, frameworks, and baseline against the **base** revision so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off. Tightening policy is silent; weakenings are errors. After a weakened policy lands on the base branch, it becomes the next baseline. See [ADR 0007](adr/0007-base-revision-tamper-detection.md).
+Diff scans evaluate checks (including `HAWK011`–`HAWK018` and `HAWK020`–`HAWK025`), policy defaults and overrides, `max_diff_lines` thresholds, ignores, frameworks, and baseline against the **base** revision so a working-tree weakening cannot hide the finding it targets. Working-tree policy cannot turn `HAWK010` off. Tightening policy is silent; weakenings are errors. After a weakened policy lands on the base branch, it becomes the next baseline. See [ADR 0007](adr/0007-base-revision-tamper-detection.md).
 
-`HAWK010` watches Antigravity, Claude Code, Cursor, Grok, Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates. It protects both Stop hooks and `hawk hook-pretool`, flags newly added `[pretool].allow` opt-outs in `.hawk.toml`, flags `disableAllHooks: true`, flags newly added or renamed-away weakened Hawk runners, and reports newly added `hawk:ignore` suppressions (error when hiding `HAWK007`, `HAWK008`, or `HAWK011`).
+`HAWK010` watches Antigravity, Claude Code, Cursor, Grok, Codex, Gemini, and Copilot hook files plus GitLab/Hawk CI templates. It protects both Stop hooks and `hawk hook-pretool`, flags newly added `[pretool].allow` opt-outs in `.hawk.toml`, flags `disableAllHooks: true`, flags newly added or renamed-away weakened Hawk runners, flags raised `max_diff_lines` thresholds or weakened policy defaults for `HAWK020`–`HAWK025`, and reports newly added `hawk:ignore` suppressions (error when hiding `HAWK007`, `HAWK008`, or `HAWK011`; warning on ordinary suppressions while still revealing the underlying `HAWK020`–`HAWK025` finding so same-PR ignores cannot hide an `error`-promoted rule).
 
 ## HAWK011 — backend exposure
 
@@ -109,12 +115,36 @@ On diff scans, Hawk runs installed `ruff` and `ty` and reports only findings tha
 
 Flags newly added `# noqa`, `# type: ignore`, `# ty: ignore`, and similar suppressions, plus weakened Ruff/ty/mypy/pyright configuration.
 
+## HAWK020 — type escape
+
+Flags newly added type-escape hatches on diff lines (or whole files with `--all`): `as any`, `as unknown as`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable` (including type-escape rules such as `@typescript-eslint/no-explicit-any`), and language equivalents (`cast(Any`, `@SuppressWarnings("unchecked")`, `#pragma warning disable`, `//nolint`). Respects explicit post-directive explanations (`-- reason`, `@ts-ignore: reason`, preceding-comment `//nolint:<linter>`), skips generated files, and leaves Python `# type: ignore` and `# noqa` to `HAWK018` (`silenced-checks`). Defaults to **warning**; escalate to `error` in `[policy.rules]`.
+
+## HAWK021 — swallowed errors
+
+Flags newly added empty `catch` blocks and empty promise `.catch(() => {})` / `.catch(function() {})` handlers (TypeScript, JavaScript, Java, C#), Python `except: pass` / `...`, and unambiguous ignored Go errors (`_ = err`, empty `if err != nil {}`, `if err := f(); err != nil {}`). A nearby explanatory comment waives the finding. Defaults to **warning**.
+
+## HAWK022 — over-mocking
+
+Flags tests that mock the module under test (inferred from the test filename) and tests whose mock-to-assertion ratio exceeds the heuristic threshold (≥4 mocks and mocks > 2× assertions). Defaults to **warning**.
+
+## HAWK023 — diff size
+
+Opt-in oversized-diff review flag (**off** by default). Enable with `[checks] diff_size = true`; defaults to `max_diff_lines = 800` and **warning** severity. Raising `max_diff_lines` in a PR diff is flagged by `HAWK010`.
+
+## HAWK024 — strictness weakening
+
+Diff-aware check for weakened compiler or type-checker strictness: TypeScript/JavaScript `tsconfig`/`jsconfig` strict flags (`strict`, `noImplicitAny`, `strictNullChecks`, and related strict options), Java `failOnWarning`/`-Werror`, and C# `Nullable`/`TreatWarningsAsErrors`/`#nullable disable`. Python tool config stays under `HAWK018` (`silenced-checks`). Defaults to **warning**.
+
+## HAWK025 — unvalidated parse
+
+Narrow TypeScript boundary check for newly added `JSON.parse(...) as T` and `.json() as T` assertions without nearby schema validation (for example Zod or Valibot). Skips test files and `as unknown`. Defaults to **warning**.
+
 ## HAWK_PLUGIN
 
-Opt-in `[[plugins]]` run in parallel, argv-only, with a 200-finding cap. Built-in presets: `ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`.
+Opt-in `[[plugins]]` run in parallel, argv-only, with a 200-finding cap. 17 built-in SARIF/JSON presets: `ruff`, `oxlint`, `golangci-lint`, `phpstan`, `swiftlint`, `pmd`, `detekt`, `tflint`, `checkov`, `trivy`, `zizmor`, `wiz`, `shellcheck`, `hadolint`, `sqruff`, `knip`, `jscpd`.
 
 ## Suppressions and policy
 
-- `hawk:ignore` is honored by `HAWK006`, `HAWK007`, `HAWK008`, and `HAWK011` only.
+- `hawk:ignore` is honored locally by `HAWK006`, `HAWK007`, `HAWK008`, `HAWK011`, and line-scoped `HAWK020`–`HAWK025` checks. Same-PR `hawk:ignore` comments are flagged by `HAWK010` and cannot hide `HAWK007`, `HAWK008`, `HAWK011`, or `HAWK020`–`HAWK025` when promoted to `error`.
 - Per-rule `off` / `warn` / `error`, path overrides, and expiring waivers live in [configuration](configuration.md).
 - `hawk baseline` snapshots legacy findings so PRs block only new violations.
