@@ -117,43 +117,48 @@ fn error_response(id: Value, code: i64, message: String) -> String {
     .to_string()
 }
 
+fn check_input_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "Repository or directory path to scan (default: \".\")"
+            },
+            "base": {
+                "type": "string",
+                "description": "Git ref to diff against (default: \"HEAD\")"
+            },
+            "all": {
+                "type": "boolean",
+                "description": "Scan all files in the repository instead of only git-changed files"
+            },
+            "staged": {
+                "type": "boolean",
+                "description": "Inspect staged git changes only"
+            },
+            "only": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Run only specific checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks, type-escape, swallowed-errors, over-mocking, diff-size, strictness-weakening, unvalidated-parse)"
+            },
+            "skip": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Skip specific checks"
+            }
+        }
+    })
+}
+
 fn tools_list() -> Value {
+    let schema = check_input_schema();
     json!({
         "tools": [
             {
                 "name": "hawk_check",
                 "description": "Run hawk guardrails (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks, type-escape, swallowed-errors, over-mocking, diff-size, strictness-weakening, unvalidated-parse) on a repository path, applying base-revision policy and baseline ratcheting.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": {
-                        "path": {
-                            "type": "string",
-                            "description": "Repository or directory path to scan (default: \".\")"
-                        },
-                        "base": {
-                            "type": "string",
-                            "description": "Git ref to diff against (default: \"HEAD\")"
-                        },
-                        "all": {
-                            "type": "boolean",
-                            "description": "Scan all files in the repository instead of only git-changed files"
-                        },
-                        "staged": {
-                            "type": "boolean",
-                            "description": "Inspect staged git changes only"
-                        },
-                        "only": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "Run only specific checks (require-tests, no-removed-tests, require-assertions, dead-code, no-secrets, ci-supply-chain, tamper-detection, backend-exposure, agent-config, dependency-review, test-integrity, test-settings, test-special-casing, python-analyzers, silenced-checks, type-escape, swallowed-errors, over-mocking, diff-size, strictness-weakening, unvalidated-parse)"
-                        },
-                        "skip": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "Skip specific checks"
-                        }
-                    }
-                }
+                "inputSchema": schema
             },
             {
                 "name": "hawk_languages",
@@ -167,6 +172,11 @@ fn tools_list() -> Value {
                         }
                     }
                 }
+            },
+            {
+                "name": "hawk_review_prompt",
+                "description": "Generate a deterministic cross-model Markdown review prompt containing the git diff summary, Hawk guardrail findings with Agent Fix Prompts, and areas static checks could not judge.",
+                "inputSchema": schema
             }
         ]
     })
@@ -202,32 +212,33 @@ fn handle_tools_call(params: Option<&Value>) -> Result<Value, (i64, String)> {
     match name {
         "hawk_check" => tool_hawk_check(args),
         "hawk_languages" => tool_hawk_languages(args),
+        "hawk_review_prompt" => tool_hawk_review_prompt(args),
         _ => Err((ERR_INVALID_PARAMS, format!("Unknown tool: {name}"))),
     }
 }
 
-fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
+struct ParsedCheckArgs {
+    opts: CheckOptions,
+    plugins_skipped_for_mcp: bool,
+}
+
+fn parse_check_args(args: &Map<String, Value>) -> Result<ParsedCheckArgs, (i64, String)> {
     let path_str = opt_string(args, "path")?.unwrap_or_else(|| ".".to_string());
     let base_ref = opt_string(args, "base")?.unwrap_or_else(|| "HEAD".to_string());
     let all = opt_bool(args, "all")?.unwrap_or(false);
     let staged = opt_bool(args, "staged")?.unwrap_or(false);
     let only = opt_string_vec(args, "only")?;
     let mut skip = opt_string_vec(args, "skip")?.unwrap_or_default();
+
     // Never execute untrusted repo [[plugins]] automatically over MCP unless explicitly trusted.
-    if std::env::var("HAWK_TRUST_PLUGINS").ok().as_deref() != Some("1")
-        && !skip.iter().any(|s| s.eq_ignore_ascii_case("plugins"))
-    {
+    let plugins_skipped_for_mcp =
+        std::env::var("HAWK_TRUST_PLUGINS").ok().as_deref() != Some("1");
+    if plugins_skipped_for_mcp && !skip.iter().any(|s| s.eq_ignore_ascii_case("plugins")) {
         skip.push("plugins".to_string());
     }
 
-    let target = PathBuf::from(&path_str);
-    if !target.exists() {
-        return Ok(tool_error(format!("Path does not exist: {}", target.display())));
-    }
-    let root = fs::canonicalize(&target).unwrap_or(target);
-
     let opts = CheckOptions {
-        root: root.clone(),
+        root: PathBuf::from(&path_str),
         base_ref,
         staged,
         all,
@@ -238,7 +249,27 @@ fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
         min_coverage: 80.0,
     };
 
-    let outcome = match crate::run_with_policy(&opts, None, None, false) {
+    Ok(ParsedCheckArgs {
+        opts,
+        plugins_skipped_for_mcp,
+    })
+}
+
+fn resolve_target_root(target: &Path) -> Result<PathBuf, Value> {
+    if !target.exists() {
+        return Err(tool_error(format!("Path does not exist: {}", target.display())));
+    }
+    Ok(fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf()))
+}
+
+fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
+    let mut parsed = parse_check_args(args)?;
+    parsed.opts.root = match resolve_target_root(&parsed.opts.root) {
+        Ok(root) => root,
+        Err(err_val) => return Ok(err_val),
+    };
+
+    let outcome = match crate::run_with_policy(&parsed.opts, None, None, false) {
         Ok(o) => o,
         Err(e) => return Ok(tool_error(e)),
     };
@@ -261,6 +292,30 @@ fn tool_hawk_check(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
             { "type": "text", "text": report_json }
         ],
         "isError": !report.passed
+    }))
+}
+
+fn tool_hawk_review_prompt(args: &Map<String, Value>) -> Result<Value, (i64, String)> {
+    let mut parsed = parse_check_args(args)?;
+    parsed.opts.root = match resolve_target_root(&parsed.opts.root) {
+        Ok(root) => root,
+        Err(err_val) => return Ok(err_val),
+    };
+
+    let (_outcome, prompt) = match crate::review::generate_review_prompt(
+        &parsed.opts,
+        None,
+        None,
+        false,
+        parsed.plugins_skipped_for_mcp,
+    ) {
+        Ok(res) => res,
+        Err(e) => return Ok(tool_error(e)),
+    };
+
+    Ok(json!({
+        "content": [{ "type": "text", "text": prompt }],
+        "isError": false
     }))
 }
 
@@ -438,6 +493,7 @@ fn opt_string_vec(
 mod tests {
     use super::*;
     use crate::policy;
+    use std::process::Command;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_temp_dir(label: &str) -> PathBuf {
@@ -493,13 +549,16 @@ mod tests {
         let tools = resp["result"]["tools"]
             .as_array()
             .expect("tools should be an array");
-        assert_eq!(tools.len(), 2);
+        assert_eq!(tools.len(), 3);
 
         let names: Vec<&str> = tools
             .iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names, vec!["hawk_check", "hawk_languages"]);
+        assert_eq!(
+            names,
+            vec!["hawk_check", "hawk_languages", "hawk_review_prompt"]
+        );
 
         for tool in tools {
             assert_eq!(tool["inputSchema"]["type"], "object");
@@ -606,6 +665,96 @@ mod tests {
         assert!(recheck_report.passed);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tools_call_hawk_review_prompt_returns_non_error_prompt_with_findings_and_blind_spots() {
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let dir = make_temp_dir("review-prompt");
+        let _guard = Cleanup(dir.clone());
+
+        let run_git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .output()
+                .expect("git must be installed");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+
+        run_git(&["init", "-q", "-b", "main"]);
+        run_git(&["config", "user.email", "test@hawk.dev"]);
+        run_git(&["config", "user.name", "Hawk Test"]);
+        fs::write(dir.join("README.md"), "# demo\n").expect("write readme");
+        run_git(&["add", "-A"]);
+        run_git(&["commit", "-q", "-m", "init"]);
+
+        // Add an untested/assertion-less test file to trigger HAWK004 in the working-tree diff.
+        fs::write(
+            dir.join("test_sample.py"),
+            "def test_missing_assertion():\n    x = 1 + 1\n",
+        )
+        .expect("write test file");
+
+        let req = json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "hawk_review_prompt",
+                "arguments": {
+                    "path": dir.to_string_lossy()
+                }
+            }
+        })
+        .to_string();
+
+        let resp: Value =
+            serde_json::from_str(&handle_jsonrpc_line(&req).expect("should respond"))
+                .expect("valid JSON");
+        assert_eq!(resp["result"]["isError"], false);
+
+        let content = resp["result"]["content"].as_array().expect("content array");
+        assert_eq!(content.len(), 1);
+        let prompt = content[0]["text"].as_str().expect("prompt text");
+
+        assert!(prompt.contains("## Diff Summary"));
+        assert!(prompt.contains("`A` `test_sample.py` (+2/-0, python)"));
+        assert!(prompt.contains("## Hawk Findings & Agent Fix Prompts"));
+        assert!(prompt.contains("HAWK004"));
+        assert!(prompt.contains("**Fix prompt:**"));
+        assert!(prompt.contains("## Areas Static Checks Could Not Judge"));
+        assert!(prompt.contains("HAWK_TRUST_PLUGINS=1"));
+
+        // Non-existent path returns a tool error.
+        let missing_req = json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "hawk_review_prompt",
+                "arguments": {
+                    "path": dir.join("does-not-exist").to_string_lossy()
+                }
+            }
+        })
+        .to_string();
+        let missing_resp: Value =
+            serde_json::from_str(&handle_jsonrpc_line(&missing_req).expect("should respond"))
+                .expect("valid JSON");
+        assert_eq!(missing_resp["result"]["isError"], true);
     }
 
     #[test]
