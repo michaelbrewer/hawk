@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
 ### Added
 - **Cross-model review prompt (`hawk review-prompt` & MCP `review_prompt`):** emits a deterministic review packet combining diff metadata, Hawk findings, and unjudged semantic/architectural blind spots so frontier-model reviewers focus tokens on logic rather than mechanical checks (#30).
 - **Onboarding preview & `AGENTS.md` guidance (`hawk init`):** adds `--dry-run` previewing before writes, opt-in `--agents-md` to insert/update a delimited `<!-- hawk-guardrail:start -->` block in `AGENTS.md`, and expanded agent rules (#33).

@@ -29,7 +29,14 @@ See [CHANGELOG.md](CHANGELOG.md) for shipped release details, [CONTRIBUTING.md](
 - **AI-slop guardrails (`HAWK020`–`HAWK025`) & 17 plugin presets:** diff-scoped warning checks for type escapes, swallowed errors, over-mocking, opt-in `diff-size` (`max_diff_lines = 800`), compiler strictness weakening, and unvalidated TypeScript boundary parses, plus `knip` and isolated-temp-dir `jscpd` SARIF presets.
 - **Zensical documentation site:** dedicated multi-page site (`website/*.md`) with strict CI rule-parity verification, custom SVG logo, and `v0.3.0` social preview.
 
-## Planned (after `v0.3` & Commercial Hawk Cloud)
+## Shipped (`v0.4`)
+
+- **Cross-model review handoff (`hawk review-prompt` & MCP `review_prompt`):** emits a deterministic review packet with diff metadata, findings, and unjudged blind spots so frontier models focus tokens on semantic and architectural judgment.
+- **Safer onboarding & repo guidance (`hawk init --dry-run` / `--agents-md`):** previews tailored configs before writing, optionally inserts a delimited `<!-- hawk-guardrail:start -->` block in `AGENTS.md`, and aligns starter checks and rules.
+- **Stronger builder & CI guardrails:** blocks unforced `prisma db push`, `drizzle-kit push`, and `supabase db push` in `hawk hook-pretool`, narrows `HAWK011` client-exposure exemptions, and flags oversized inline scripts in GitHub Actions `run:` blocks (`HAWK008`).
+- **Multi-language signal hardening:** PowerShell `Verb-Noun` + here-strings, Swift Testing inline `@Test func` (including backticked names), Terraform `.tftest.*` + placeholder PEM filtering, Bash heredocs + nested `$(...)`, Homebrew Cask/Formula `HAWK001` skips, Python `pytestmark` alias resolution (`HAWK014`), `HAWK018` 1-based line numbers + `--staged` index reads, and `HAWK020` test/type-test skips.
+
+## Planned (after `v0.4` & Commercial Hawk Cloud)
 
 ### Open-Source CLI (MIT)
 

@@ -2,7 +2,7 @@
 
 Reproducible terminal demo, 15-second LinkedIn clip guide, and grounded builder-to-builder posts for **Hawk** — *sub-second Rust guardrails that keep AI coding agents honest*.
 
-Every number, rule code, and CLI flag below is verified against `hawk 0.3.0` (`main` pre-`v0.4.0`, macOS arm64 release binary `~5.9 MB`, 6 direct Cargo crates, zero runtime dependencies).
+Every number, rule code, and CLI flag below is verified against `hawk 0.4.0` (macOS arm64 release binary `~5.9 MB`, 6 direct Cargo crates, zero runtime dependencies).
 
 ---
 
