@@ -3413,3 +3413,127 @@ jobs:
     assert_eq!(all_code, 1, "PR-triggered auto-approve must fail --all: {all_report}");
     assert_eq!(all_report["findings"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn swift_corelocation_and_protocol_conformance_avoid_bogus_keen006() {
+    let repo = TempRepo::new("swift_corelocation_keen006");
+    repo.write(
+        "Sources/App/CurrentLocationMonitor.swift",
+        r#"import CoreBluetooth
+import CoreLocation
+import Foundation
+import WebKit
+
+protocol CustomWorkerDelegate: AnyObject {
+    func didFinishCustomWork()
+}
+
+@MainActor
+final class CurrentLocationMonitor: NSObject {
+    private var manager: CLLocationManager?
+
+    func start() {
+        let mgr = CLLocationManager()
+        mgr.delegate = self
+        manager = mgr
+        mgr.requestWhenInUseAuthorization()
+    }
+}
+
+extension CurrentLocationMonitor
+    : CLLocationManagerDelegate
+{
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {}
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {}
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+    private func deadExtensionHelper() {}
+}
+
+@MainActor extension CurrentLocationMonitor: URLSessionDelegate {
+    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {}
+}
+
+extension CurrentLocationMonitor: CustomWorkerDelegate {
+    func didFinishCustomWork() {}
+}
+
+extension CurrentLocationMonitor {
+    func deadPlainExtensionHelper() {}
+}
+
+@MainActor final class InlineDelegateController:
+    NSObject,
+    CLLocationManagerDelegate,
+    CBCentralManagerDelegate,
+    WKNavigationDelegate
+{
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {}
+    func centralManagerDidUpdateState(_ central: CBCentralManager) {}
+    func webView(
+        _ webView: WKWebView,
+        didFinish navigation: WKNavigation!
+    ) {}
+    func deadInlineHelper() {}
+}
+
+final class AppStore: ObservableObject {
+    func toggleUnusedMode() {}
+}
+
+@available(macOS 14.0, *) func deadAvailSameLine() {}
+@inline(__always) func deadInlineAlwaysSameLine() {}
+"#,
+    );
+    repo.write(
+        "Sources/App/Entry.swift",
+        r#"@main
+struct AppEntry {
+    static func main() {
+        let m = CurrentLocationMonitor()
+        m.start()
+        _ = InlineDelegateController()
+        _ = AppStore()
+    }
+}
+"#,
+    );
+    repo.commit("add swift delegates and unused helpers");
+
+    let (code, report) = run_keenrule(&repo.dir, &["--all", "--only", "dead-code", "--no-cache"]);
+    assert_eq!(code, 1, "expected only true dead Swift helpers to fail KEEN006: {report}");
+    let findings = report["findings"].as_array().unwrap();
+    let flagged: Vec<&str> = findings
+        .iter()
+        .filter(|f| f["code"] == "KEEN006")
+        .filter_map(|f| f["symbol"].as_str())
+        .collect();
+
+    for allowed in [
+        "locationManagerDidChangeAuthorization",
+        "locationManager",
+        "urlSession",
+        "didFinishCustomWork",
+        "centralManagerDidUpdateState",
+        "webView",
+    ] {
+        assert!(
+            !flagged.contains(&allowed),
+            "Swift delegate/protocol method '{allowed}' must not be flagged by KEEN006: {findings:?}"
+        );
+    }
+
+    for dead in [
+        "deadExtensionHelper",
+        "deadPlainExtensionHelper",
+        "deadInlineHelper",
+        "toggleUnusedMode",
+        "deadAvailSameLine",
+        "deadInlineAlwaysSameLine",
+    ] {
+        assert!(
+            flagged.contains(&dead),
+            "unused Swift method '{dead}' must still be flagged by KEEN006: {findings:?}"
+        );
+    }
+    assert_eq!(flagged.len(), 6, "unexpected KEEN006 findings: {findings:?}");
+}
