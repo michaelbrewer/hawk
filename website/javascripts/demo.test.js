@@ -101,8 +101,8 @@ test("landing demo keeps KEEN001 through KEEN009 examples from the original site
   }
 });
 
-test("landing demo pins the v0.6.0 GitHub Action SHA and real readiness tier labels", () => {
-  assert.match(source, /michaelbrewer\/keenrule@7b3d392e59d1c9c0b883918781a093e561836869 # v0\.6\.0/);
+test("landing demo pins the v0.6.1 GitHub Action SHA and real readiness tier labels", () => {
+  assert.match(source, /michaelbrewer\/keenrule@739397c557992cb3a64a59a794fc801be22b37fd # v0\.6\.1/);
   assert.match(source, /Tier 1: Guarded Local Editing/);
   assert.match(source, /Tier 3: Hardened Repo Posture/);
   assert.equal(STAGES.release.fail.actionLabel, "Auto-Pin & Export SARIF \u2192");
