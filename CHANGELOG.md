@@ -6,12 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Cross-model review prompt (`hawk review-prompt` & MCP `review_prompt`):** emits a deterministic review packet combining diff metadata, Hawk findings, and unjudged semantic/architectural blind spots so frontier-model reviewers focus tokens on logic rather than mechanical checks (#30).
+- **Onboarding preview & `AGENTS.md` guidance (`hawk init`):** adds `--dry-run` previewing before writes, opt-in `--agents-md` to insert/update a delimited `<!-- hawk-guardrail:start -->` block in `AGENTS.md`, and expanded agent rules (#33).
+- **Pre-tool ORM/Supabase schema push guard (`hawk hook-pretool`):** blocks unforced `prisma db push`, `drizzle-kit push`, and `supabase db push` commands in addition to forced resets, while still allowing `--help` and `--dry-run` (#27).
+- **HAWK008 (`ci-supply-chain`):** flags oversized inline scripts inside GitHub Actions `run:` blocks so complex logic moves into reviewed, linted script files (#24).
+
 ### Fixed
-- **HAWK001:** skip Homebrew Cask and Formula packaging manifests (`Casks/*.rb`, `Formula/*.rb`, `packaging/homebrew/*.rb` matching Homebrew DSL) while keeping Ruby app and library files (`lib/`, `app/`, `src/`) enforced.
-- **HAWK006:** treat PowerShell `Verb-Noun` hyphenated function names as single identifiers, handle PowerShell here-strings (`@"\n...\n"@` / `@'\n...\n'@`), and handle Bash heredocs (`<<SQL`, `<<-EOF`, `<< 'EOF'`), escaped backticks, and nested double-quoted `$(...)` command substitutions so same-file and cross-file calls are recognized while unused helpers still fail.
-- **HAWK001 / HAWK002:** parse inline Swift Testing `@Test func` declarations (including backticked names) on the same line instead of falling through into body calls like `URL(...)`, preventing false test-removal and missing-test findings.
-- **HAWK007:** treat Terraform `*.tftest.hcl` / `*.tftest.json` test files as test fixtures and skip placeholder PEM private-key blocks (such as `YourKeyHere` or `<your-key-here>`, single-line escaped or multi-line) while still catching real private keys.
-- **HAWK018:** populate 1-based `line` numbers for newly added Python suppressions (`# noqa`, `# type: ignore`, etc.) and weakened Python tool configuration entries (reading from the git index under `--staged`).
+- **HAWK020 (`type-escape`):** skip test and type-test files so legitimate test-harness type assertions do not trigger AI-slop warnings (#35).
+- **HAWK014 (`test-integrity`):** resolve intra-file Python `pytestmark` aliases and variable bindings when diffing test inventories (#34).
+- **HAWK011 (`backend-exposure`):** narrow Pages Router and `examples/` exemptions so real client-side secret exposure is caught while placeholder fixtures remain ignored (#27).
+- **HAWK017 / `hawk init` / `HAWK012` docs:** keep unconfigured `HAWK017` analyzer findings as warnings, share starter checks in `hawk init` (dropping the stale `vulture` plugin entry), and align `HAWK012` skill directory docs with `agent_cfg` (#25).
+- **HAWK001:** skip Homebrew Cask and Formula packaging manifests (`Casks/*.rb`, `Formula/*.rb`, `packaging/homebrew/*.rb` matching Homebrew DSL) while keeping Ruby app and library files (`lib/`, `app/`, `src/`) enforced (#26).
+- **HAWK006:** treat PowerShell `Verb-Noun` hyphenated function names as single identifiers, handle PowerShell here-strings (`@"\n...\n"@` / `@'\n...\n'@`), and handle Bash heredocs (`<<SQL`, `<<-EOF`, `<< 'EOF'`), escaped backticks, and nested double-quoted `$(...)` command substitutions so same-file and cross-file calls are recognized while unused helpers still fail (#26).
+- **HAWK001 / HAWK002:** parse inline Swift Testing `@Test func` declarations (including backticked names) on the same line instead of falling through into body calls like `URL(...)`, preventing false test-removal and missing-test findings (#26).
+- **HAWK007:** treat Terraform `*.tftest.hcl` / `*.tftest.json` test files as test fixtures and skip placeholder PEM private-key blocks (such as `YourKeyHere` or `<your-key-here>`, single-line escaped or multi-line) while still catching real private keys (#26).
+- **HAWK018:** populate 1-based `line` numbers for newly added Python suppressions (`# noqa`, `# type: ignore`, etc.) and weakened Python tool configuration entries (reading from the git index under `--staged`) (#26).
 
 ## [0.3.0] - 2026-12-31
 

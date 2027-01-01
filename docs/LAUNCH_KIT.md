@@ -2,7 +2,7 @@
 
 Reproducible terminal demo, 15-second LinkedIn clip guide, and grounded builder-to-builder posts for **Hawk** — *sub-second Rust guardrails that keep AI coding agents honest*.
 
-Every number, rule code, and CLI flag below is verified against `hawk 0.1.0` (macOS arm64 release binary `~4.7 MB`, 6 direct Cargo crates, zero runtime dependencies).
+Every number, rule code, and CLI flag below is verified against `hawk 0.3.0` (`main` pre-`v0.4.0`, macOS arm64 release binary `~5.9 MB`, 6 direct Cargo crates, zero runtime dependencies).
 
 ---
 
@@ -51,17 +51,18 @@ Spend enough time reviewing AI-generated PRs and you start catching the same qui
 
 Asking another LLM to police the first LLM is slow, noisy, and burns tokens on deterministic checks.
 
-So I built Hawk — a single ~4.7 MB Rust binary (MIT, zero runtime dependencies) that catches those shortcuts locally in milliseconds and prints exact Agent Fix Prompts meant to be fed straight back to the coding agent.
+So I built Hawk — a single ~5.9 MB Rust binary (MIT, zero runtime dependencies) that catches those shortcuts locally in milliseconds and prints exact Agent Fix Prompts meant to be fed straight back to the coding agent.
 
-What v0.1.0 ships out of the box:
-- HAWK001–HAWK009: monorepo-scoped require-tests, deleted/skipped test blocking, empty/tautological assertion checks, lexical dead-code detection, redacted secret scanning, CI/Docker/K8s supply-chain + anti-weakening checks, and LCOV/Cobertura/JaCoCo diff coverage
-- 16 languages & IaC stacks (TS/JS, Python, Java, Kotlin, C#, Go, Rust, PHP, C/C++, SQL, Terraform, Swift, Ruby, Bash, PowerShell) + 15 opt-in parallel SARIF/JSON presets (ruff, oxlint, golangci-lint, trivy, zizmor, shellcheck, hadolint, and more)
-- hawk fix --pin-actions to resolve mutable @v4 action tags to 40-char commit SHAs, plus hawk init --detect, hawk baseline for legacy repos, an offline HTML dashboard, read-only hawk mcp, native hawk lsp, and one-command hooks for Antigravity, Claude Code, Cursor, Grok CLI, and Git
+What v0.3+ ships out of the box:
+- HAWK001–HAWK018 & HAWK020–HAWK025 (24 built-in rules): monorepo-scoped require-tests, deleted/skipped test blocking, empty/tautological assertion checks, lexical dead-code detection, redacted secret scanning (including agent configs & transcripts), CI/Docker/K8s supply-chain + anti-weakening checks, LCOV/Cobertura/JaCoCo diff coverage, base-revision tamper detection, backend exposure & dependency typosquat guards, Python test integrity, and AI-slop guardrails
+- Pre-tool destructive-command guard (`hawk hook-pretool`) blocking accidental `rm -rf`, `git push --force`, `DROP TABLE`, and ORM/Supabase schema pushes before execution
+- 16 languages & IaC stacks (TS/JS, Python, Java, Kotlin, C#, Go, Rust, PHP, C/C++, SQL, Terraform, Swift, Ruby, Bash, PowerShell) + 17 opt-in parallel SARIF/JSON presets (ruff, oxlint, knip, jscpd, golangci-lint, trivy, zizmor, shellcheck, hadolint, and more)
+- `hawk review-prompt` (CLI + MCP) to hand deterministic findings and blind spots to a cross-model reviewer, `hawk fix --pin-actions`, `hawk init --detect --dry-run --agents-md`, `hawk baseline`, offline HTML dashboard, read-only `hawk mcp`, native `hawk lsp`, and one-command hooks for Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, Copilot, and Git
 
 A few real details from dogfooding it:
-- Scanned a 7,800-file Go/Terraform/TS monorepo locally in a few hundred milliseconds and scanned my own Windows Rust repo in 82 ms, catching 10 unpinned GitHub Actions right away
+- Scanned a 7,500+ file Go/Terraform/TS monorepo locally (`coder/coder` `HEAD~10` caught real assertion-free test bugs), a 1,032-file TypeScript/Bash monorepo in under 1 second, and my own Swift/Rust repos in under a second
 - Strictly offline by default (no telemetry, untrusted repo plugins disabled in MCP/LSP unless explicitly opted in)
-- Honest tradeoff: v0.1 uses a fast comment/string-aware lexical scanner instead of heavy AST/taint engines (so it complements Semgrep/CodeQL/SonarQube rather than replacing them)
+- Honest tradeoff: Hawk uses a fast comment/string-aware lexical scanner instead of heavy AST/taint engines (so it complements Semgrep/CodeQL/SonarQube rather than replacing them)
 
 Open-sourced under MIT if anyone else wants faster guardrails for agent PRs:
 https://github.com/michaelbrewer/hawk
@@ -75,13 +76,13 @@ What's the sneakiest shortcut an AI coding agent has tried to slip into your rep
 ### Option 2 — Short & punchy
 
 ```text
-Open-sourced a small Rust CLI I built to keep AI coding agents honest: Hawk (MIT, ~4.7 MB, zero runtime dependencies).
+Open-sourced a small Rust CLI I built to keep AI coding agents honest: Hawk (MIT, ~5.9 MB, zero runtime dependencies).
 
-When an agent deletes a failing test, adds .skip, writes assert True, leaves dead helpers, hardcodes a key, or weakens CI (continue-on-error: true / unpinned @v4 actions), Hawk catches it locally in ~100 ms across 16 languages and prints exact Fix Prompts to send straight back to the agent.
+When an agent deletes a failing test, adds .skip, writes assert True, leaves dead helpers, hardcodes a key, slips in `as any` / empty catches, or weakens CI (continue-on-error: true / unpinned @v4 actions), Hawk catches it locally across 16 languages and prints exact Fix Prompts to send straight back to the agent.
 
-Includes diff-coverage (LCOV/Cobertura/JaCoCo), hawk fix --pin-actions, baseline ratcheting for legacy repos, 15 opt-in SARIF/JSON plugin presets, read-only MCP, native LSP, and one-command hooks for Antigravity, Claude Code, Cursor, Grok CLI, and Git.
+Includes 24 built-in rules (HAWK001–HAWK018, HAWK020–HAWK025), pre-tool destructive-command hooks, diff-coverage (LCOV/Cobertura/JaCoCo), `hawk review-prompt`, `hawk fix --pin-actions`, baseline ratcheting, 17 opt-in SARIF/JSON plugin presets, read-only MCP, native LSP, and one-command hooks for Antigravity, Claude Code, Cursor, Grok CLI, Codex, Gemini CLI, Copilot, and Git.
 
-Repo & prebuilt binaries (v0.1.0): https://github.com/michaelbrewer/hawk
+Repo & prebuilt binaries: https://github.com/michaelbrewer/hawk
 Overview: https://michaelbrewer.github.io/hawk/
 
 What's one guardrail you refuse to let coding agents bypass?
@@ -114,4 +115,4 @@ MIT open source: https://github.com/michaelbrewer/hawk
 
 - **Deep taint / cross-file dataflow SAST:** keep Semgrep, CodeQL, or SonarQube for injection/dataflow tracing — Hawk complements them as the sub-second local agent loop and ingests their SARIF output.
 - **CVE / SBOM databases:** Hawk never auto-downloads third-party scanners; wire explicitly pinned local binaries (`trivy`, `zizmor`, `hadolint`, `shellcheck`, `checkov`, `wiz`, etc.) via `[[plugins]]` in `.hawk.toml`.
-- **Lexical vs. AST dead-code precision:** v0.1 uses a comment/string-aware lexical scanner (ADR 0003) to keep binary size small (`~4.7 MB`) and scans sub-second with zero C/grammar ABI overhead; `HAWK006` can miss colliding generic method names, and `src/parse.rs` isolates parsing so languages can opt into Tree-sitter behind `--features ast` (ADR 0006).
+- **Lexical vs. AST dead-code precision:** Hawk uses a comment/string-aware lexical scanner (ADR 0003) to keep binary size small (`~5.9 MB`) and scans fast with zero C/grammar ABI overhead; `HAWK006` can miss colliding generic method names, and `src/parse.rs` isolates parsing so languages can opt into Tree-sitter behind `--features ast` (ADR 0006).
