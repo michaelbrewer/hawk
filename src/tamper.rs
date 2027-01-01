@@ -206,6 +206,7 @@ pub fn scan_tamper(
     changes: &[FileChange],
     findings: &[Finding],
     supabase_ctx: &SupabaseContext,
+    cached_added_lines: Option<&HashMap<String, BTreeSet<usize>>>,
 ) -> Vec<Finding> {
     let mut out = Vec::new();
     out.extend(diff_config(
@@ -228,6 +229,7 @@ pub fn scan_tamper(
         snapshot.staged,
         changes,
         supabase_ctx,
+        cached_added_lines,
     ));
     out
 }
@@ -607,6 +609,12 @@ fn diff_baseline(
     out
 }
 
+#[derive(Clone, Copy, Default)]
+struct MigrationScope<'a> {
+    old: Option<&'a str>,
+    added: Option<&'a BTreeSet<usize>>,
+}
+
 fn diff_ignores_and_hooks(
     root: &Path,
     git_root: &Path,
@@ -614,6 +622,7 @@ fn diff_ignores_and_hooks(
     staged: bool,
     changes: &[FileChange],
     supabase_ctx: &SupabaseContext,
+    cached_added_lines: Option<&HashMap<String, BTreeSet<usize>>>,
 ) -> Vec<Finding> {
     let has_modified_migration = changes.iter().any(|ch| {
         matches!(ch.status, FileStatus::Modified | FileStatus::Renamed { .. })
@@ -623,8 +632,9 @@ fn diff_ignores_and_hooks(
                 _ => true,
             }
     });
-    let added_map = has_modified_migration
+    let owned_added_map = (has_modified_migration && cached_added_lines.is_none())
         .then(|| git::added_line_map(git_root, base_ref, staged));
+    let added_map = cached_added_lines.or(owned_added_map.as_ref());
     let empty_added = BTreeSet::new();
 
     let mut findings = Vec::new();
@@ -654,8 +664,7 @@ fn diff_ignores_and_hooks(
                         "",
                         &new,
                         supabase_ctx,
-                        None,
-                        None,
+                        MigrationScope::default(),
                     ));
                     findings.extend(scan_added_runner(&rel, &new));
                 }
@@ -669,22 +678,23 @@ fn diff_ignores_and_hooks(
                 let new = read_current(root, git_root, staged, &git_path).unwrap_or_default();
                 let renamed_into_migration = matches!(ch.status, FileStatus::Renamed { .. })
                     && !exposure::is_sql_migration_path(&old_path);
-                let (migration_old, migration_added) = if renamed_into_migration {
-                    (None, None)
+                let scope = if renamed_into_migration {
+                    MigrationScope::default()
                 } else {
                     let added = added_map
-                        .as_ref()
                         .and_then(|m| m.get(&git_path).or_else(|| m.get(&rel)))
                         .unwrap_or(&empty_added);
-                    (Some(old.as_str()), Some(added))
+                    MigrationScope {
+                        old: Some(old.as_str()),
+                        added: Some(added),
+                    }
                 };
                 findings.extend(scan_new_suppressions_with_scope(
                     &rel,
                     &old,
                     &new,
                     supabase_ctx,
-                    migration_old,
-                    migration_added,
+                    scope,
                 ));
                 if matches!(ch.status, FileStatus::Renamed { .. })
                     && is_hook_or_workflow_path(&old_path)
@@ -821,8 +831,7 @@ fn sensitive_finding_counts(
     rel_path: &str,
     content: &str,
     supabase_ctx: &SupabaseContext,
-    migration_old: Option<&str>,
-    migration_added: Option<&BTreeSet<usize>>,
+    scope: MigrationScope<'_>,
 ) -> (usize, usize, usize) {
     let secret_count = secrets::scan_secrets(rel_path, content, None).len();
     let ci_count = if ci_sec::is_ci_or_container_path(rel_path) {
@@ -840,9 +849,9 @@ fn sensitive_finding_counts(
         .len()
             + exposure::scan_destructive_sql_migrations_diff(
                 rel_path,
-                migration_old,
+                scope.old,
                 content,
-                migration_added,
+                scope.added,
             )
             .len()
     } else {
@@ -894,8 +903,16 @@ fn scan_new_suppressions(
     new: &str,
     supabase_ctx: &SupabaseContext,
 ) -> Vec<Finding> {
-    let migration_old = (!old.is_empty()).then_some(old);
-    scan_new_suppressions_with_scope(rel_path, old, new, supabase_ctx, migration_old, None)
+    scan_new_suppressions_with_scope(
+        rel_path,
+        old,
+        new,
+        supabase_ctx,
+        MigrationScope {
+            old: (!old.is_empty()).then_some(old),
+            added: None,
+        },
+    )
 }
 
 fn scan_new_suppressions_with_scope(
@@ -903,8 +920,7 @@ fn scan_new_suppressions_with_scope(
     old: &str,
     new: &str,
     supabase_ctx: &SupabaseContext,
-    migration_old: Option<&str>,
-    migration_added: Option<&BTreeSet<usize>>,
+    scope: MigrationScope<'_>,
 ) -> Vec<Finding> {
     let new_indices = new_ignore_line_indices(old, new);
     if new_indices.is_empty() {
@@ -915,15 +931,9 @@ fn scan_new_suppressions_with_scope(
     let new_set: HashSet<usize> = new_indices.iter().copied().collect();
     let all_new_stripped = strip_ignore_indices(&new_lines, &new_set, None);
 
-    let (base_s, base_c, base_e) =
-        sensitive_finding_counts(rel_path, new, supabase_ctx, migration_old, migration_added);
-    let (all_s, all_c, all_e) = sensitive_finding_counts(
-        rel_path,
-        &all_new_stripped,
-        supabase_ctx,
-        migration_old,
-        migration_added,
-    );
+    let (base_s, base_c, base_e) = sensitive_finding_counts(rel_path, new, supabase_ctx, scope);
+    let (all_s, all_c, all_e) =
+        sensitive_finding_counts(rel_path, &all_new_stripped, supabase_ctx, scope);
     let hid_secret = all_s > base_s;
     let hid_ci = all_c > base_c;
     let hid_exposure = all_e > base_e;
@@ -948,13 +958,8 @@ fn scan_new_suppressions_with_scope(
     let mut any_sensitive = false;
     for &idx in &new_indices {
         let with_one = strip_ignore_indices(&new_lines, &new_set, Some(idx));
-        let (one_s, one_c, one_e) = sensitive_finding_counts(
-            rel_path,
-            &with_one,
-            supabase_ctx,
-            migration_old,
-            migration_added,
-        );
+        let (one_s, one_c, one_e) =
+            sensitive_finding_counts(rel_path, &with_one, supabase_ctx, scope);
         let s = one_s < all_s;
         let c = one_c < all_c;
         let e = one_e < all_e;
@@ -2593,8 +2598,10 @@ mod tests {
             old_alter,
             new_alter_safe,
             &sb,
-            Some(old_alter),
-            Some(&added),
+            MigrationScope {
+                old: Some(old_alter),
+                added: Some(&added),
+            },
         );
         assert_eq!(safe_ignore.len(), 1, "{safe_ignore:?}");
         assert_eq!(safe_ignore[0].symbol.as_deref(), Some("suppress-added"));
@@ -2607,11 +2614,21 @@ mod tests {
             old_alter,
             new_alter_drop,
             &sb,
-            Some(old_alter),
-            Some(&added),
+            MigrationScope {
+                old: Some(old_alter),
+                added: Some(&added),
+            },
         );
         assert_eq!(drop_ignore.len(), 1, "{drop_ignore:?}");
         assert_eq!(drop_ignore[0].symbol.as_deref(), Some("suppress-sensitive"));
         assert_eq!(drop_ignore[0].severity, Severity::Error);
+
+        // Suppressing 1 of 2 DROP COLUMN clauses in one ALTER TABLE must still trigger suppress-sensitive Error.
+        let two_col_sql = "ALTER TABLE users\n  DROP COLUMN a, -- hawk:ignore\n  DROP COLUMN b;\n";
+        let two_col = scan_new_suppressions("migrations/003_two_col.sql", "", two_col_sql, &sb);
+        assert_eq!(two_col.len(), 1, "{two_col:?}");
+        assert_eq!(two_col[0].line, Some(2));
+        assert_eq!(two_col[0].symbol.as_deref(), Some("suppress-sensitive"));
+        assert_eq!(two_col[0].severity, Severity::Error);
     }
 }

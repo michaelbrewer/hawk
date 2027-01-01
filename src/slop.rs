@@ -8,7 +8,7 @@ use crate::git::{self, FileStatus};
 use crate::lang::{CommentStyle, LanguageRegistry, LanguageSpec};
 use crate::secrets;
 use crate::tamper;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -43,6 +43,7 @@ pub struct CollectCtx<'a> {
     pub changes: &'a [SlopChange],
     pub repo_files: &'a [SlopRepoFile<'a>],
     pub registry: &'a LanguageRegistry,
+    pub added_line_map: Option<&'a HashMap<String, BTreeSet<usize>>>,
 }
 
 pub fn is_slop_language(lang_id: &str) -> bool {
@@ -264,6 +265,7 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
         changes,
         repo_files,
         registry,
+        added_line_map,
     } = ctx;
     let mut out = Vec::new();
     if all || !in_git_repo {
@@ -285,9 +287,26 @@ pub fn collect_slop_files<'a>(ctx: CollectCtx<'a>) -> Vec<SlopFile<'a>> {
         return out;
     }
 
-    let added_map = git_root
-        .map(|gr| git::added_line_map(gr, base_ref, staged))
-        .unwrap_or_default();
+    let has_slop_change = changes.iter().any(|ch| {
+        !matches!(ch.status, FileStatus::Deleted)
+            && registry
+                .for_path(Path::new(&ch.rel_path))
+                .is_some_and(|l| is_slop_language(&l.id))
+    });
+    if !has_slop_change {
+        return out;
+    }
+
+    let owned_map;
+    let added_map = match added_line_map {
+        Some(map) => map,
+        None => {
+            owned_map = git_root
+                .map(|gr| git::added_line_map(gr, base_ref, staged))
+                .unwrap_or_default();
+            &owned_map
+        }
+    };
 
     for ch in changes {
         if matches!(ch.status, FileStatus::Deleted) {
@@ -510,6 +529,7 @@ mod tests {
             changes: &del_changes,
             repo_files: &[],
             registry: &registry,
+            added_line_map: None,
         });
         assert!(
             del_files.is_empty(),
@@ -535,6 +555,7 @@ mod tests {
             changes: &changes,
             repo_files: &[],
             registry: &registry,
+            added_line_map: None,
         });
 
         let new_file = files.iter().find(|f| f.rel_path == "src/new.ts").unwrap();
@@ -577,6 +598,7 @@ mod tests {
             changes: &staged_changes,
             repo_files: &[],
             registry: &registry,
+            added_line_map: None,
         });
         assert_eq!(staged_files.len(), 1);
         assert_eq!(staged_files[0].rel_path, "src/staged.ts");

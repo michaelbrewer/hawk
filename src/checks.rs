@@ -334,8 +334,14 @@ pub fn run_checks(
 
     // 5b. HAWK011: backend-exposure (public secret env vars, client service-role, RLS, Firebase)
     let mut detected_supabase_ctx: Option<exposure::SupabaseContext> = None;
+    let mut cached_added_lines: Option<HashMap<String, BTreeSet<usize>>> = None;
     if run_backend_exposure {
-        check_backend_exposure(&scan_ctx, &mut detected_supabase_ctx, &mut findings);
+        check_backend_exposure(
+            &scan_ctx,
+            &mut detected_supabase_ctx,
+            &mut cached_added_lines,
+            &mut findings,
+        );
     }
 
     // 5c. HAWK012 / HAWK013: diff-aware agent config and dependency review
@@ -470,6 +476,24 @@ pub fn run_checks(
                 lang: rf.lang,
             })
             .collect();
+        let has_slop_change = !opts.all
+            && in_git_repo
+            && change_rows.iter().any(|ch| {
+                !matches!(ch.status, FileStatus::Deleted)
+                    && registry
+                        .for_path(Path::new(&ch.rel_path))
+                        .is_some_and(|l| slop::is_slop_language(&l.id))
+            });
+        let slop_added_lines = if has_slop_change
+            && let Some(ref gr) = git_root
+        {
+            Some(
+                &*cached_added_lines
+                    .get_or_insert_with(|| git::added_line_map(gr, &opts.base_ref, opts.staged)),
+            )
+        } else {
+            None
+        };
         let slop_files = slop::collect_slop_files(slop::CollectCtx {
             root: &opts.root,
             git_root: git_root.as_deref(),
@@ -480,6 +504,7 @@ pub fn run_checks(
             changes: &change_rows,
             repo_files: &repo_rows,
             registry,
+            added_line_map: slop_added_lines,
         });
         if run_type_escape {
             findings.extend(escape::scan_files(&slop_files));
@@ -552,6 +577,20 @@ pub fn run_checks(
             &mut fallback_sb,
             has_sql,
         );
+        let has_modified_migration = raw_changes.iter().any(|ch| {
+            matches!(ch.status, FileStatus::Modified | FileStatus::Renamed { .. })
+                && exposure::is_sql_migration_path(&ch.path)
+                && match &ch.status {
+                    FileStatus::Renamed { old_path } => exposure::is_sql_migration_path(old_path),
+                    _ => true,
+                }
+        });
+        if has_modified_migration
+            && let Some(ref gr) = git_root
+        {
+            cached_added_lines
+                .get_or_insert_with(|| git::added_line_map(gr, &opts.base_ref, opts.staged));
+        }
         // Compare against the config this scan actually loaded, including `--config`.
         let scan_findings = findings.clone();
         findings.extend(tamper::scan_tamper(
@@ -561,6 +600,7 @@ pub fn run_checks(
             &raw_changes,
             &scan_findings,
             supabase_ctx,
+            cached_added_lines.as_ref(),
         ));
     }
 
@@ -1899,6 +1939,7 @@ fn collect_extra_agent_changes(
 fn check_backend_exposure(
     ctx: &ScanCtx<'_>,
     detected_supabase_ctx: &mut Option<exposure::SupabaseContext>,
+    cached_added_lines: &mut Option<HashMap<String, BTreeSet<usize>>>,
     findings: &mut Vec<Finding>,
 ) {
     let ScanCtx {
@@ -2004,7 +2045,10 @@ fn check_backend_exposure(
     let added_map = if has_modified_migration
         && let Some(gr) = git_root
     {
-        Some(git::added_line_map(gr, &opts.base_ref, opts.staged))
+        Some(
+            &*cached_added_lines
+                .get_or_insert_with(|| git::added_line_map(gr, &opts.base_ref, opts.staged)),
+        )
     } else {
         None
     };

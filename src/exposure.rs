@@ -393,9 +393,10 @@ pub fn is_sql_path(rel_path: &str) -> bool {
 }
 
 fn is_example_path(trimmed_lower: &str) -> bool {
-    trimmed_lower.starts_with("examples/")
-        || trimmed_lower.contains("/examples/")
+    trimmed_lower.starts_with("example/")
+        || trimmed_lower.starts_with("examples/")
         || trimmed_lower.contains("/example/")
+        || trimmed_lower.contains("/examples/")
 }
 
 fn is_rollback_migration_filename(base: &str) -> bool {
@@ -825,10 +826,7 @@ pub fn scan_exposure_with_schemas(
     let lower_path = rel_path.replace('\\', "/").to_ascii_lowercase();
     let trimmed_path = lower_path.trim_start_matches("./");
     let test_path = crate::secrets::is_test_fixture_path(trimmed_path);
-    let example_path = trimmed_path.starts_with("example/")
-        || trimmed_path.starts_with("examples/")
-        || trimmed_path.contains("/example/")
-        || trimmed_path.contains("/examples/");
+    let example_path = is_example_path(trimmed_path);
     let has_use_server = content.contains("\"use server\"") || content.contains("'use server'");
     let has_use_client = content.contains("\"use client\"") || content.contains("'use client'");
     let mask_pages_exports = is_pages_router_path(trimmed_path)
@@ -1031,6 +1029,7 @@ fn match_dollar_quote_tag(bytes: &[u8], pos: usize) -> Option<&[u8]> {
 }
 
 fn strip_sql_comments(sql: &str) -> String {
+    let sql = sql.strip_prefix('\u{feff}').unwrap_or(sql);
     let bytes = sql.as_bytes();
     let mut out = String::with_capacity(sql.len());
     let mut i = 0;
@@ -1349,6 +1348,29 @@ fn mask_delimited(
     }
 }
 
+fn is_bracket_identifier_start(bytes: &[u8], pos: usize) -> bool {
+    if pos > 0
+        && matches!(
+            bytes[pos - 1],
+            b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' | b'_' | b')' | b']' | b'"' | b'`'
+        )
+    {
+        return false;
+    }
+    let mut end = pos;
+    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    if end >= 5 && bytes[end - 5..end].eq_ignore_ascii_case(b"ARRAY") {
+        let before_ok =
+            end == 5 || !(bytes[end - 6].is_ascii_alphanumeric() || bytes[end - 6] == b'_');
+        if before_ok {
+            return false;
+        }
+    }
+    true
+}
+
 /// Mask SQL string literals, dollar-quoted bodies, and quoted/bracketed identifiers while
 /// preserving exact byte length and newline positions so masked regex offsets slice `stmt`.
 fn mask_sql_literals(stmt: &str) -> String {
@@ -1378,7 +1400,9 @@ fn mask_sql_literals(stmt: &str) -> String {
             b'\'' => mask_delimited(stmt, bytes, &mut i, b'\'', ' ', true, &mut out),
             b'"' => mask_delimited(stmt, bytes, &mut i, b'"', 'x', true, &mut out),
             b'`' => mask_delimited(stmt, bytes, &mut i, b'`', 'x', true, &mut out),
-            b'[' => mask_delimited(stmt, bytes, &mut i, b']', 'x', false, &mut out),
+            b'[' if is_bracket_identifier_start(bytes, i) => {
+                mask_delimited(stmt, bytes, &mut i, b']', 'x', true, &mut out)
+            }
             _ => {
                 let ch = stmt[i..].chars().next().unwrap();
                 out.push(ch);
@@ -1401,25 +1425,46 @@ fn collapse_sql_ws(s: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn collect_old_destructive_keys(content: &str) -> HashMap<String, usize> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DestructiveKind {
+    DropTable,
+    Truncate,
+    DropColumn,
+    UnguardedDelete,
+}
+
+struct DestructiveOp {
+    kind: DestructiveKind,
+    start_line: usize,
+    end_line: usize,
+    key: String,
+}
+
+fn extract_destructive_ops(content: &str) -> Vec<DestructiveOp> {
     let raw_lines: Vec<&str> = content.lines().collect();
     let cleaned = strip_sql_comments(content);
     let statements = split_sql_statements(&cleaned);
-    let mut keys = HashMap::new();
+    let mut ops = Vec::new();
 
     for (stmt, first_line, last_line) in statements {
         let masked = mask_sql_literals(stmt);
         if drop_table_regex().is_match(&masked) {
             if !any_raw_line_ignored(&raw_lines, first_line, last_line) {
-                *keys
-                    .entry(format!("drop-table:{}", collapse_sql_ws(stmt)))
-                    .or_insert(0) += 1;
+                ops.push(DestructiveOp {
+                    kind: DestructiveKind::DropTable,
+                    start_line: first_line,
+                    end_line: last_line,
+                    key: format!("drop-table:{}", collapse_sql_ws(stmt)),
+                });
             }
         } else if truncate_regex().is_match(&masked) {
             if !any_raw_line_ignored(&raw_lines, first_line, last_line) {
-                *keys
-                    .entry(format!("truncate:{}", collapse_sql_ws(stmt)))
-                    .or_insert(0) += 1;
+                ops.push(DestructiveOp {
+                    kind: DestructiveKind::Truncate,
+                    start_line: first_line,
+                    end_line: last_line,
+                    key: format!("truncate:{}", collapse_sql_ws(stmt)),
+                });
             }
         } else if let Some(caps) = alter_table_regex().captures(&masked) {
             let table = caps
@@ -1439,21 +1484,27 @@ fn collect_old_destructive_keys(content: &str) -> HashMap<String, usize> {
                     .name("col")
                     .map(|c| collapse_sql_ws(&stmt[c.start()..c.end()]))
                     .unwrap_or_default();
-                *keys
-                    .entry(format!("drop-column:{table}:{col}"))
-                    .or_insert(0) += 1;
+                ops.push(DestructiveOp {
+                    kind: DestructiveKind::DropColumn,
+                    start_line: drop_start,
+                    end_line: drop_end,
+                    key: format!("drop-column:{table}:{col}"),
+                });
             }
         } else if delete_from_regex().is_match(&masked)
             && !where_clause_regex().is_match(&masked)
             && !any_raw_line_ignored(&raw_lines, first_line, last_line)
         {
-            *keys
-                .entry(format!("delete-from:{}", collapse_sql_ws(stmt)))
-                .or_insert(0) += 1;
+            ops.push(DestructiveOp {
+                kind: DestructiveKind::UnguardedDelete,
+                start_line: first_line,
+                end_line: last_line,
+                key: format!("delete-from:{}", collapse_sql_ws(stmt)),
+            });
         }
     }
 
-    keys
+    ops
 }
 
 fn consume_old_key(old_keys: &mut HashMap<String, usize>, key: &str) -> bool {
@@ -1482,17 +1533,6 @@ fn should_report_destructive(
     }
 }
 
-/// Diff-scoped scan for destructive SQL statements (`DROP TABLE`, `TRUNCATE`,
-/// `ALTER TABLE ... DROP COLUMN`, unguarded `DELETE FROM`) in forward SQL migration files.
-/// Pass `added_lines = None` for newly added migration files or `Some(lines)` for modified files.
-pub fn scan_destructive_sql_migrations(
-    rel_path: &str,
-    content: &str,
-    added_lines: Option<&BTreeSet<usize>>,
-) -> Vec<Finding> {
-    scan_destructive_sql_migrations_diff(rel_path, None, content, added_lines)
-}
-
 /// Diff-aware scan for destructive SQL statements in forward SQL migration files.
 /// When `old_content` is `Some`, untouched destructive statements already present in `old_content`
 /// stay quiet while newly introduced statements (including deletion-only edits such as stripping
@@ -1507,97 +1547,56 @@ pub fn scan_destructive_sql_migrations_diff(
         return Vec::new();
     }
 
-    let mut old_keys = old_content.map(collect_old_destructive_keys);
-    let raw_lines: Vec<&str> = new_content.lines().collect();
-    let cleaned = strip_sql_comments(new_content);
-    let statements = split_sql_statements(&cleaned);
-    let mut findings = Vec::new();
-
-    for (stmt, first_line, last_line) in statements {
-        let masked = mask_sql_literals(stmt);
-
-        if drop_table_regex().is_match(&masked) {
-            if any_raw_line_ignored(&raw_lines, first_line, last_line) {
-                continue;
-            }
-            let key = format!("drop-table:{}", collapse_sql_ws(stmt));
-            if should_report_destructive(added_lines, first_line, last_line, &mut old_keys, &key) {
-                findings.push(finding(
-                    rel_path,
-                    first_line,
-                    "destructive-migration",
-                    format!("Destructive SQL migration (`DROP TABLE`) at {rel_path}:{first_line}"),
-                    "Avoid dropping tables in migrations unless data loss is intentional and backed up; prefer an expand-and-contract migration or confirm with a human reviewer before applying.".to_string(),
-                    Severity::Warning,
-                ));
-            }
-        } else if truncate_regex().is_match(&masked) {
-            if any_raw_line_ignored(&raw_lines, first_line, last_line) {
-                continue;
-            }
-            let key = format!("truncate:{}", collapse_sql_ws(stmt));
-            if should_report_destructive(added_lines, first_line, last_line, &mut old_keys, &key) {
-                findings.push(finding(
-                    rel_path,
-                    first_line,
-                    "destructive-migration",
-                    format!("Destructive SQL migration (`TRUNCATE`) at {rel_path}:{first_line}"),
-                    "Avoid `TRUNCATE` in migrations because it wipes all table rows irreversibly; remove it or confirm with a human reviewer and back up data before applying.".to_string(),
-                    Severity::Warning,
-                ));
-            }
-        } else if let Some(caps) = alter_table_regex().captures(&masked) {
-            let table = caps
-                .name("name")
-                .map(|m| collapse_sql_ws(&stmt[m.start()..m.end()]))
-                .unwrap_or_default();
-            for dc in drop_column_regex().captures_iter(&masked) {
-                let m = dc.get(0).unwrap();
-                let drop_start =
-                    first_line + masked[..m.start()].bytes().filter(|&b| b == b'\n').count();
-                let drop_end =
-                    first_line + masked[..m.end()].bytes().filter(|&b| b == b'\n').count();
-                if any_raw_line_ignored(&raw_lines, drop_start, drop_end) {
-                    continue;
-                }
-                let col = dc
-                    .name("col")
-                    .map(|c| collapse_sql_ws(&stmt[c.start()..c.end()]))
-                    .unwrap_or_default();
-                let key = format!("drop-column:{table}:{col}");
-                if should_report_destructive(added_lines, drop_start, drop_end, &mut old_keys, &key)
-                {
-                    findings.push(finding(
-                        rel_path,
-                        drop_start,
-                        "destructive-migration",
-                        format!(
-                            "Destructive SQL migration (`ALTER TABLE ... DROP COLUMN`) at {rel_path}:{drop_start}"
-                        ),
-                        "Dropping a column destroys existing data and can break running app versions during rollout; stop reading the column first (expand-and-contract) and confirm with a human reviewer before dropping.".to_string(),
-                        Severity::Warning,
-                    ));
-                    break;
-                }
-            }
-        } else if delete_from_regex().is_match(&masked) && !where_clause_regex().is_match(&masked) {
-            if any_raw_line_ignored(&raw_lines, first_line, last_line) {
-                continue;
-            }
-            let key = format!("delete-from:{}", collapse_sql_ws(stmt));
-            if should_report_destructive(added_lines, first_line, last_line, &mut old_keys, &key) {
-                findings.push(finding(
-                    rel_path,
-                    first_line,
-                    "destructive-migration",
-                    format!(
-                        "Destructive SQL migration (`DELETE FROM` without `WHERE`) at {rel_path}:{first_line}"
-                    ),
-                    "Add an explicit `WHERE` clause to scope the `DELETE`, or confirm with a human reviewer and back up data if deleting every row in the table is intentional.".to_string(),
-                    Severity::Warning,
-                ));
-            }
+    let mut old_keys: Option<HashMap<String, usize>> = old_content.map(|old| {
+        let mut counts = HashMap::new();
+        for op in extract_destructive_ops(old) {
+            *counts.entry(op.key).or_insert(0) += 1;
         }
+        counts
+    });
+
+    let mut findings = Vec::new();
+    for op in extract_destructive_ops(new_content) {
+        if !should_report_destructive(
+            added_lines,
+            op.start_line,
+            op.end_line,
+            &mut old_keys,
+            &op.key,
+        ) {
+            continue;
+        }
+        let line = op.start_line;
+        let (message, fix) = match op.kind {
+            DestructiveKind::DropTable => (
+                format!("Destructive SQL migration (`DROP TABLE`) at {rel_path}:{line}"),
+                "Avoid dropping tables in migrations unless data loss is intentional and backed up; prefer an expand-and-contract migration or confirm with a human reviewer before applying.".to_string(),
+            ),
+            DestructiveKind::Truncate => (
+                format!("Destructive SQL migration (`TRUNCATE`) at {rel_path}:{line}"),
+                "Avoid `TRUNCATE` in migrations because it wipes all table rows irreversibly; remove it or confirm with a human reviewer and back up data before applying.".to_string(),
+            ),
+            DestructiveKind::DropColumn => (
+                format!(
+                    "Destructive SQL migration (`ALTER TABLE ... DROP COLUMN`) at {rel_path}:{line}"
+                ),
+                "Dropping a column destroys existing data and can break running app versions during rollout; stop reading the column first (expand-and-contract) and confirm with a human reviewer before dropping.".to_string(),
+            ),
+            DestructiveKind::UnguardedDelete => (
+                format!(
+                    "Destructive SQL migration (`DELETE FROM` without `WHERE`) at {rel_path}:{line}"
+                ),
+                "Add an explicit `WHERE` clause to scope the `DELETE`, or confirm with a human reviewer and back up data if deleting every row in the table is intentional.".to_string(),
+            ),
+        };
+        findings.push(finding(
+            rel_path,
+            line,
+            "destructive-migration",
+            message,
+            fix,
+            Severity::Warning,
+        ));
     }
 
     findings
@@ -1627,6 +1626,14 @@ fn finding(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scan_destructive_sql_migrations(
+        rel_path: &str,
+        content: &str,
+        added_lines: Option<&BTreeSet<usize>>,
+    ) -> Vec<Finding> {
+        scan_destructive_sql_migrations_diff(rel_path, None, content, added_lines)
+    }
 
     #[test]
     fn flags_public_secret_env_and_client_service_role() {
@@ -2255,6 +2262,7 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
                 ("HAWK011", Severity::Warning, "destructive-migration", 4),
                 ("HAWK011", Severity::Warning, "destructive-migration", 5),
                 ("HAWK011", Severity::Warning, "destructive-migration", 7),
+                ("HAWK011", Severity::Warning, "destructive-migration", 8),
                 ("HAWK011", Severity::Warning, "destructive-migration", 9),
                 ("HAWK011", Severity::Warning, "destructive-migration", 10),
             ],
@@ -2404,5 +2412,27 @@ const admin = process.env.SUPABASE_SERVICE_ROLE_KEY;
         assert_eq!(del_findings.len(), 1, "{del_findings:?}");
         assert_eq!(del_findings[0].line, Some(2));
         assert!(del_findings[0].message.contains("DELETE FROM"), "{del_findings:?}");
+
+        // PostgreSQL ARRAY['[...]'] literals and T-SQL doubled `]]` bracket escapes.
+        let pg_tsql = [
+            "ALTER TABLE filters ADD COLUMN tags text[] DEFAULT ARRAY['[default]'], DROP COLUMN old_pattern;",
+            "ALTER TABLE filters ADD COLUMN tags2 text[] DEFAULT ARRAY ['[default]'], DROP COLUMN old_pattern2;",
+            "DELETE FROM tokens USING unnest(ARRAY['[expired]']) AS t(val) WHERE tokens.tag = t.val;",
+            "ALTER TABLE [foo]] DROP COLUMN bar] ADD COLUMN safe int;",
+        ]
+        .join("\n");
+        let pg_tsql_findings =
+            scan_destructive_sql_migrations("migrations/013_pg_tsql.sql", &pg_tsql, None);
+        let pg_tsql_lines: Vec<usize> =
+            pg_tsql_findings.iter().filter_map(|f| f.line).collect();
+        assert_eq!(pg_tsql_lines, vec![1, 2], "{pg_tsql_findings:?}");
+
+        // Leading UTF-8 BOM must not hide the first statement.
+        let bom_findings =
+            scan_destructive_sql_migrations("migrations/014_bom.sql", "\u{feff}DROP TABLE users;\n", None);
+        assert_eq!(bom_findings.len(), 1, "{bom_findings:?}");
+        assert_eq!(bom_findings[0].line, Some(1));
+        assert_eq!(bom_findings[0].code, "HAWK011");
+        assert_eq!(bom_findings[0].severity, Severity::Warning);
     }
 }
