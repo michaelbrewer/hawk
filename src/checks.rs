@@ -1025,7 +1025,7 @@ fn is_workspace_root(dir: &Path) -> bool {
 }
 
 fn non_empty_stripped_lines(src: &str, lang: &LanguageSpec) -> Vec<String> {
-    parse::strip_comments(src, lang.comment_style)
+    parse::strip_comments_lang(src, lang)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -1114,7 +1114,7 @@ fn has_inline_test_update(
         return true;
     }
 
-    let stripped_added = parse::strip_comments(&added.join("\n"), lang.comment_style);
+    let stripped_added = parse::strip_comments_lang(&added.join("\n"), lang);
     stripped_added.lines().any(|line| {
         let t = line.trim();
         !t.is_empty()

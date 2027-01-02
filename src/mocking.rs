@@ -27,7 +27,7 @@ pub fn scan_files(files: &[SlopFile<'_>]) -> Vec<Finding> {
 
 fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
     let raw_lines: Vec<&str> = file.content.lines().collect();
-    let stripped_code = parse::strip_comments_and_strings(&file.content, file.lang.comment_style);
+    let stripped_code = parse::strip_comments_and_strings_lang(&file.content, file.lang);
     let code_lines: Vec<&str> = stripped_code.lines().collect();
     let no_comments = matches!(
         file.lang.id.as_str(),
@@ -758,5 +758,24 @@ func TestPlace(t *testing.T) {\n\
             "package orders\nfunc TestSvc(t *testing.T) {\n    c := NewMockOrderServiceClient(ctrl)\n    _ = c\n}\n",
         )]);
         assert!(collab_clean.is_empty(), "{collab_clean:?}");
+    }
+
+    #[test]
+    fn java_escaped_triple_quote_does_not_hide_mocks() {
+        let registry = registry();
+        let src = concat!(
+            "class FooTest {\n",
+            "  String s = \"\"\"\n    \\\"\"\"\n    \"\"\";\n",
+            "  void t() {\n",
+            "    Mockito.mock(A.class);\n",
+            "    Mockito.mock(B.class);\n",
+            "    Mockito.mock(C.class);\n",
+            "    Mockito.mock(D.class);\n",
+            "  }\n",
+            "}\n",
+        );
+        let findings = scan_files(&[file(&registry, "src/test/FooTest.java", src)]);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].code, "KEEN022");
     }
 }

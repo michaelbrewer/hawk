@@ -37,7 +37,7 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
 
 fn scan_brace_catch(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
     let raw_lines: Vec<&str> = file.content.lines().collect();
-    let stripped = parse::strip_comments_and_strings(&file.content, file.lang.comment_style);
+    let stripped = parse::strip_comments_and_strings_lang(&file.content, file.lang);
     let bytes = stripped.as_bytes();
     let is_js = matches!(file.lang.id.as_str(), "typescript" | "javascript");
     let mut i = 0;
@@ -72,7 +72,7 @@ fn scan_brace_catch(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
 
 fn scan_python(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
     let raw_lines: Vec<&str> = file.content.lines().collect();
-    let stripped = parse::strip_comments_and_strings(&file.content, file.lang.comment_style);
+    let stripped = parse::strip_comments_and_strings_lang(&file.content, file.lang);
     let lines: Vec<&str> = stripped.lines().collect();
 
     for (idx, line) in lines.iter().enumerate() {
@@ -155,7 +155,7 @@ fn scan_python(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
 
 fn scan_go(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
     let raw_lines: Vec<&str> = file.content.lines().collect();
-    let stripped = parse::strip_comments_and_strings(&file.content, file.lang.comment_style);
+    let stripped = parse::strip_comments_and_strings_lang(&file.content, file.lang);
     let lines: Vec<&str> = stripped.lines().collect();
     let bytes = stripped.as_bytes();
 
@@ -631,5 +631,14 @@ mod tests {
             "package main\nfunc f() {\n    if err != nil {\n        return err\n    }\n}\n",
         )]);
         assert!(handled.is_empty(), "{handled:?}");
+    }
+
+    #[test]
+    fn java_escaped_triple_quote_does_not_hide_empty_catch() {
+        let registry = registry();
+        let src = "class Foo {\n  String s = \"\"\"\n    \\\"\"\"\n    \"\"\";\n  void f() { try { work(); } catch (Exception e) {} }\n}\n";
+        let findings = scan_files(&[file(&registry, "src/Foo.java", src)]);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(findings[0].symbol.as_deref(), Some("empty-catch"));
     }
 }

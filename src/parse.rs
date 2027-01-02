@@ -30,11 +30,25 @@ pub fn strip_comments(src: &str, style: CommentStyle) -> String {
     strip_inner(src, style, false, false, false)
 }
 
+/// Like [`strip_comments`], using language-specific triple-quote escaping (Java/Swift).
+pub fn strip_comments_lang(src: &str, lang: &LanguageSpec) -> String {
+    strip_inner(src, lang.comment_style, false, false, escape_triple(lang))
+}
+
 /// Strips comments AND string literal contents while preserving exact line numbers.
 /// Preserves identifiers inside quoted strings on annotation/attribute lines (e.g.
 /// `#[serde(default = "fn_name")]`, `@MethodSource("fn_name")`) when counting references.
 pub fn strip_comments_and_strings(src: &str, style: CommentStyle) -> String {
     strip_inner(src, style, true, false, false)
+}
+
+/// Like [`strip_comments_and_strings`], using language-specific triple-quote escaping (Java/Swift).
+pub fn strip_comments_and_strings_lang(src: &str, lang: &LanguageSpec) -> String {
+    strip_inner(src, lang.comment_style, true, false, escape_triple(lang))
+}
+
+fn escape_triple(lang: &LanguageSpec) -> bool {
+    matches!(lang.id.as_str(), "java" | "swift")
 }
 
 /// Like `strip_comments_and_strings`, but keeps quoted tokens on annotation/attribute lines
@@ -51,7 +65,7 @@ pub fn strip_for_references_lang(src: &str, lang: &LanguageSpec) -> String {
         src,
         lang.comment_style,
         lang.id == "python",
-        matches!(lang.id.as_str(), "java" | "swift"),
+        escape_triple(lang),
     )
 }
 
@@ -693,9 +707,8 @@ pub fn extract_tests_with_helpers(
     lang: &LanguageSpec,
     extra_helpers: &[String],
 ) -> Vec<TestCase> {
-    let escape_triple = matches!(lang.id.as_str(), "java" | "swift");
-    let no_comments = strip_inner(src, lang.comment_style, false, false, escape_triple);
-    let stripped = strip_inner(src, lang.comment_style, true, false, escape_triple);
+    let no_comments = strip_comments_lang(src, lang);
+    let stripped = strip_comments_and_strings_lang(src, lang);
     let nc_lines: Vec<&str> = no_comments.lines().collect();
     let st_lines: Vec<&str> = stripped.lines().collect();
     let mut asserting_helpers = find_asserting_helpers(&st_lines, lang);
@@ -874,13 +887,7 @@ pub fn extract_symbols_in(
     let stripped = if lang.id == "terraform" {
         strip_for_references_lang(src, lang)
     } else {
-        strip_inner(
-            src,
-            lang.comment_style,
-            true,
-            false,
-            matches!(lang.id.as_str(), "java" | "swift"),
-        )
+        strip_comments_and_strings_lang(src, lang)
     };
     let st_lines: Vec<&str> = stripped.lines().collect();
 
@@ -1263,7 +1270,7 @@ fn is_library_package(root: &std::path::Path, rel_path: &str) -> bool {
 /// Checks whether added lines contain real code (ignoring blanks, comments, and imports).
 pub fn has_substantive_code(lines: &[String], lang: &LanguageSpec) -> bool {
     let joined = lines.join("\n");
-    let stripped = strip_comments(&joined, lang.comment_style);
+    let stripped = strip_comments_lang(&joined, lang);
     for line in stripped.lines() {
         let t = line.trim();
         if t.is_empty() {
@@ -1287,7 +1294,7 @@ pub fn has_substantive_code(lines: &[String], lang: &LanguageSpec) -> bool {
 
 /// Collect asserting helper names defined in `src`.
 pub fn asserting_helpers(src: &str, lang: &LanguageSpec) -> Vec<String> {
-    let stripped = strip_comments_and_strings(src, lang.comment_style);
+    let stripped = strip_comments_and_strings_lang(src, lang);
     let st_lines: Vec<&str> = stripped.lines().collect();
     find_asserting_helpers(&st_lines, lang)
 }
@@ -3180,10 +3187,13 @@ extension [String: Int] {
         assert!(tests[0].has_assertion, "{tests:?}");
         assert!(!tests[1].has_assertion, "empty Kotlin test must still fail KEEN004: {tests:?}");
 
-        let java_src = "class T {\n  @Test void textBlock() {\n    String s = \"\"\"\n      \"\" + }\n      \\n  \\\"\\\"\\\"\n      \"\"\";\n    assertNotNull(s);\n  }\n}\n";
-        let java_tests = extract_tests(java_src, reg.for_path(Path::new("TTest.java")).unwrap());
+        let java_src = "class T {\n  @Test void textBlock() {\n    String s = \"\"\"\n      \"\" + }\n      \\n  \\\"\"\"\n      \"\"\";\n    assertNotNull(s);\n  }\n}\n";
+        let java = reg.for_path(Path::new("TTest.java")).unwrap();
+        let java_tests = extract_tests(java_src, java);
         assert_eq!(java_tests.len(), 1);
-        assert!(java_tests[0].has_assertion, "Java \\\"\\\"\\\" escape must not break text block: {java_tests:?}");
+        assert!(java_tests[0].has_assertion, "Java \\\"\"\" escape must not break text block: {java_tests:?}");
+        let helper_src = java_src.replace("@Test void textBlock()", "static void checkBlock()");
+        assert_eq!(asserting_helpers(&helper_src, java), vec!["checkBlock"]);
     }
 
     #[test]
