@@ -1053,7 +1053,6 @@ fn find_triple_quote_end(bytes: &[u8], start: usize, q: u8) -> Option<usize> {
     None
 }
 
-// shortcut: Python docstring stripper and substantive-line filter live in checks.rs to avoid editing parse.rs alongside sibling PRs; move to parse.rs once merged.
 /// Replaces standalone Python triple-quoted docstring statements (outside `()[]{}` and
 /// backslash continuations) with whitespace while preserving newlines, leaving expressions intact.
 fn strip_python_docstrings(src: &str) -> String {

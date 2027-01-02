@@ -1267,31 +1267,6 @@ fn is_library_package(root: &std::path::Path, rel_path: &str) -> bool {
         || val.get("typings").is_some()
 }
 
-/// Checks whether added lines contain real code (ignoring blanks, comments, and imports).
-pub fn has_substantive_code(lines: &[String], lang: &LanguageSpec) -> bool {
-    let joined = lines.join("\n");
-    let stripped = strip_comments_lang(&joined, lang);
-    for line in stripped.lines() {
-        let t = line.trim();
-        if t.is_empty() {
-            continue;
-        }
-        if t.starts_with("import ")
-            || t.starts_with("from ")
-            || t.starts_with("package ")
-            || t.starts_with("use ")
-            || t.starts_with("using ")
-            || t.starts_with("#include")
-            || t == "{"
-            || t == "}"
-        {
-            continue;
-        }
-        return true;
-    }
-    false
-}
-
 /// Collect asserting helper names defined in `src`.
 pub fn asserting_helpers(src: &str, lang: &LanguageSpec) -> Vec<String> {
     let stripped = strip_comments_and_strings_lang(src, lang);
