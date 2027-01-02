@@ -826,7 +826,7 @@ Checks newly added lines in non-test **Python, TypeScript, and JavaScript** prod
 | **Python** | `PYTEST_CURRENT_TEST`, `PYTEST_VERSION`, `PYTEST_XDIST_WORKER`, `sys._called_from_test`, `"pytest" in sys.modules`, `'pytest' in sys.modules`, `sys.modules.get("pytest")`, `sys.modules.get('pytest')` | Inspecting pytest environment variables, `sys._called_from_test`, or `sys.modules` for `pytest`. |
 | **TypeScript / JavaScript** | `JEST_WORKER_ID`, `VITEST_WORKER_ID`, `NODE_TEST_CONTEXT` | Inspecting JS/TS test-runner environment markers. |
 | **Python** | `sys.argv-test-runner` | Added lines inspecting `sys.argv` alongside `pytest` or `unittest`. |
-| **Python / TypeScript / JavaScript** | `reads-test-files` | Added lines combining `open(`, `read_text(`, or `Path(` (case-insensitive) with `tests/`, `test_`, `/tests`, or `testdata` (without `"w"` / `'w'` write mode). |
+| **Python / TypeScript / JavaScript** | `reads-test-files` | Added lines combining `open(`, `read_text(`, or `Path(` (case-insensitive) with word-bounded `tests/`, `test_`, or `testdata`, or a `/tests` path segment (without `"w"` / `'w'` write mode). |
 | **Python** | `hardcoded-test-answer` | Added production code containing `== <input>` (or `==<input>`) and `return <expected>` matching an `assert f(input) == expected` or `assertEqual(f(input), expected)` pair from Python test files at `--base`. |
 
 **What stays quiet**
