@@ -1675,26 +1675,36 @@ fn consume_count<K: Eq + std::hash::Hash>(counts: Option<&mut HashMap<K, usize>>
 }
 
 fn collect_changed_base_asserting_helpers(
+    root: &Path,
     git_root: &Path,
     base_ref: &str,
     has_base: bool,
     changes: &[ScopedChange],
     registry: &LanguageRegistry,
 ) -> Vec<(String, String, Vec<String>)> {
+    let sub_prefix = repo_sub_prefix(root, git_root);
     let mut out = Vec::new();
     for ch in changes {
         let Some(lang) = registry.for_path(Path::new(&ch.rel_path)) else {
             continue;
         };
-        if !is_test_support_file(&ch.rel_path, lang.is_test_file(&ch.rel_path)) {
-            continue;
-        }
+        let old_rel = ch
+            .old_git_path
+            .as_deref()
+            .and_then(|p| strip_sub_prefix(p, sub_prefix.as_deref()));
+        let helper_rel = match old_rel.as_deref() {
+            Some(old) if is_test_support_file(old, lang.is_test_file(old)) => old,
+            _ if is_test_support_file(&ch.rel_path, lang.is_test_file(&ch.rel_path)) => {
+                ch.rel_path.as_str()
+            }
+            _ => continue,
+        };
         let Some(base_src) = read_base_file(git_root, base_ref, has_base, ch) else {
             continue;
         };
         let helpers = parse::asserting_helpers(&base_src, lang);
         if !helpers.is_empty() {
-            out.push((ch.rel_path.clone(), lang.id.clone(), helpers));
+            out.push((helper_rel.to_string(), lang.id.clone(), helpers));
         }
     }
     out
@@ -1800,6 +1810,7 @@ fn check_require_assertions(
                     let mut base_helpers = extra_helpers.clone();
                     let changed_helpers = base_helper_index.get_or_insert_with(|| {
                         collect_changed_base_asserting_helpers(
+                            &opts.root,
                             gr,
                             &opts.base_ref,
                             has_base,
@@ -1879,6 +1890,9 @@ fn base_declared_symbol_counts(
     let base_src = read_base_file(git_root, &opts.base_ref, has_base, ch)?;
     let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
     let base_rel = strip_sub_prefix(base_path, sub_prefix).unwrap_or_else(|| rel_path.to_string());
+    if is_generated_source(&base_rel, &base_src) {
+        return None;
+    }
     let mut counts = HashMap::new();
     for sym in parse::extract_symbols_in(Some(&opts.root), &base_src, lang, &base_rel) {
         if !sym.is_entrypoint && !sym.is_test && !sym.is_ignored {
