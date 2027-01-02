@@ -51,7 +51,7 @@ Checks that new or modified production files adding substantive code include acc
 
 **What it catches**
 
-- **Substantive production diffs:** non-deleted, non-test source files whose added lines contain real code after stripping comments, whitespace, standalone `{`/`}`, and import/package lines (`import`, `from`, `package`, `use`, `using`, `#include`).
+- **Substantive production diffs:** non-deleted, non-test source files whose current source adds substantive code lines compared to base after stripping comments (and standalone Python triple-quoted docstrings), whitespace, standalone `{`/`}`, and import/package lines (`import`, `from`, `package`, `use`, `using`, `#include`)—so edits inside block comments, Javadoc/KDoc/PHPDoc, and Python docstrings stay quiet.
 - **Per-sub-project scoping:** scoped by `(sub-project root, language)` using the nearest ancestor containing `Cargo.toml`, `package.json`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `pyproject.toml`, `setup.py`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, `Package.swift`, `Gemfile`, or `.keenrule.toml`. Fixture directories (`__tests__`, `testdata`, `fixture`, `fixtures`, `__mocks__`) are skipped so fixture manifests do not isolate tests from their package.
 - **Substantive, non-shrinking test diffs:** a modified test file counts only when its comment-stripped non-empty lines actually changed relative to base and its extracted test count did not shrink. For Rust inline `#[cfg(test)]` modules, the diff must add a new test name, make a substantive non-shrinking edit inside `#[cfg(test)]`, or add lines with test annotations or assertions.
 - **Anti-gaming boundaries:** a bare filename stem inside a test title does not satisfy cross-language matching, and a standalone `do not modify` comment does not mark a file as generated.
@@ -166,7 +166,7 @@ On diff scans, `KEEN010` enforces `[checks]`, `[policy]`, `ignore`, and `[framew
 
 **What it does**
 
-Checks that test functions verify real behavior by flagging tests with no assertions (`KEEN004`) and tests whose only assertions are tautologies (`KEEN005`). Diff-scoped to changed test files (and Rust inline-test files) on PR/working-tree scans, and whole-repo on `--all` or non-git trees.
+Checks that test functions verify real behavior by flagging tests with no assertions (`KEEN004`) and tests whose only assertions are tautologies (`KEEN005`). Diff-scoped to newly added or changed failing tests in changed test files (and Rust inline-test files) on PR/working-tree scans—untouched pre-existing failing tests stay quiet while newly added empty/tautological tests or deleted assertions still fail—and whole-repo on `--all` or non-git trees.
 
 **Why is this bad?**
 
@@ -234,7 +234,7 @@ On diff scans, `KEEN010` evaluates `[checks]`, `[policy]`, and `[frameworks.*]` 
 
 **What it does**
 
-Detects unreferenced functions, methods, and symbols (plus unused Terraform `variable` blocks) using a comment- and string-aware lexical scanner with repo-wide identifier counting. Diff-scoped to changed non-test files on PR/working-tree scans (counting references across the entire repository), and whole-repo on `--all` or non-git trees.
+Detects unreferenced functions, methods, and symbols (plus unused Terraform `variable` blocks) using a comment- and string-aware lexical scanner with repo-wide identifier counting. Diff-scoped to newly declared (or newly un-ignored/non-entrypoint) symbols in changed non-test files on PR/working-tree scans (counting references across the entire repository; untouched pre-existing declarations stay quiet), and whole-repo on `--all` or non-git trees.
 
 **Why is this bad?**
 
