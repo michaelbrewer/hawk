@@ -8,7 +8,8 @@ pub enum CommentStyle {
     CStyle, // // and /* */ (backticks are JS/TS template literals with ${...})
     Go,     // // and /* */ (backticks are raw literal strings with no interpolation)
     Hash,   // # and Python triple-quoted strings
-    Php,    // //, /* */, and #
+    Php,    // //, /* */, # (not #[Attribute]), and multiline '...' / "..." strings
+    Hcl,    // //, /* */, and # (Terraform/HCL; single-line quotes only)
     Sql,    // -- and /* */
 }
 
@@ -105,6 +106,15 @@ impl LanguageRegistry {
 
     pub fn for_path(&self, path: &Path) -> Option<&LanguageSpec> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        // Exclude Gradle build scripts (`*.gradle.kts`) from Kotlin source checks; KEEN024 matches `build.gradle.kts` directly.
+        if ext == "kts"
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.to_ascii_lowercase().ends_with(".gradle.kts"))
+        {
+            return None;
+        }
         self.ext_map.get(&ext).map(|&i| &self.specs[i])
     }
 
@@ -387,6 +397,9 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\bself\.assert\w*\s*\(",
             r"\bpytest\.raises\s*\(",
             r"\bpytest\.warns\s*\(",
+            r"\bpytest\.fail\s*\(",
+            r"\bpytest\.RaisesGroup\s*\(",
+            r"\bpytest\.RaisesExc\s*\(",
             r"\bassert_called\w*\s*\(",
             r"\bassert_awaited\w*\s*\(",
             r"\bassert_not_called\s*\(",
@@ -458,6 +471,11 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             r"\bassertDoesNotThrow\s*\(",
             r"\bfail\s*\(",
             r"@Test\s*\([^)]*expected\s*=",
+            r"\bthen(?:ThrownBy|ExceptionOfType|NoException|Code|Object|IllegalArgumentException|IOException|NullPointerException|RuntimeException|That)\s*\(",
+            r"\bthen\s*\(",
+            r"\bexpect\.that\s*\(",
+            r"\bStepVerifier\b",
+            r"\.assertComplete\s*\(",
         ])?,
         tautology_matchers: compile_all(&[
             r"\bassertTrue\s*\(\s*true\s*\)",
@@ -486,6 +504,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
             // Standard Java & test lifecycle
             "@Override", "@BeforeEach", "@AfterEach", "@BeforeAll", "@AfterAll",
             "@BeforeClass", "@AfterClass", "@ParameterizedTest", "@Test", "@MethodSource",
+            "@Benchmark", "@Composable", "@PublishedApi",
         ]),
         entrypoint_names: str_set(&[
             "main", "equals", "hashCode", "toString", "compareTo", "run", "call", "close",
@@ -506,7 +525,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         block_style: BlockStyle::Braces,
         inline_tests: false,
         test_file_matchers: compile_all(&[
-            r"(^|/)src/(?:test|androidTest)/",
+            r"(^|/)src/(?:test|\w+Test)/",
             r"(Test|Tests|IT|Spec)\.kt$",
         ])?,
         test_fn_matchers: compile_all(&[
@@ -517,13 +536,20 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         ]),
         skip_markers: str_vec(&["@Disabled", "@Ignore"]),
         assertion_matchers: compile_all(&[
-            r"\bassert\w*\s*[({]",
+            r"\bassert\w*(?:<[^()\n]*>)?\s*[({]",
+            r"\bassertFailsWith\b",
             r"\bAssertions\.\w+\s*\(",
             r"\bassertThat\w*\s*\(",
-            r"\bshould(?:Be|NotBe|Contain|Equal|Throw|Match|Have)\w*",
+            r"\bshould(?:Not\b|(?:Be|NotBe|Contain|Equal|Throw|Match|Have|StartWith|EndWith)\w*)",
             r"\bverify\w*\s*[({]",
             r"\bcoVerify\w*\s*[({]",
             r"\bandExpect\s*[({]",
+            r"\bthen(?:ThrownBy|ExceptionOfType|NoException|Code|Object|IllegalArgumentException|IOException|NullPointerException|RuntimeException|That)\s*\(",
+            r"\bthen\s*\(",
+            r"\bexpect\.that\s*\(",
+            r"\bStepVerifier\b",
+            r"\.assertComplete\s*\(",
+            r"@Test\s*\([^)]*expected\s*=",
             r"\bcheck\s*\(",
             r"\bfail\s*\(",
         ])?,
@@ -622,6 +648,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         entrypoint_names: str_set(&[
             "main", "init", "ServeHTTP", "Error", "String", "MarshalJSON", "UnmarshalJSON",
             "Read", "Write", "Close", "Len", "Less", "Swap",
+            "ReadFrom", "WriteTo", "Flush", "Hijack", "CloseWrite", "IsBoolFlag", "Scan", "Value",
         ]),
         keywords: common_kw.clone(),
         suggested_test_hint: "Add or update a matching `<file>_test.go` with `t.Errorf`/`t.Fatalf` or `testify` assertions.".into(),
@@ -691,7 +718,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         block_style: BlockStyle::Braces,
         inline_tests: false,
         test_file_matchers: compile_all(&[
-            r"(^|/)tests?/",
+            r"(?i)(^|/)tests?/",
             r"(Test|Tests)\.php$",
         ])?,
         test_fn_matchers: compile_all(&[
@@ -702,11 +729,18 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         skip_markers: str_vec(&["markTestSkipped(", "->skip("]),
         assertion_matchers: compile_all(&[
             r"\$this->assert\w+\s*\(",
+            r"->assert[A-Z]\w*\s*\(",
             r"\bself::assert\w+\s*\(",
             r"\bAssert::\w+\s*\(",
+            r"\b[A-Z]\w*::assert\w+\s*\(",
             r"\bexpect\s*\(",
             r"\$this->expectException\w*\s*\(",
-            r"->assert(?:Ok|Status|Successful|Redirect|Json|See|DontSee|DatabaseHas|DatabaseMissing)\w*\s*\(",
+            r"->expects\s*\(",
+            r"\bexpectNotToPerformAssertions\b",
+            r"\bDoesNotPerformAssertions\b",
+            r"\baddToAssertionCount\s*\(",
+            r"\bshouldReceive\s*\(",
+            r"->throws\s*\(",
         ])?,
         tautology_matchers: compile_all(&[
             r"\$this->assertTrue\s*\(\s*true\s*\)",
@@ -718,9 +752,9 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         ])?,
         entrypoint_annotations: str_vec(&[
             "#[Route", "#[AsCommand", "#[AsEventListener", "#[AsController", "#[Test]",
+            "#[Override", r"#[\Override",
         ]),
         entrypoint_names: str_set(&[
-            "__construct", "__destruct", "__invoke", "__toString", "__get", "__set", "__call",
             "handle", "boot", "register", "up", "down", "rules", "authorize", "toArray",
             "via", "broadcastOn", "index", "show", "create", "store", "edit", "update", "destroy",
             "setUp", "tearDown",
@@ -813,7 +847,7 @@ fn builtin_languages() -> Result<Vec<LanguageSpec>, String> {
         display_name: "Terraform (HCL)".into(),
         frameworks: str_vec(&["Terraform", "OpenTofu", "terraform test", "Terratest"]),
         extensions: str_vec(&["tf", "hcl"]),
-        comment_style: CommentStyle::Php,
+        comment_style: CommentStyle::Hcl,
         block_style: BlockStyle::Braces,
         inline_tests: false,
         test_file_matchers: compile_all(&[
@@ -1048,5 +1082,52 @@ mod tests {
         assert!(!annotation_token_match("@TestParameter", "@Test"));
         assert!(annotation_token_match("@router.get(", "@router."));
         assert!(annotation_token_match("#[test]", "#[test]"));
+        assert!(annotation_token_match("#[Override]", "#[Override"));
+        assert!(annotation_token_match(r"#[\Override]", r"#[\Override"));
+        assert!(!annotation_token_match("#[OverrideCustom]", "#[Override"));
+    }
+
+    #[test]
+    fn gradle_kts_excluded_and_multilang_test_paths_and_entrypoints() {
+        let reg = LanguageRegistry::build(&Config::default()).unwrap();
+        for excluded in ["build.gradle.kts", "app/build.gradle.kts", "settings.gradle.kts"] {
+            assert!(reg.for_path(Path::new(excluded)).is_none(), "{excluded} should be excluded");
+        }
+        assert_eq!(reg.for_path(Path::new("script.kts")).unwrap().id, "kotlin");
+
+        let php = reg.for_path(Path::new("src/Foo.php")).unwrap();
+        assert!(php.is_test_file("src/Tests/ValueResolverTest.php"));
+        assert!(php.is_test_file("Tests/Helper.php"));
+        assert!(!php.is_test_file("src/App/Resolver.php"));
+        assert!(php.is_entrypoint_annotation("#[Override]"));
+        assert!(php.is_entrypoint_annotation(r"#[\Override]"));
+
+        let kt = reg.for_path(Path::new("src/Foo.kt")).unwrap();
+        assert!(kt.is_test_file("src/commonTest/kotlin/Foo.kt"));
+        assert!(kt.is_test_file("src/jvmTest/kotlin/Foo.kt"));
+        assert!(!kt.is_test_file("src/commonMain/kotlin/Foo.kt"));
+        for ann in ["@Benchmark", "@Composable", "@PublishedApi"] {
+            assert!(kt.is_entrypoint_annotation(ann), "kotlin missing {ann}");
+            assert!(
+                reg.for_path(Path::new("src/Foo.java"))
+                    .unwrap()
+                    .is_entrypoint_annotation(ann),
+                "java missing {ann}"
+            );
+        }
+
+        let go = reg.for_path(Path::new("pkg/io.go")).unwrap();
+        for m in [
+            "ReadFrom",
+            "WriteTo",
+            "Flush",
+            "Hijack",
+            "CloseWrite",
+            "IsBoolFlag",
+            "Scan",
+            "Value",
+        ] {
+            assert!(go.entrypoint_names.contains(m), "go missing {m}");
+        }
     }
 }

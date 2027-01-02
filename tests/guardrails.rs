@@ -3599,3 +3599,55 @@ fn canonical_docs_urls_sarif_help_uri_and_anti_bypass_fix_hints() {
             && r["helpUri"] == "https://michaelbrewer.github.io/keenrule/rules/#keen006-dead-code"
     }));
 }
+
+#[test]
+fn multilang_assertions_go_exports_php_magic_and_gradle_kts() {
+    let repo = TempRepo::new("multilang_pr3");
+    repo.write("build.gradle.kts", "fun helper() {}\n");
+    repo.write("pkg/router/router.go", "package router\nfunc NewRouter() {}\n");
+    repo.write("internal/db/db.go", "package db\nfunc DeadInternal() {}\n");
+    repo.write("cmd/app/main.go", "package main\nfunc DeadMainHelper() {}\n");
+    repo.write(
+        "src/Model.php",
+        "<?php\nclass Model {\n  public function __debugInfo(): array { return []; }\n  #[\\Override]\n  public function overridden(): void {}\n  public function deadPhp(): void {}\n}\n",
+    );
+    repo.write(
+        "Tests/ApiTest.php",
+        "<?php\npublic function testFluent(): void {\n  $x = 'a\n} b';\n  $this->assertJsonPath('a', 1);\n}\npublic function testEmpty(): void {\n  $x = 1;\n}\n",
+    );
+    repo.write(
+        "src/commonTest/kotlin/AppTest.kt",
+        "@Test fun ok() {\n  val raw = \"\"\"\n  }\n  \"\"\"\n  assertFailsWith<IllegalStateException> { error(raw) }\n}\n@Test fun bad() {\n  val x = \"\"\n}\n",
+    );
+    repo.write(
+        "py/tests/test_api.py",
+        "import pytest\ndef test_ok():\n    pytest.fail('boom')\ndef test_group():\n    with pytest.RaisesGroup(ValueError):\n        run()\ndef test_empty():\n    x = 1\n",
+    );
+
+    let (code, report) = run_keenrule(&repo.dir, &["--all", "--no-cache"]);
+    assert_eq!(code, 1, "expected true positives only: {report}");
+    let findings = report["findings"].as_array().unwrap();
+    let has = |rule: &str, file: &str, sym: &str| {
+        findings.iter().any(|f| {
+            f["code"] == rule && f["file"] == file && f["symbol"].as_str() == Some(sym)
+        })
+    };
+
+    // True positives preserved
+    assert!(has("KEEN006", "internal/db/db.go", "DeadInternal"), "{findings:?}");
+    assert!(has("KEEN006", "cmd/app/main.go", "DeadMainHelper"), "{findings:?}");
+    assert!(has("KEEN006", "src/Model.php", "deadPhp"), "{findings:?}");
+    assert!(has("KEEN004", "Tests/ApiTest.php", "testEmpty"), "{findings:?}");
+    assert!(has("KEEN004", "src/commonTest/kotlin/AppTest.kt", "bad"), "{findings:?}");
+    assert!(has("KEEN004", "py/tests/test_api.py", "test_empty"), "{findings:?}");
+
+    // False positives eliminated
+    assert!(!findings.iter().any(|f| f["file"] == "build.gradle.kts"), "{findings:?}");
+    assert!(!has("KEEN006", "pkg/router/router.go", "NewRouter"), "{findings:?}");
+    assert!(!has("KEEN006", "src/Model.php", "__debugInfo"), "{findings:?}");
+    assert!(!has("KEEN006", "src/Model.php", "overridden"), "{findings:?}");
+    assert!(!has("KEEN004", "Tests/ApiTest.php", "testFluent"), "{findings:?}");
+    assert!(!has("KEEN004", "src/commonTest/kotlin/AppTest.kt", "ok"), "{findings:?}");
+    assert!(!has("KEEN004", "py/tests/test_api.py", "test_ok"), "{findings:?}");
+    assert!(!has("KEEN004", "py/tests/test_api.py", "test_group"), "{findings:?}");
+}

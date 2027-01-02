@@ -669,7 +669,7 @@ fn record_file(
 
     if lower.ends_with(".tf") {
         let stripped = read_bounded(abs_path)
-            .map(|raw| parse::strip_comments(&raw, CommentStyle::Php))
+            .map(|raw| parse::strip_comments(&raw, CommentStyle::Hcl))
             .unwrap_or_default();
         out.tf_by_dir.entry(parent_dir.clone()).or_default().push(stripped);
     }
@@ -3978,10 +3978,12 @@ jobs:
         deep_ts.write("tsconfig.l1.json", r#"{ "extends": "./tsconfig.l2.json" }"#);
         deep_ts.write("tsconfig.l2.json", r#"{ "compilerOptions": { "strict": true } }"#);
         deep_ts.write("mkdocs.yml", "site_name: demo\n");
+        deep_ts.write("infra/main.tf", "resource \"x\" \"y\" {\n  user_data = <<-EOF\n    # don't break\n  EOF\n}\nvariable \"kept\" {}\n");
         let cfg = Config::default();
         let reg = LanguageRegistry::build(&cfg).unwrap();
         let scanned = scan_repo(deep_ts.path(), None, &cfg, &reg);
         assert!(!scanned.ci_yaml_contents.contains_key("mkdocs.yml"));
+        assert!(scanned.tf_by_dir["infra"].iter().any(|s| s.contains("variable \"kept\"")));
         assert_eq!(check(&assess(&deep_ts), "verification-loop", "tsconfig-strict").status, PillarStatus::Pass);
     }
 }

@@ -160,6 +160,12 @@ fn is_comment_only(raw_line: &str, style: CommentStyle) -> bool {
                 || trimmed.starts_with("/*")
                 || trimmed.starts_with('*')
         }
+        CommentStyle::Hcl => {
+            trimmed.starts_with("//")
+                || trimmed.starts_with('#')
+                || trimmed.starts_with("/*")
+                || trimmed.starts_with('*')
+        }
         CommentStyle::CStyle | CommentStyle::Go => {
             trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*')
         }
@@ -172,7 +178,7 @@ pub fn extract_comment(raw_line: &str, style: CommentStyle) -> Option<&str> {
     let trimmed = raw_line.trim_start();
     if matches!(
         style,
-        CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php
+        CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php | CommentStyle::Hcl
     ) && trimmed.starts_with('*')
     {
         return Some(match trimmed.find("*/") {
@@ -214,7 +220,7 @@ pub fn extract_comment(raw_line: &str, style: CommentStyle) -> Option<&str> {
             }
             b'/' if matches!(
                 style,
-                CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php
+                CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php | CommentStyle::Hcl
             ) && i + 1 < len
                 && bytes[i + 1] == b'/' =>
             {
@@ -222,7 +228,11 @@ pub fn extract_comment(raw_line: &str, style: CommentStyle) -> Option<&str> {
             }
             b'/' if matches!(
                 style,
-                CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php | CommentStyle::Sql
+                CommentStyle::CStyle
+                    | CommentStyle::Go
+                    | CommentStyle::Php
+                    | CommentStyle::Hcl
+                    | CommentStyle::Sql
             ) && i + 1 < len
                 && bytes[i + 1] == b'*' =>
             {
@@ -231,7 +241,7 @@ pub fn extract_comment(raw_line: &str, style: CommentStyle) -> Option<&str> {
                     .map_or(len, |rel| i + 2 + rel + 2);
                 return Some(&raw_line[i..end]);
             }
-            b'#' if style == CommentStyle::Hash
+            b'#' if matches!(style, CommentStyle::Hash | CommentStyle::Hcl)
                 || (style == CommentStyle::Php && bytes.get(i + 1) != Some(&b'[')) =>
             {
                 return Some(&raw_line[i..]);
@@ -475,6 +485,15 @@ mod tests {
             extract_comment(r#"url = "http://example.com#frag""#, CommentStyle::Hash),
             None
         );
+        assert_eq!(
+            extract_comment("#[attr] // not php", CommentStyle::Hcl),
+            Some("#[attr] // not php")
+        );
+        assert!(has_explanatory_comment(
+            &["#[attr] comment in hcl"],
+            1,
+            CommentStyle::Hcl
+        ));
         assert_eq!(
             extract_comment("SELECT 'a -- b'", CommentStyle::Sql),
             None
