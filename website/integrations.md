@@ -72,6 +72,33 @@ All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-f
 
 The Action runs `keenrule check --base <pr-base>`, which enforces `KEEN010`. Pin third-party actions to a 40-character SHA.
 
+### Optional check for tests missing at runtime
+
+A test can stay in the source tree but disappear from a run. For example, a
+different pytest selection can replace one passing case with another. Both
+runs are green and the total is unchanged. Compare the two JUnit reports in
+addition to the static checks.
+
+If your CI already produces complete reports, put both files in the workspace
+of a separate, read-only Linux job with Python 3.12. Use the same runner,
+selection and shard set on both revisions. This optional step compares
+`(classname, name)` pairs without running the tests or uploading the reports.
+
+```yaml
+- name: Compare JUnit identities
+  uses: AryanSaini26/CodeTrials/action/junit@41efa9c139c74dcb183ea7e487b500ddd6ab064e
+  with:
+    baseline: reports/base.xml
+    candidate: reports/head.xml
+    enforce: 'false'
+```
+
+Inspect the job summary. Replacing one passing case gives one removal, one
+addition and one lost clean pass. A rename can look the same. An invalid
+report needs investigation. Stable names cannot show whether an assertion
+weakened. Keep both original test jobs required, since a failed process can
+still leave a passing XML file. This example changes no Keenrule defaults.
+
 ## GitLab CI
 
 Copy [`templates/keenrule.gitlab-ci.yml`](https://github.com/michaelbrewer/keenrule/blob/main/templates/keenrule.gitlab-ci.yml) into your pipeline, or include it remotely:
