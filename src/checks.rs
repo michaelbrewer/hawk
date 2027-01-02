@@ -1161,7 +1161,7 @@ fn strip_python_docstrings(src: &str) -> String {
 }
 
 fn substantive_line_counts(src: &str, lang: &LanguageSpec) -> HashMap<String, usize> {
-    let mut stripped = parse::strip_comments(src, lang.comment_style);
+    let mut stripped = parse::strip_comments_lang(src, lang);
     if lang.id == "python" {
         stripped = strip_python_docstrings(&stripped);
     }
@@ -1200,7 +1200,7 @@ fn has_added_substantive_code(base_src: Option<&str>, curr_src: &str, lang: &Lan
 }
 
 fn non_empty_stripped_lines(src: &str, lang: &LanguageSpec) -> Vec<String> {
-    parse::strip_comments(src, lang.comment_style)
+    parse::strip_comments_lang(src, lang)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
@@ -1289,7 +1289,7 @@ fn has_inline_test_update(
         return true;
     }
 
-    let stripped_added = parse::strip_comments(&added.join("\n"), lang.comment_style);
+    let stripped_added = parse::strip_comments_lang(&added.join("\n"), lang);
     stripped_added.lines().any(|line| {
         let t = line.trim();
         !t.is_empty()

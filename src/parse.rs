@@ -27,32 +27,56 @@ pub struct DeclaredSymbol {
 
 /// Strips comments while preserving string literals and exact line numbers.
 pub fn strip_comments(src: &str, style: CommentStyle) -> String {
-    strip_inner(src, style, false, false)
+    strip_inner(src, style, false, false, false)
+}
+
+/// Like [`strip_comments`], using language-specific triple-quote escaping (Java/Swift).
+pub fn strip_comments_lang(src: &str, lang: &LanguageSpec) -> String {
+    strip_inner(src, lang.comment_style, false, false, escape_triple(lang))
 }
 
 /// Strips comments AND string literal contents while preserving exact line numbers.
 /// Preserves identifiers inside quoted strings on annotation/attribute lines (e.g.
 /// `#[serde(default = "fn_name")]`, `@MethodSource("fn_name")`) when counting references.
 pub fn strip_comments_and_strings(src: &str, style: CommentStyle) -> String {
-    strip_inner(src, style, true, false)
+    strip_inner(src, style, true, false, false)
+}
+
+/// Like [`strip_comments_and_strings`], using language-specific triple-quote escaping (Java/Swift).
+pub fn strip_comments_and_strings_lang(src: &str, lang: &LanguageSpec) -> String {
+    strip_inner(src, lang.comment_style, true, false, escape_triple(lang))
+}
+
+fn escape_triple(lang: &LanguageSpec) -> bool {
+    matches!(lang.id.as_str(), "java" | "swift")
 }
 
 /// Like `strip_comments_and_strings`, but keeps quoted tokens on annotation/attribute lines
 /// and HCL/Terraform `variable "..."` declarations so framework string-hooked functions
 /// (Serde defaults, JUnit `@MethodSource`, Spring `@Qualifier`) are counted as referenced.
 pub fn strip_for_references(src: &str, style: CommentStyle) -> String {
-    strip_for_references_ex(src, style, false)
+    strip_for_references_ex(src, style, false, false)
 }
 
 /// Same as [`strip_for_references`], but preserves Python f-string interpolations
 /// when `python_fstrings` is true. Other Hash-comment languages treat `f"..."` as a call.
 pub fn strip_for_references_lang(src: &str, lang: &LanguageSpec) -> String {
-    strip_for_references_ex(src, lang.comment_style, lang.id == "python")
+    strip_for_references_ex(
+        src,
+        lang.comment_style,
+        lang.id == "python",
+        escape_triple(lang),
+    )
 }
 
-fn strip_for_references_ex(src: &str, style: CommentStyle, python_fstrings: bool) -> String {
-    let no_comments = strip_inner(src, style, false, python_fstrings);
-    let stripped = strip_inner(src, style, true, python_fstrings);
+fn strip_for_references_ex(
+    src: &str,
+    style: CommentStyle,
+    python_fstrings: bool,
+    escape_triple: bool,
+) -> String {
+    let no_comments = strip_inner(src, style, false, python_fstrings, escape_triple);
+    let stripped = strip_inner(src, style, true, python_fstrings, escape_triple);
     let mut out = String::with_capacity(stripped.len());
     for (nc, st) in no_comments.lines().zip(stripped.lines()) {
         let leading_ws = st.len() - st.trim_start().len();
@@ -82,7 +106,13 @@ fn strip_for_references_ex(src: &str, style: CommentStyle, python_fstrings: bool
     out
 }
 
-fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstrings: bool) -> String {
+fn strip_inner(
+    src: &str,
+    style: CommentStyle,
+    blank_strings: bool,
+    python_fstrings: bool,
+    escape_triple: bool,
+) -> String {
     let bytes = src.as_bytes();
     let len = bytes.len();
     let mut out = Vec::with_capacity(len);
@@ -115,8 +145,10 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
         let next = if i + 1 < len { bytes[i + 1] } else { 0 };
 
         // Line comment: //
-        if matches!(style, CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php)
-            && b == b'/'
+        if matches!(
+            style,
+            CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php | CommentStyle::Hcl
+        ) && b == b'/'
             && next == b'/'
         {
             while i < len && bytes[i] != b'\n' {
@@ -138,7 +170,11 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
         // Block comment: /* ... */
         if matches!(
             style,
-            CommentStyle::CStyle | CommentStyle::Go | CommentStyle::Php | CommentStyle::Sql
+            CommentStyle::CStyle
+                | CommentStyle::Go
+                | CommentStyle::Php
+                | CommentStyle::Hcl
+                | CommentStyle::Sql
         ) && b == b'/'
             && next == b'*'
         {
@@ -159,13 +195,32 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
         }
 
         // Hash comment: # (note: in PHP 8+, #[Attribute] is NOT a comment!)
-        if (style == CommentStyle::Hash && b == b'#')
+        if (matches!(style, CommentStyle::Hash | CommentStyle::Hcl) && b == b'#')
             || (style == CommentStyle::Php && b == b'#' && next != b'[')
         {
             while i < len && bytes[i] != b'\n' {
                 out.push(b' ');
                 i += 1;
             }
+            continue;
+        }
+
+        // PHP heredoc / nowdoc: <<<EOF, <<<'NOWDOC', <<<"HEREDOC"
+        if style == CommentStyle::Php
+            && pending_heredoc.is_none()
+            && b == b'<'
+            && next == b'<'
+            && bytes.get(i + 2) == Some(&b'<')
+            && let Some(hd) = parse_php_heredoc(bytes, i)
+        {
+            if blank_strings {
+                out.extend_from_slice(b"<<<");
+                out.resize(out.len() + (hd.tok_end - i - 3), b' ');
+            } else {
+                out.extend_from_slice(&bytes[i..hd.tok_end]);
+            }
+            pending_heredoc = Some(hd);
+            i = hd.tok_end;
             continue;
         }
 
@@ -224,13 +279,11 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
             }
         }
 
-        // Python triple-quoted strings (""" or ''')
-        if style == CommentStyle::Hash
-            && (b == b'"' || b == b'\'')
-            && i + 2 < len
-            && bytes[i + 1] == b
-            && bytes[i + 2] == b
-        {
+        // Triple-quoted strings: Python """ / ''' and C-style (Java text blocks, Kotlin/C#/Swift raw strings) """
+        // shortcut: closes on first """ run (plus trailing quotes); handle 4+-quote C# delimiters if reported.
+        let is_triple = (style == CommentStyle::Hash && (b == b'"' || b == b'\''))
+            || (style == CommentStyle::CStyle && b == b'"');
+        if is_triple && i + 2 < len && bytes[i + 1] == b && bytes[i + 2] == b {
             let q = b;
             let fstring = python_fstrings && python_fstring_at(bytes, i);
             for _ in 0..3 {
@@ -238,7 +291,10 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
             }
             i += 3;
             while i < len {
-                if bytes[i] == b'\\' && i + 1 < len {
+                if (style == CommentStyle::Hash || escape_triple)
+                    && bytes[i] == b'\\'
+                    && i + 1 < len
+                {
                     out.push(if blank_strings { b' ' } else { bytes[i] });
                     out.push(if bytes[i + 1] == b'\n' {
                         b'\n'
@@ -255,6 +311,12 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
                         out.push(if blank_strings { b' ' } else { q });
                     }
                     i += 3;
+                    if style == CommentStyle::CStyle {
+                        while i < len && bytes[i] == q {
+                            out.push(if blank_strings { b' ' } else { q });
+                            i += 1;
+                        }
+                    }
                     break;
                 }
                 if fstring && bytes[i] == b'{' {
@@ -559,7 +621,8 @@ fn strip_inner(src: &str, style: CommentStyle, blank_strings: bool, python_fstri
                     i += 1;
                     break;
                 }
-                if c == b'\n' {
+                // PHP single- and double-quoted strings may span multiple lines.
+                if c == b'\n' && style != CommentStyle::Php {
                     out.push(b'\n');
                     i += 1;
                     break;
@@ -644,8 +707,8 @@ pub fn extract_tests_with_helpers(
     lang: &LanguageSpec,
     extra_helpers: &[String],
 ) -> Vec<TestCase> {
-    let no_comments = strip_comments(src, lang.comment_style);
-    let stripped = strip_comments_and_strings(src, lang.comment_style);
+    let no_comments = strip_comments_lang(src, lang);
+    let stripped = strip_comments_and_strings_lang(src, lang);
     let nc_lines: Vec<&str> = no_comments.lines().collect();
     let st_lines: Vec<&str> = stripped.lines().collect();
     let mut asserting_helpers = find_asserting_helpers(&st_lines, lang);
@@ -824,7 +887,7 @@ pub fn extract_symbols_in(
     let stripped = if lang.id == "terraform" {
         strip_for_references_lang(src, lang)
     } else {
-        strip_comments_and_strings(src, lang.comment_style)
+        strip_comments_and_strings_lang(src, lang)
     };
     let st_lines: Vec<&str> = stripped.lines().collect();
 
@@ -843,6 +906,7 @@ pub fn extract_symbols_in(
     let mut brace_depth: i32 = 0;
 
     let is_rust_lib = lang.id == "rust" && (rel_path.ends_with("lib.rs") || rel_path.contains("/src/"));
+    let is_go_lib_pkg = lang.id == "go" && !is_go_internal_or_main(rel_path, &st_lines);
 
     for idx in 0..st_lines.len() {
         let line = st_lines[idx];
@@ -936,8 +1000,9 @@ pub fn extract_symbols_in(
         if let Some(name) = match_fn_decl(line, lang) {
             let skip = (lang.id == "bash" && !bash_decl_looks_complete(&st_lines, idx, trimmed))
                 || lang.keywords.contains(&name)
-                // Skip Python dunder methods (__init__, __repr__, etc.)
+                // Skip Python dunder methods (__init__, __repr__, etc.) and PHP magic methods (__construct, __debugInfo, etc.)
                 || (lang.id == "python" && name.starts_with("__") && name.ends_with("__"))
+                || (lang.id == "php" && name.starts_with("__"))
                 // Skip interface/trait declarations and Rust trait impl methods
                 || in_trait_or_interface
                 || in_impl_trait;
@@ -951,8 +1016,9 @@ pub fn extract_symbols_in(
                 let is_rust_pub_lib = is_rust_lib
                     && rel_path.ends_with("lib.rs")
                     && trimmed.starts_with("pub ");
-                // Go exported functions in non-main packages may be library APIs,
-                // still check private funcs; for app files (package main), check all non-main.
+                // Go exported functions/methods in non-main, non-internal, non-cmd packages are library APIs.
+                let is_go_lib_export = is_go_lib_pkg
+                    && name.as_bytes().first().is_some_and(u8::is_ascii_uppercase);
                 let is_python_framework_hook = lang.id == "python"
                     && (python_clean_method(line, &name)
                         || python_admin_hook(rel_path, &name)
@@ -974,6 +1040,7 @@ pub fn extract_symbols_in(
                     || is_override
                     || is_lib_export
                     || is_rust_pub_lib
+                    || is_go_lib_export
                     || is_sql_entrypoint
                     || is_python_framework_hook
                     || is_swift_conformance_method
@@ -1055,6 +1122,19 @@ fn apply_js_ts_entrypoints(
             sym.is_entrypoint = true;
         }
     }
+}
+
+fn is_go_internal_or_main(rel_path: &str, st_lines: &[&str]) -> bool {
+    let norm = rel_path.replace('\\', "/");
+    let in_private_dir = norm
+        .rsplit_once('/')
+        .is_some_and(|(dir, _)| dir.split('/').any(|s| s == "cmd" || s == "internal"));
+    in_private_dir
+        || st_lines.iter().find_map(|l| {
+            let mut parts = l.split_whitespace();
+            (parts.next() == Some("package"))
+                .then(|| parts.next().unwrap_or("").trim_end_matches(';'))
+        }) == Some("main")
 }
 
 fn is_next_special_file(rel_path: &str) -> bool {
@@ -1190,7 +1270,7 @@ fn is_library_package(root: &std::path::Path, rel_path: &str) -> bool {
 /// Checks whether added lines contain real code (ignoring blanks, comments, and imports).
 pub fn has_substantive_code(lines: &[String], lang: &LanguageSpec) -> bool {
     let joined = lines.join("\n");
-    let stripped = strip_comments(&joined, lang.comment_style);
+    let stripped = strip_comments_lang(&joined, lang);
     for line in stripped.lines() {
         let t = line.trim();
         if t.is_empty() {
@@ -1214,7 +1294,7 @@ pub fn has_substantive_code(lines: &[String], lang: &LanguageSpec) -> bool {
 
 /// Collect asserting helper names defined in `src`.
 pub fn asserting_helpers(src: &str, lang: &LanguageSpec) -> Vec<String> {
-    let stripped = strip_comments_and_strings(src, lang.comment_style);
+    let stripped = strip_comments_and_strings_lang(src, lang);
     let st_lines: Vec<&str> = stripped.lines().collect();
     find_asserting_helpers(&st_lines, lang)
 }
@@ -1890,6 +1970,10 @@ fn extract_fn_name_fallback(trimmed: &str, lang_id: &str) -> Option<String> {
         return extract_swift_func_name(trimmed, 0);
     }
     // Java / C# / PHP fallback: `[modifiers] ReturnType methodName(`
+    let trimmed = match scan_annotation_prefix(trimmed) {
+        AttrScan::Complete(end) => trimmed[end..].trim_start(),
+        _ => trimmed,
+    };
     let (before_paren, _) = trimmed.split_once('(')?;
     let before_paren = before_paren.trim();
     if before_paren.contains('=') || before_paren.contains(';') {
@@ -2218,6 +2302,69 @@ fn parse_heredoc(bytes: &[u8], start: usize) -> Option<HeredocSpan> {
     let nl = bytes[tok_end..].iter().position(|&c| c == b'\n')? + tok_end;
     let end = find_heredoc_end(bytes, nl + 1, delim, strip_tabs)?;
     Some(HeredocSpan { tok_end, nl, end })
+}
+
+fn parse_php_heredoc(bytes: &[u8], start: usize) -> Option<HeredocSpan> {
+    let len = bytes.len();
+    let mut j = start + 3;
+    while j < len && matches!(bytes[j], b' ' | b'\t') {
+        j += 1;
+    }
+    let quote = match bytes.get(j) {
+        Some(&q @ (b'\'' | b'"')) => {
+            j += 1;
+            Some(q)
+        }
+        _ => None,
+    };
+    if j >= len || !(bytes[j].is_ascii_alphabetic() || bytes[j] == b'_') {
+        return None;
+    }
+    let delim_start = j;
+    j += 1;
+    while j < len && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+        j += 1;
+    }
+    let delim = &bytes[delim_start..j];
+    if let Some(q) = quote {
+        if bytes.get(j) != Some(&q) {
+            return None;
+        }
+        j += 1;
+    }
+    let tok_end = j;
+    if bytes.get(tok_end) == Some(&b'\r') {
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b'\n') {
+        return None;
+    }
+    let nl = j;
+    let mut pos = nl + 1;
+    while pos < len {
+        let line_end = bytes[pos..]
+            .iter()
+            .position(|&c| c == b'\n')
+            .map_or(len, |p| pos + p);
+        let mut lead = pos;
+        while lead < line_end && matches!(bytes[lead], b' ' | b'\t') {
+            lead += 1;
+        }
+        let rest = &bytes[lead..line_end];
+        if rest.starts_with(delim)
+            && rest
+                .get(delim.len())
+                .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_')
+        {
+            return Some(HeredocSpan {
+                tok_end,
+                nl,
+                end: lead + delim.len(),
+            });
+        }
+        pos = if line_end < len { line_end + 1 } else { len };
+    }
+    None
 }
 
 fn find_heredoc_end(bytes: &[u8], mut pos: usize, delim: &[u8], strip_tabs: bool) -> Option<usize> {
@@ -3008,5 +3155,216 @@ extension [String: Int] {
         let swift_tests = extract_tests(swift_test_src, swift);
         assert_eq!(swift_tests.len(), 1);
         assert!(swift_tests[0].has_assertion, "inline @available helper should propagate assertions");
+    }
+
+    #[test]
+    fn cstyle_triple_quoted_strings_and_empty_strings() {
+        let cfg = crate::config::Config::default();
+        let reg = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let kt = reg.for_path(Path::new("src/commonTest/kotlin/SampleTest.kt")).unwrap();
+        let kt_src = concat!(
+            "@Test fun handlesRawAndEmpty() {\n",
+            "    val empty = \"\"\n",
+            "    val emptyRaw = \"\"\"\"\"\"\n",
+            "    val winPath = \"\"\"C:\\temp\\\"\"\"\n",
+            "    val quoted = \"\"\"hello\"\"\"\"\n",
+            "    val json = \"\"\"\n",
+            "        // not a comment\n",
+            "        {\"k\": \"}\", \"a\": \"b\"}\n",
+            "    \"\"\"\n",
+            "    assertEquals(empty, json)\n",
+            "}\n",
+            "@Test fun emptyTest() {\n",
+            "    val x = \"\"\n",
+            "}\n",
+        );
+        let stripped = strip_comments_and_strings(kt_src, CommentStyle::CStyle);
+        assert_eq!(kt_src.lines().count(), stripped.lines().count());
+        assert!(stripped.contains("assertEquals"));
+        assert!(!stripped.contains("not a comment"));
+        let tests = extract_tests(kt_src, kt);
+        assert_eq!(tests.len(), 2, "{tests:?}");
+        assert!(tests[0].has_assertion, "{tests:?}");
+        assert!(!tests[1].has_assertion, "empty Kotlin test must still fail KEEN004: {tests:?}");
+
+        let java_src = "class T {\n  @Test void textBlock() {\n    String s = \"\"\"\n      \"\" + }\n      \\n  \\\"\"\"\n      \"\"\";\n    assertNotNull(s);\n  }\n}\n";
+        let java = reg.for_path(Path::new("TTest.java")).unwrap();
+        let java_tests = extract_tests(java_src, java);
+        assert_eq!(java_tests.len(), 1);
+        assert!(java_tests[0].has_assertion, "Java \\\"\"\" escape must not break text block: {java_tests:?}");
+        let helper_src = java_src.replace("@Test void textBlock()", "static void checkBlock()");
+        assert_eq!(asserting_helpers(&helper_src, java), vec!["checkBlock"]);
+    }
+
+    #[test]
+    fn php_multiline_strings_and_hcl_heredoc_isolation() {
+        let cfg = crate::config::Config::default();
+        let reg = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let php = reg.for_path(Path::new("Tests/DateTimeTest.php")).unwrap();
+        let php_src = concat!(
+            "public function testMultiline(): void {\n",
+            "    $a = 'line 1\n",
+            "    } // still string\n",
+            "    line 3';\n",
+            "    $b = \"line 1\n",
+            "    } /* still string */\n",
+            "    line 3\";\n",
+            "    $c = <<<'SQL'\n",
+            "    -- don't swallow the rest of the file\n",
+            "    SQL;\n",
+            "    $this->assertSame($a, $b);\n",
+            "}\n",
+        );
+        let php_stripped = strip_comments_and_strings(php_src, CommentStyle::Php);
+        assert_eq!(php_src.lines().count(), php_stripped.lines().count());
+        assert!(php_stripped.contains("assertSame"));
+        let tests = extract_tests(php_src, php);
+        assert_eq!(tests.len(), 1);
+        assert!(tests[0].has_assertion, "{tests:?}");
+
+        let tf_src = "resource \"a\" \"b\" {\n  user_data = <<-EOF\n    # don't break\n  EOF\n}\nvariable \"kept\" {}\n";
+        let tf_stripped = strip_comments_and_strings(tf_src, CommentStyle::Hcl);
+        assert!(tf_stripped.contains("variable"));
+    }
+
+    #[test]
+    fn go_exported_library_symbols_vs_main_internal_cmd() {
+        let cfg = crate::config::Config::default();
+        let reg = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let go = reg.for_path(Path::new("pkg/router.go")).unwrap();
+
+        let lib_src = "package router\nfunc NewRouter() {}\nfunc (r *Router) Serve() {}\nfunc helper() {}\n";
+        let lib_syms = extract_symbols_in(None, lib_src, go, "pkg/router/router.go");
+        assert!(lib_syms.iter().any(|s| s.name == "NewRouter" && s.is_entrypoint));
+        assert!(lib_syms.iter().any(|s| s.name == "Serve" && s.is_entrypoint));
+        assert!(lib_syms.iter().any(|s| s.name == "helper" && !s.is_entrypoint));
+
+        let rec_syms = extract_symbols_in(None, "package recommend\nfunc Suggest() {}\n", go, "pkg/recommend/rec.go");
+        assert!(rec_syms.iter().any(|s| s.name == "Suggest" && s.is_entrypoint));
+
+        for (path, src, name) in [
+            ("main.go", "package main\nfunc UnusedExported() {}\n", "UnusedExported"),
+            ("internal/db/db.go", "package db\nfunc Query() {}\n", "Query"),
+            ("services/api/internal/auth/auth.go", "package auth\nfunc Verify() {}\n", "Verify"),
+            ("cmd/cli/run.go", "package cli\nfunc Run() {}\n", "Run"),
+        ] {
+            let syms = extract_symbols_in(None, src, go, path);
+            assert!(
+                syms.iter().any(|s| s.name == name && !s.is_entrypoint),
+                "{path}::{name} must stay checked in KEEN006: {syms:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn php_magic_methods_and_override_stay_quiet() {
+        let cfg = crate::config::Config::default();
+        let reg = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+        let php = reg.for_path(Path::new("src/Model.php")).unwrap();
+        let src = concat!(
+            "class Model {\n",
+            "    public function __construct() {}\n",
+            "    public function __debugInfo(): array { return []; }\n",
+            "    public function __serialize(): array { return []; }\n",
+            "    #[Override]\n",
+            "    public function overridden(): void {}\n",
+            "    #[\\Override]\n",
+            "    public function globalOverridden(): void {}\n",
+            "    public function unusedHelper(): void {}\n",
+            "}\n",
+        );
+        let syms = extract_symbols_in(None, src, php, "src/Model.php");
+        for magic in ["__construct", "__debugInfo", "__serialize"] {
+            assert!(!syms.iter().any(|s| s.name == magic), "{magic} should be skipped: {syms:?}");
+        }
+        assert!(syms.iter().any(|s| s.name == "overridden" && s.is_entrypoint));
+        assert!(syms.iter().any(|s| s.name == "globalOverridden" && s.is_entrypoint));
+        assert!(syms.iter().any(|s| s.name == "unusedHelper" && !s.is_entrypoint));
+    }
+
+    #[test]
+    fn multilang_assertions_and_tautology_regression() {
+        let cfg = crate::config::Config::default();
+        let reg = crate::lang::LanguageRegistry::build(&cfg).unwrap();
+
+        let php = reg.for_path(Path::new("Tests/ApiTest.php")).unwrap();
+        let php_src = concat!(
+            "public function testFluent(): void { $res->assertJsonPath('a', 1); }\n",
+            "public function testStatic(): void { TestCase::assertSame(1, $x); }\n",
+            "public function testExpects(): void { $m->expects($this->once()); }\n",
+            "public function testNoAssert(): void { $this->expectNotToPerformAssertions(); }\n",
+            "#[DoesNotPerformAssertions]\n",
+            "public function testAttrNoAssert(): void { work(); }\n",
+            "public function testCount(): void { $this->addToAssertionCount(1); }\n",
+            "public function testMockery(): void { $m->shouldReceive('foo'); }\n",
+            "it('throws', function () { boom(); })->throws(RuntimeException::class);\n",
+            "public function testEmpty(): void { $x = 1; }\n",
+            "public function testTautology(): void { $this->assertTrue(true); }\n",
+        );
+        let php_tests = extract_tests(php_src, php);
+        assert_eq!(php_tests.len(), 10, "{php_tests:?}");
+        for t in &php_tests[..8] {
+            assert!(t.has_assertion, "PHP test should pass: {t:?}");
+        }
+        assert!(!php_tests[8].has_assertion, "empty PHP test must fail KEEN004: {:?}", php_tests[8]);
+        assert!(php_tests[9].tautological_only, "PHP tautology must fail KEEN005: {:?}", php_tests[9]);
+
+        let java = reg.for_path(Path::new("src/test/ServiceTest.java")).unwrap();
+        let java_src = concat!(
+            "@Test void assertjThen() { then(res).isEqualTo(1); }\n",
+            "@Test void assertjThenThrown() { thenThrownBy(this::run).isInstanceOf(Exception.class); }\n",
+            "@Test void truth() { expect.that(res).isTrue(); }\n",
+            "@Test void reactor() { StepVerifier.create(flux).verifyComplete(); }\n",
+            "@Test void rx() { obs.assertComplete(); }\n",
+            "@Test(expected = IllegalArgumentException.class) void junit4() { run(); }\n",
+            "@Test void mockitoStubOnly() { when(svc.get()).thenReturn(1); }\n",
+            "@Test void futureCallbackOnly() { future.thenApply(x -> x + 1); }\n",
+            "@Test void empty() { int x = 1; }\n",
+            "@Test void tautology() { assertTrue(true); }\n",
+        );
+        let java_tests = extract_tests(java_src, java);
+        assert_eq!(java_tests.len(), 10, "{java_tests:?}");
+        for t in &java_tests[..6] {
+            assert!(t.has_assertion, "Java test should pass: {t:?}");
+        }
+        assert!(!java_tests[6].has_assertion, "Mockito thenReturn must fail KEEN004: {:?}", java_tests[6]);
+        assert!(!java_tests[7].has_assertion, "CompletableFuture thenApply must fail KEEN004: {:?}", java_tests[7]);
+        assert!(!java_tests[8].has_assertion);
+        assert!(java_tests[9].tautological_only);
+
+        let kt = reg.for_path(Path::new("src/commonTest/kotlin/AppTest.kt")).unwrap();
+        let kt_src = concat!(
+            "@Test fun failsWith() { assertFailsWith<IllegalArgumentException> { boom() } }\n",
+            "@Test fun throwsGeneric() { assertThrows<IOException> { boom() } }\n",
+            "@Test fun kotestNot() { x shouldNot beNull() }\n",
+            "@Test fun kotestStart() { s shouldStartWith \"a\" }\n",
+            "@Test fun kotestEnd() { s shouldEndWith \"z\" }\n",
+            "@Test(expected = IOException::class) fun junit4Kt() { boom() }\n",
+            "@Test fun shouldNotifyIsNotAssert() { val shouldNotify = true }\n",
+            "@Test fun tautologyKt() { true shouldBe true }\n",
+        );
+        let kt_tests = extract_tests(kt_src, kt);
+        assert_eq!(kt_tests.len(), 8, "{kt_tests:?}");
+        for t in &kt_tests[..6] {
+            assert!(t.has_assertion, "Kotlin test should pass: {t:?}");
+        }
+        assert!(!kt_tests[6].has_assertion, "shouldNotify must not match shouldNot: {:?}", kt_tests[6]);
+        assert!(kt_tests[7].tautological_only);
+
+        let py = reg.for_path(Path::new("tests/test_api.py")).unwrap();
+        let py_src = concat!(
+            "def test_fail():\n    pytest.fail('boom')\n",
+            "def test_group():\n    with pytest.RaisesGroup(ValueError):\n        run()\n",
+            "def test_exc():\n    with pytest.RaisesExc(KeyError):\n        run()\n",
+            "def test_empty():\n    x = 1\n",
+            "def test_tautology():\n    assert True\n",
+        );
+        let py_tests = extract_tests(py_src, py);
+        assert_eq!(py_tests.len(), 5, "{py_tests:?}");
+        for t in &py_tests[..3] {
+            assert!(t.has_assertion, "Python test should pass: {t:?}");
+        }
+        assert!(!py_tests[3].has_assertion);
+        assert!(py_tests[4].tautological_only);
     }
 }

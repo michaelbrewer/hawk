@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const CACHE_SCHEMA_VERSION: u32 = 6;
+pub const CACHE_SCHEMA_VERSION: u32 = 7;
 
 const FNV1A_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV1A_PRIME: u64 = 0x0100_0000_01b3;
@@ -405,7 +405,7 @@ mod tests {
         assert!(ScanCache::load(&path, other_fp).files.is_empty());
 
         let mut wrong_schema = cache.clone();
-        wrong_schema.schema_version = CACHE_SCHEMA_VERSION + 1;
+        wrong_schema.schema_version = CACHE_SCHEMA_VERSION - 1;
         wrong_schema.save(&path).expect("save wrong schema");
         assert!(ScanCache::load(&path, fp).files.is_empty());
 

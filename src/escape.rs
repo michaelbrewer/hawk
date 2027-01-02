@@ -30,10 +30,10 @@ fn scan_file(file: &SlopFile<'_>, findings: &mut Vec<Finding>) {
     if is_generated_file(&raw_lines) {
         return;
     }
-    let stripped = parse::strip_comments_and_strings(&file.content, file.lang.comment_style);
+    let stripped = parse::strip_comments_and_strings_lang(&file.content, file.lang);
     let stripped_lines: Vec<&str> = stripped.lines().collect();
     let no_comments = matches!(file.lang.id.as_str(), "java" | "csharp")
-        .then(|| parse::strip_comments(&file.content, file.lang.comment_style));
+        .then(|| parse::strip_comments_lang(&file.content, file.lang));
     let no_comment_lines: Vec<&str> = no_comments
         .as_deref()
         .map(|s| s.lines().collect())
@@ -646,5 +646,13 @@ mod tests {
             None,
         )]);
         assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn java_escaped_triple_quote_keeps_commented_suppress_warnings_stripped() {
+        let registry = registry();
+        let src = "class Foo {\n  String s = \"\"\"\n    \\\"\"\"\n    \"\"\";\n  // @SuppressWarnings(\"unchecked\")\n}\n";
+        let findings = scan_files(&[file(&registry, "src/Foo.java", src, None)]);
+        assert!(findings.is_empty(), "{findings:?}");
     }
 }
