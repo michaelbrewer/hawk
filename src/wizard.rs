@@ -10,7 +10,7 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 use walkdir::WalkDir;
 
-const MAX_WALK_DEPTH: usize = 6;
+const MAX_WALK_DEPTH: usize = 16;
 const MAX_SCANNED_FILES: usize = 5_000;
 
 #[derive(Debug, Clone)]
@@ -676,6 +676,22 @@ mod tests {
         let registry = LanguageRegistry::build(&Config::default()).unwrap();
         let profile = inspect_repo(root, &registry);
         assert_eq!(profile.detected_agents, vec!["codex", "gemini", "copilot"]);
+    }
+
+    #[test]
+    fn inspect_repo_detects_deep_java_package_paths() {
+        let dir = TempDir::new("deep-java");
+        let root = dir.path();
+        write_file(
+            &root.join(
+                "resilience4j-circuitbreaker/src/main/java/io/github/resilience4j/circuitbreaker/CircuitBreaker.java",
+            ),
+            "public interface CircuitBreaker {}\n",
+        );
+
+        let registry = LanguageRegistry::build(&Config::default()).unwrap();
+        let profile = inspect_repo(root, &registry);
+        assert_eq!(profile.languages, vec!["java"]);
     }
 
     #[test]
