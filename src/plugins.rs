@@ -124,11 +124,12 @@ const BUILTIN_PRESETS: &[PluginPreset] = &[
     PluginPreset {
         name: "golangci-lint",
         command: "golangci-lint",
-        args: &["run", "--out-format", "sarif"],
+        // Keep stdout pure SARIF JSON in golangci-lint v2 (stats default on).
+        args: &["run", "--output.sarif.path=stdout", "--show-stats=false"],
         languages: &["go"],
         format: PluginFormat::Sarif,
         temp_output_file: None,
-        description: "Go meta-linter aggregating govet, staticcheck, errcheck, unused (SARIF output).",
+        description: "Go meta-linter aggregating govet, staticcheck, errcheck, unused (v2 SARIF output).",
     },
     PluginPreset {
         name: "phpstan",
@@ -1247,6 +1248,12 @@ mod tests {
         let knip = resolve_preset("knip").unwrap();
         assert_eq!(knip.format, PluginFormat::Sarif);
         assert!(knip.args.contains(&"sarif"));
+
+        let golangci = resolve_preset("golangci-lint").unwrap();
+        assert_eq!(golangci.format, PluginFormat::Sarif);
+        assert!(golangci.args.contains(&"--output.sarif.path=stdout"));
+        assert!(golangci.args.contains(&"--show-stats=false"));
+        assert!(!golangci.args.contains(&"--out-format"));
 
         let jscpd = resolve_preset("jscpd").unwrap();
         assert_eq!(jscpd.format, PluginFormat::Sarif);

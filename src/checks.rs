@@ -319,12 +319,12 @@ pub fn run_checks(
 
     // 3. KEEN004 & KEEN005: require-assertions
     if run_require_assertions {
-        check_require_assertions(&scan_ctx, scan_cache.as_ref(), &mut findings);
+        check_require_assertions(&scan_ctx, has_base, scan_cache.as_ref(), &mut findings);
     }
 
     // 4. KEEN006: dead-code (parallel repo-wide identifier scan)
     if run_dead_code {
-        check_dead_code(&scan_ctx, scan_cache.as_ref(), &mut findings);
+        check_dead_code(&scan_ctx, has_base, scan_cache.as_ref(), &mut findings);
     }
 
     // 5. KEEN007: no-secrets
@@ -769,8 +769,8 @@ fn check_require_tests(
             continue;
         }
 
-        let added = git::added_lines(git_root, &opts.base_ref, opts.staged, &ch.git_path);
-        if !parse::has_substantive_code(&added, lang) {
+        let base_src = read_base_file(git_root, &opts.base_ref, has_base, ch);
+        if !has_added_substantive_code(base_src.as_deref(), &curr_src, lang) {
             continue;
         }
 
@@ -779,10 +779,11 @@ fn check_require_tests(
             continue;
         }
 
-        if lang.inline_tests
-            && has_inline_test_update(opts, git_root, has_base, ch, lang, &added)
-        {
-            continue;
+        if lang.inline_tests {
+            let added = git::added_lines(git_root, &opts.base_ref, opts.staged, &ch.git_path);
+            if has_inline_test_update(opts, git_root, has_base, ch, lang, &added) {
+                continue;
+            }
         }
 
         if cross_language_or_workspace_covered(
@@ -1022,6 +1023,180 @@ fn is_workspace_root(dir: &Path) -> bool {
         return true;
     }
     false
+}
+
+fn read_base_file(
+    git_root: &Path,
+    base_ref: &str,
+    has_base: bool,
+    ch: &ScopedChange,
+) -> Option<String> {
+    if !has_base || matches!(ch.status, FileStatus::Added) {
+        return None;
+    }
+    let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
+    git::file_at_ref(git_root, base_ref, base_path)
+}
+
+fn find_triple_quote_end(bytes: &[u8], start: usize, q: u8) -> Option<usize> {
+    let mut j = start;
+    while j < bytes.len() {
+        if bytes[j] == b'\\' && j + 1 < bytes.len() {
+            j += 2;
+            continue;
+        }
+        if j + 2 < bytes.len() && bytes[j] == q && bytes[j + 1] == q && bytes[j + 2] == q {
+            return Some(j + 3);
+        }
+        j += 1;
+    }
+    None
+}
+
+// shortcut: Python docstring stripper and substantive-line filter live in checks.rs to avoid editing parse.rs alongside sibling PRs; move to parse.rs once merged.
+/// Replaces standalone Python triple-quoted docstring statements (outside `()[]{}` and
+/// backslash continuations) with whitespace while preserving newlines, leaving expressions intact.
+fn strip_python_docstrings(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let len = bytes.len();
+    let mut out = Vec::with_capacity(len);
+    let mut i = 0;
+    let mut paren_depth: usize = 0;
+    let mut at_line_start = true;
+    let mut prev_line_continued = false;
+    let mut last_non_ws: u8 = 0;
+
+    while i < len {
+        let b = bytes[i];
+        if b == b'\n' {
+            out.push(b'\n');
+            prev_line_continued = last_non_ws == b'\\';
+            last_non_ws = 0;
+            at_line_start = true;
+            i += 1;
+            continue;
+        }
+        if at_line_start && (b == b' ' || b == b'\t' || b == b'\r') {
+            out.push(b);
+            i += 1;
+            continue;
+        }
+
+        if at_line_start && paren_depth == 0 && !prev_line_continued {
+            let q_pos = if matches!(b, b'r' | b'R' | b'u' | b'U') {
+                i + 1
+            } else {
+                i
+            };
+            if q_pos + 2 < len
+                && (bytes[q_pos] == b'"' || bytes[q_pos] == b'\'')
+                && bytes[q_pos + 1] == bytes[q_pos]
+                && bytes[q_pos + 2] == bytes[q_pos]
+                && let Some(end) = find_triple_quote_end(bytes, q_pos + 3, bytes[q_pos])
+            {
+                let mut k = end;
+                while k < len && matches!(bytes[k], b' ' | b'\t' | b'\r') {
+                    k += 1;
+                }
+                if k == len || bytes[k] == b'\n' {
+                    for &c in &bytes[i..end] {
+                        out.push(if c == b'\n' { b'\n' } else { b' ' });
+                    }
+                    i = end;
+                    at_line_start = false;
+                    last_non_ws = 0;
+                    continue;
+                }
+            }
+        }
+
+        at_line_start = false;
+
+        // Preserve non-docstring triple-quoted expressions so brackets inside don't shift paren_depth.
+        if (b == b'"' || b == b'\'')
+            && i + 2 < len
+            && bytes[i + 1] == b
+            && bytes[i + 2] == b
+        {
+            let end = find_triple_quote_end(bytes, i + 3, b).unwrap_or(len);
+            out.extend_from_slice(&bytes[i..end]);
+            i = end;
+            last_non_ws = b;
+            continue;
+        }
+
+        if b == b'"' || b == b'\'' {
+            out.push(b);
+            i += 1;
+            while i < len && bytes[i] != b'\n' {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    out.extend_from_slice(&bytes[i..i + 2]);
+                    i += 2;
+                    continue;
+                }
+                let c = bytes[i];
+                out.push(c);
+                i += 1;
+                if c == b {
+                    break;
+                }
+            }
+            last_non_ws = b;
+            continue;
+        }
+
+        match b {
+            b'(' | b'[' | b'{' => paren_depth += 1,
+            b')' | b']' | b'}' => paren_depth = paren_depth.saturating_sub(1),
+            _ => {}
+        }
+        if !matches!(b, b' ' | b'\t' | b'\r') {
+            last_non_ws = b;
+        }
+        out.push(b);
+        i += 1;
+    }
+
+    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+fn substantive_line_counts(src: &str, lang: &LanguageSpec) -> HashMap<String, usize> {
+    let mut stripped = parse::strip_comments_lang(src, lang);
+    if lang.id == "python" {
+        stripped = strip_python_docstrings(&stripped);
+    }
+    let mut counts = HashMap::new();
+    for line in stripped.lines() {
+        let t = line.trim();
+        if t.is_empty()
+            || t.starts_with("import ")
+            || t.starts_with("from ")
+            || t.starts_with("package ")
+            || t.starts_with("use ")
+            || t.starts_with("using ")
+            || t.starts_with("#include")
+            || t == "{"
+            || t == "}"
+        {
+            continue;
+        }
+        *counts.entry(t.to_string()).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn has_added_substantive_code(base_src: Option<&str>, curr_src: &str, lang: &LanguageSpec) -> bool {
+    let curr_counts = substantive_line_counts(curr_src, lang);
+    if curr_counts.is_empty() {
+        return false;
+    }
+    let Some(base_src) = base_src else {
+        return true;
+    };
+    let base_counts = substantive_line_counts(base_src, lang);
+    curr_counts
+        .iter()
+        .any(|(line, &count)| count > base_counts.get(line).copied().unwrap_or(0))
 }
 
 fn non_empty_stripped_lines(src: &str, lang: &LanguageSpec) -> Vec<String> {
@@ -1479,8 +1654,88 @@ fn populate_repo_cache(root: &Path, repo_files: &[RepoFile<'_>], cache: &mut Sca
     dirty
 }
 
+#[derive(PartialEq, Eq, Hash)]
+struct FailureKey {
+    name: String,
+    tautological_only: bool,
+    body: String,
+}
+
+type BaseFailureCounts = HashMap<FailureKey, usize>;
+
+fn consume_count<K: Eq + std::hash::Hash>(counts: Option<&mut HashMap<K, usize>>, key: &K) -> bool {
+    counts.and_then(|map| map.get_mut(key)).is_some_and(|count| {
+        if *count > 0 {
+            *count -= 1;
+            true
+        } else {
+            false
+        }
+    })
+}
+
+fn collect_changed_base_asserting_helpers(
+    root: &Path,
+    git_root: &Path,
+    base_ref: &str,
+    has_base: bool,
+    changes: &[ScopedChange],
+    registry: &LanguageRegistry,
+) -> Vec<(String, String, Vec<String>)> {
+    let sub_prefix = repo_sub_prefix(root, git_root);
+    let mut out = Vec::new();
+    for ch in changes {
+        let Some(lang) = registry.for_path(Path::new(&ch.rel_path)) else {
+            continue;
+        };
+        let old_rel = ch
+            .old_git_path
+            .as_deref()
+            .and_then(|p| strip_sub_prefix(p, sub_prefix.as_deref()));
+        let helper_rel = match old_rel.as_deref() {
+            Some(old) if is_test_support_file(old, lang.is_test_file(old)) => old,
+            _ if is_test_support_file(&ch.rel_path, lang.is_test_file(&ch.rel_path)) => {
+                ch.rel_path.as_str()
+            }
+            _ => continue,
+        };
+        let Some(base_src) = read_base_file(git_root, base_ref, has_base, ch) else {
+            continue;
+        };
+        let helpers = parse::asserting_helpers(&base_src, lang);
+        if !helpers.is_empty() {
+            out.push((helper_rel.to_string(), lang.id.clone(), helpers));
+        }
+    }
+    out
+}
+
+fn base_assertion_failures(
+    git_root: &Path,
+    base_ref: &str,
+    has_base: bool,
+    ch: &ScopedChange,
+    lang: &LanguageSpec,
+    extra_helpers: &[String],
+) -> Option<BaseFailureCounts> {
+    let base_src = read_base_file(git_root, base_ref, has_base, ch)?;
+    let mut counts = HashMap::new();
+    for bt in parse::extract_tests_with_helpers(&base_src, lang, extra_helpers) {
+        if !bt.skipped && (!bt.has_assertion || bt.tautological_only) {
+            let key = FailureKey {
+                name: bt.name,
+                tautological_only: bt.tautological_only,
+                body: bt.body,
+            };
+            *counts.entry(key).or_insert(0) += 1;
+        }
+    }
+    Some(counts)
+}
+
 fn check_require_assertions(
     ctx: &ScanCtx<'_>,
+    has_base: bool,
     scan_cache: Option<&ScanCache>,
     findings: &mut Vec<Finding>,
 ) {
@@ -1493,7 +1748,7 @@ fn check_require_assertions(
         registry,
         ..
     } = *ctx;
-    let mut targets: Vec<(String, Option<String>, &LanguageSpec)> = Vec::new();
+    let mut targets: Vec<(String, Option<&ScopedChange>, &LanguageSpec)> = Vec::new();
 
     if opts.all || !in_git_repo {
         for rf in repo_files {
@@ -1509,23 +1764,24 @@ fn check_require_assertions(
             if let Some(lang) = registry.for_path(Path::new(&ch.rel_path))
                 && (lang.is_test_file(&ch.rel_path) || lang.inline_tests)
             {
-                targets.push((ch.rel_path.clone(), Some(ch.git_path.clone()), lang));
+                targets.push((ch.rel_path.clone(), Some(ch), lang));
             }
         }
     }
 
     let helper_index = collect_repo_asserting_helpers(opts, repo_files, registry);
+    let mut base_helper_index: Option<Vec<(String, String, Vec<String>)>> = None;
 
-    for (rel_path, git_path, lang) in targets {
+    for (rel_path, change, lang) in targets {
         let proj = detect_project_root(&opts.root, &rel_path);
         let uses_node_assert = project_uses_node_assert(repo_files, &proj);
         let extra_helpers = helpers_for_file(&helper_index, &opts.root, &rel_path, lang);
-        let src = match git_path {
-            Some(ref gp) => read_current_file(&opts.root, git_root, opts.staged, &rel_path, gp),
+        let src = match change {
+            Some(ch) => read_current_file(&opts.root, git_root, opts.staged, &rel_path, &ch.git_path),
             None => fs::read_to_string(opts.root.join(&rel_path)).ok(),
         };
         let tests: Vec<TestCase> = if extra_helpers.is_empty()
-            && git_path.is_none()
+            && change.is_none()
             && let Some(entry) = scan_cache.and_then(|c| c.files.get(&rel_path))
         {
             entry.tests.iter().map(TestCase::from).collect()
@@ -1536,9 +1792,42 @@ fn check_require_assertions(
             parse::extract_tests_with_helpers(src, lang, &extra_helpers)
         };
 
+        let mut base_failures: Option<Option<BaseFailureCounts>> = None;
+
         for test in tests {
             if test.skipped {
                 continue;
+            }
+            if (!test.has_assertion || test.tautological_only)
+                && let (Some(gr), Some(ch)) = (git_root, change)
+            {
+                let key = FailureKey {
+                    name: test.name.clone(),
+                    tautological_only: test.tautological_only,
+                    body: test.body.clone(),
+                };
+                let base_counts = base_failures.get_or_insert_with(|| {
+                    let mut base_helpers = extra_helpers.clone();
+                    let changed_helpers = base_helper_index.get_or_insert_with(|| {
+                        collect_changed_base_asserting_helpers(
+                            &opts.root,
+                            gr,
+                            &opts.base_ref,
+                            has_base,
+                            changes,
+                            registry,
+                        )
+                    });
+                    for name in helpers_for_file(changed_helpers, &opts.root, &rel_path, lang) {
+                        if !base_helpers.iter().any(|h| h == &name) {
+                            base_helpers.push(name);
+                        }
+                    }
+                    base_assertion_failures(gr, &opts.base_ref, has_base, ch, lang, &base_helpers)
+                });
+                if consume_count(base_counts.as_mut(), &key) {
+                    continue;
+                }
             }
             if !test.has_assertion {
                 findings.push(Finding {
@@ -1589,8 +1878,33 @@ fn check_require_assertions(
     }
 }
 
+fn base_declared_symbol_counts(
+    opts: &CheckOptions,
+    git_root: &Path,
+    has_base: bool,
+    sub_prefix: Option<&str>,
+    ch: &ScopedChange,
+    lang: &LanguageSpec,
+    rel_path: &str,
+) -> Option<HashMap<String, usize>> {
+    let base_src = read_base_file(git_root, &opts.base_ref, has_base, ch)?;
+    let base_path = ch.old_git_path.as_deref().unwrap_or(&ch.git_path);
+    let base_rel = strip_sub_prefix(base_path, sub_prefix).unwrap_or_else(|| rel_path.to_string());
+    if is_generated_source(&base_rel, &base_src) {
+        return None;
+    }
+    let mut counts = HashMap::new();
+    for sym in parse::extract_symbols_in(Some(&opts.root), &base_src, lang, &base_rel) {
+        if !sym.is_entrypoint && !sym.is_test && !sym.is_ignored {
+            *counts.entry(sym.name).or_insert(0) += 1;
+        }
+    }
+    Some(counts)
+}
+
 fn check_dead_code(
     ctx: &ScanCtx<'_>,
+    has_base: bool,
     scan_cache: Option<&ScanCache>,
     findings: &mut Vec<Finding>,
 ) {
@@ -1731,7 +2045,23 @@ fn check_dead_code(
         }
     }
 
+    let changed_by_rel: HashMap<&str, &ScopedChange> = if !opts.all && in_git_repo && has_base {
+        changes
+            .iter()
+            .filter(|ch| !matches!(ch.status, FileStatus::Deleted))
+            .map(|ch| (ch.rel_path.as_str(), ch))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    let sub_prefix = if !changed_by_rel.is_empty() {
+        git_root.and_then(|gr| repo_sub_prefix(&opts.root, gr))
+    } else {
+        None
+    };
+
     for (rel_path, lang_id, syms) in scanned_symbols {
+        let mut base_sym_counts: Option<Option<HashMap<String, usize>>> = None;
         for sym in syms {
             if sym.is_entrypoint || sym.is_test || sym.is_ignored {
                 continue;
@@ -1739,6 +2069,26 @@ fn check_dead_code(
             let total_occurrences = ident_counts.get(&sym.name).copied().unwrap_or(0);
             let decl_count = decl_counts.get(&sym.name).copied().unwrap_or(1);
             if total_occurrences <= decl_count {
+                if let (Some(gr), Some(ch), Some(lang)) = (
+                    git_root,
+                    changed_by_rel.get(rel_path.as_str()).copied(),
+                    registry.for_path(Path::new(&rel_path)),
+                ) {
+                    let base_counts = base_sym_counts.get_or_insert_with(|| {
+                        base_declared_symbol_counts(
+                            opts,
+                            gr,
+                            has_base,
+                            sub_prefix.as_deref(),
+                            ch,
+                            lang,
+                            &rel_path,
+                        )
+                    });
+                    if consume_count(base_counts.as_mut(), &sym.name) {
+                        continue;
+                    }
+                }
                 findings.push(Finding {
                     code: "KEEN006".to_string(),
                     check: "dead-code".to_string(),

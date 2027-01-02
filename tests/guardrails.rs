@@ -3651,3 +3651,480 @@ fn multilang_assertions_go_exports_php_magic_and_gradle_kts() {
     assert!(!has("KEEN004", "py/tests/test_api.py", "test_ok"), "{findings:?}");
     assert!(!has("KEEN004", "py/tests/test_api.py", "test_group"), "{findings:?}");
 }
+
+#[test]
+fn keen001_ignores_docstrings_and_block_comment_edits_but_catches_real_code() {
+    let repo = TempRepo::new("keen001_docstrings");
+    repo.write(
+        "Service.java",
+        concat!(
+            "/**\n",
+            " * Service docs.\n",
+            " */\n",
+            "class Service {\n",
+            "    int add(int a, int b) {\n",
+            "        return a + b;\n",
+            "    }\n",
+            "}\n",
+        ),
+    );
+    repo.write(
+        "Helper.php",
+        concat!(
+            "<?php\n",
+            "/**\n",
+            " * Existing doc.\n",
+            " */\n",
+            "function helper($x) {\n",
+            "    return $x;\n",
+            "}\n",
+        ),
+    );
+    repo.write(
+        "app.py",
+        concat!(
+            "QUERY = \"\"\"\n",
+            "SELECT 1\n",
+            "\"\"\"\n",
+            "CONTINUED = \\\n",
+            "    \"\"\"line1\"\"\"\n",
+            "\n",
+            "def greet(name):\n",
+            "    \"\"\"Original summary.\"\"\"\n",
+            "    return name\n",
+        ),
+    );
+    repo.write(
+        "util.go",
+        concat!(
+            "package util\n",
+            "/*\n",
+            " * Existing block comment.\n",
+            " */\n",
+            "func Id(x int) int {\n",
+            "\treturn x\n",
+            "}\n",
+        ),
+    );
+    repo.commit("init");
+
+    // 1. Pure Javadoc, PHPDoc, block-comment, Python docstring edits, plus new docstring-/comment-only files.
+    repo.write(
+        "Service.java",
+        concat!(
+            "/**\n",
+            " * Service docs.\n",
+            " * @param a first operand\n",
+            " * @param b second operand\n",
+            " */\n",
+            "class Service {\n",
+            "    int add(int a, int b) {\n",
+            "        return a + b;\n",
+            "    }\n",
+            "}\n",
+        ),
+    );
+    repo.write(
+        "Helper.php",
+        concat!(
+            "<?php\n",
+            "/**\n",
+            " * Existing doc.\n",
+            " * @param mixed $x input value\n",
+            " */\n",
+            "function helper($x) {\n",
+            "    return $x;\n",
+            "}\n",
+        ),
+    );
+    repo.write(
+        "app.py",
+        concat!(
+            "QUERY = \"\"\"\n",
+            "SELECT 1\n",
+            "\"\"\"\n",
+            "CONTINUED = \\\n",
+            "    \"\"\"line1\"\"\"\n",
+            "\n",
+            "def greet(name):\n",
+            "    \"\"\"Updated summary.\n",
+            "\n",
+            "    Args:\n",
+            "        name: Recipient name.\n",
+            "    \"\"\"\n",
+            "    return name\n",
+        ),
+    );
+    repo.write(
+        "util.go",
+        concat!(
+            "package util\n",
+            "/*\n",
+            " * Existing block comment.\n",
+            " * Added detail line.\n",
+            " */\n",
+            "func Id(x int) int {\n",
+            "\treturn x\n",
+            "}\n",
+        ),
+    );
+    repo.write("doc_only.py", "\"\"\"Module docstring only.\"\"\"\n");
+    repo.write("CommentOnly.java", "/**\n * Header comment only.\n */\n");
+
+    let (code, report) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-tests", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(
+        code, 0,
+        "pure Javadoc/PHPDoc/block-comment/docstring edits must not trigger KEEN001: {report}"
+    );
+
+    // 2. Adding a real statement alongside a docstring, modifying an assigned triple-quoted string,
+    //    or editing a backslash-continued triple-quoted string MUST trigger KEEN001.
+    repo.write(
+        "Service.java",
+        concat!(
+            "/**\n",
+            " * @param a first operand\n",
+            " */\n",
+            "class Service {\n",
+            "    int add(int a, int b) {\n",
+            "        if (a < 0) return b;\n",
+            "        return a + b;\n",
+            "    }\n",
+            "}\n",
+        ),
+    );
+    repo.write(
+        "app.py",
+        concat!(
+            "QUERY = \"\"\"\n",
+            "SELECT 1\n",
+            "\"\"\"\n",
+            "CONTINUED = \\\n",
+            "    \"\"\"line1\"\"\"\n",
+            "\n",
+            "def greet(name):\n",
+            "    \"\"\"Updated summary.\"\"\"\n",
+            "    name = name.strip()\n",
+            "    return name\n",
+        ),
+    );
+    let (code2, report2) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-tests", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(code2, 1, "real edits alongside docstrings must trigger KEEN001: {report2}");
+    let files: Vec<&str> = report2["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "KEEN001")
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(files, vec!["Service.java", "app.py"], "{report2}");
+
+    // 3. Backslash-continued or assigned triple-quoted string edits alone must still trigger KEEN001.
+    repo.write(
+        "app.py",
+        concat!(
+            "QUERY = \"\"\"\n",
+            "SELECT 1\n",
+            "\"\"\"\n",
+            "CONTINUED = \\\n",
+            "    \"\"\"line2\"\"\"\n",
+            "\n",
+            "def greet(name):\n",
+            "    \"\"\"Original summary.\"\"\"\n",
+            "    return name\n",
+        ),
+    );
+    let (code3, report3) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-tests", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(
+        code3, 1,
+        "editing a backslash-continued triple-quoted string must trigger KEEN001: {report3}"
+    );
+    let files3: Vec<&str> = report3["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "KEEN001")
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(files3, vec!["Service.java", "app.py"], "{report3}");
+
+    repo.write(
+        "app.py",
+        concat!(
+            "QUERY = \"\"\"\n",
+            "SELECT 2\n",
+            "\"\"\"\n",
+            "CONTINUED = \\\n",
+            "    \"\"\"line1\"\"\"\n",
+            "\n",
+            "def greet(name):\n",
+            "    \"\"\"Original summary.\"\"\"\n",
+            "    return name\n",
+        ),
+    );
+    let (code4, report4) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-tests", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(
+        code4, 1,
+        "editing an assigned triple-quoted string must trigger KEEN001: {report4}"
+    );
+    let files4: Vec<&str> = report4["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "KEEN001")
+        .map(|f| f["file"].as_str().unwrap())
+        .collect();
+    assert_eq!(files4, vec!["Service.java", "app.py"], "{report4}");
+}
+
+#[test]
+fn keen004_and_keen005_diff_scope_catches_new_and_deleted_assertions() {
+    let repo = TempRepo::new("keen004_diff_scope");
+    let base_test = concat!(
+        "def add(a, b):\n",
+        "    return a + b\n\n",
+        "def test_legacy_empty():\n",
+        "    add(1, 1)\n\n",
+        "def test_legacy_tautology():\n",
+        "    assert True\n\n",
+        "def test_good():\n",
+        "    res = add(1, 2)\n",
+        "    assert res == 3\n\n",
+        "def test_other():\n",
+        "    assert add(2, 2) == 4\n",
+    );
+    repo.write("tests/test_math.py", base_test);
+    repo.commit("init");
+
+    // 1. Touching test_other leaves untouched pre-existing KEEN004/KEEN005 quiet.
+    repo.write(
+        "tests/test_math.py",
+        &base_test.replace(
+            "assert add(2, 2) == 4",
+            "assert add(2, 2) == 4\n    assert add(3, 3) == 6",
+        ),
+    );
+    let (code, report) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-assertions", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(
+        code, 0,
+        "untouched pre-existing KEEN004/KEEN005 tests must stay quiet: {report}"
+    );
+
+    // 2. Adding a new empty test flags ONLY the new test.
+    repo.write(
+        "tests/test_math.py",
+        &format!("{base_test}\ndef test_new_empty():\n    add(5, 6)\n"),
+    );
+    let (code2, report2) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-assertions", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(code2, 1, "new empty test must fail KEEN004: {report2}");
+    let syms2: Vec<(&str, &str)> = report2["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["code"].as_str().unwrap(), f["symbol"].as_str().unwrap()))
+        .collect();
+    assert_eq!(syms2, vec![("KEEN004", "test_new_empty")], "{report2}");
+
+    // 3. Deleting the only assert line from an existing passing test (pure deletion) still fails KEEN004.
+    repo.write(
+        "tests/test_math.py",
+        &base_test.replace("    assert res == 3\n", ""),
+    );
+    let (code3, report3) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-assertions", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(code3, 1, "deleted assertion must still fail KEEN004: {report3}");
+    let syms3: Vec<(&str, &str)> = report3["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["code"].as_str().unwrap(), f["symbol"].as_str().unwrap()))
+        .collect();
+    assert_eq!(syms3, vec![("KEEN004", "test_good")], "{report3}");
+
+    // 4. Replacing a real assertion with a tautology still fails KEEN005.
+    repo.write(
+        "tests/test_math.py",
+        &base_test.replace("assert res == 3", "assert True"),
+    );
+    let (code4, report4) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-assertions", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(code4, 1, "replacing assertion with tautology must fail KEEN005: {report4}");
+    let syms4: Vec<(&str, &str)> = report4["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["code"].as_str().unwrap(), f["symbol"].as_str().unwrap()))
+        .collect();
+    assert_eq!(syms4, vec![("KEEN005", "test_good")], "{report4}");
+
+    // 5. Gutting a shared cross-file asserting helper still flags callers in a modified test file.
+    repo.write("tests/helpers.py", "def check_pos(x):\n    assert x > 0\n");
+    repo.write(
+        "tests/test_helper_user.py",
+        "from helpers import check_pos\n\ndef test_uses_helper():\n    check_pos(1)\n\ndef test_keep():\n    assert 1 == 1\n",
+    );
+    repo.commit("add helper and caller");
+    repo.write("tests/helpers.py", "def check_pos(x):\n    return x\n");
+    repo.write(
+        "tests/test_helper_user.py",
+        "from helpers import check_pos\n\ndef test_uses_helper():\n    check_pos(1)\n\ndef test_keep():\n    assert 2 == 2\n",
+    );
+    let (code_h, report_h) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-assertions", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(code_h, 1, "gutting a shared helper must flag caller: {report_h}");
+    let syms_h: Vec<(&str, &str)> = report_h["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["code"].as_str().unwrap(), f["symbol"].as_str().unwrap()))
+        .collect();
+    assert_eq!(syms_h, vec![("KEEN004", "test_uses_helper")], "{report_h}");
+
+    // 5b. Renaming a test-support helper outside test-support paths and gutting it still flags caller.
+    repo.write(
+        "tests/support_utils.py",
+        "def verify_val(x):\n    val = x + 1\n    assert val > 0\n    return val\n",
+    );
+    repo.write(
+        "tests/test_helper_user.py",
+        "from support_utils import verify_val\n\ndef test_uses_renamed_helper():\n    verify_val(1)\n\ndef test_keep():\n    assert 1 == 1\n",
+    );
+    repo.commit("add support_utils helper");
+    std::fs::create_dir_all(repo.dir.join("pkg")).unwrap();
+    let mv_status = std::process::Command::new("git")
+        .current_dir(&repo.dir)
+        .args(["mv", "tests/support_utils.py", "pkg/support_utils.py"])
+        .status()
+        .unwrap();
+    assert!(mv_status.success());
+    repo.write(
+        "pkg/support_utils.py",
+        "def verify_val(x):\n    val = x + 1\n    return val\n",
+    );
+    repo.write(
+        "tests/test_helper_user.py",
+        "from support_utils import verify_val\n\ndef test_uses_renamed_helper():\n    verify_val(1)\n\ndef test_keep():\n    assert 2 == 2\n",
+    );
+    let (code_r, report_r) = run_keenrule(
+        &repo.dir,
+        &["--only", "require-assertions", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(
+        code_r, 1,
+        "renaming and gutting a test-support helper must flag caller: {report_r}"
+    );
+    let syms_r: Vec<(&str, &str)> = report_r["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| (f["code"].as_str().unwrap(), f["symbol"].as_str().unwrap()))
+        .collect();
+    assert_eq!(syms_r, vec![("KEEN004", "test_uses_renamed_helper")], "{report_r}");
+
+    // 6. --all still reports untouched pre-existing failures too.
+    let (code5, report5) = run_keenrule(
+        &repo.dir,
+        &["--all", "--only", "require-assertions", "--no-cache"],
+    );
+    assert_eq!(code5, 1);
+    let syms5: Vec<&str> = report5["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["symbol"].as_str().unwrap())
+        .collect();
+    assert!(syms5.contains(&"test_legacy_empty"), "{report5}");
+    assert!(syms5.contains(&"test_legacy_tautology"), "{report5}");
+}
+
+#[test]
+fn keen006_diff_scope_skips_untouched_dead_symbols_but_catches_new_and_all() {
+    let repo = TempRepo::new("keen006_diff_scope");
+    let base_src = concat!(
+        "fn legacy_dead() -> i32 { 0 }\n",
+        "// keenrule:ignore\n",
+        "fn was_ignored() -> i32 { 3 }\n",
+        "pub fn live() -> i32 { 1 }\n",
+    );
+    repo.write("src/lib.rs", base_src);
+    repo.write(
+        "src/gen.rs",
+        "// Code generated by tool. DO NOT EDIT.\nfn ungen_dead() -> i32 { 7 }\n",
+    );
+    repo.commit("init");
+
+    // 1. Touching live() leaves untouched legacy_dead quiet.
+    repo.write("src/lib.rs", &base_src.replace("{ 1 }", "{ 42 }"));
+    let (code, report) = run_keenrule(
+        &repo.dir,
+        &["--only", "dead-code", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(
+        code, 0,
+        "untouched pre-existing dead symbol must stay quiet on diff scan: {report}"
+    );
+
+    // 2. Adding a new dead symbol, un-ignoring was_ignored, or removing @generated flags only those.
+    repo.write(
+        "src/lib.rs",
+        concat!(
+            "fn legacy_dead() -> i32 { 0 }\n",
+            "fn was_ignored() -> i32 { 3 }\n",
+            "fn new_dead() -> i32 { 2 }\n",
+            "pub fn live() -> i32 { 42 }\n",
+        ),
+    );
+    repo.write("src/gen.rs", "fn ungen_dead() -> i32 { 7 }\n");
+    let (code2, report2) = run_keenrule(
+        &repo.dir,
+        &["--only", "dead-code", "--base", "HEAD", "--no-cache"],
+    );
+    assert_eq!(code2, 1, "new dead symbol must fail KEEN006: {report2}");
+    let mut syms2: Vec<&str> = report2["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "KEEN006")
+        .map(|f| f["symbol"].as_str().unwrap())
+        .collect();
+    syms2.sort_unstable();
+    assert_eq!(syms2, vec!["new_dead", "ungen_dead", "was_ignored"], "{report2}");
+
+    // 3. --all still reports legacy_dead as well.
+    let (code3, report3) =
+        run_keenrule(&repo.dir, &["--all", "--only", "dead-code", "--no-cache"]);
+    assert_eq!(code3, 1);
+    let syms3: Vec<&str> = report3["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["code"] == "KEEN006")
+        .map(|f| f["symbol"].as_str().unwrap())
+        .collect();
+    assert!(syms3.contains(&"legacy_dead"), "{report3}");
+    assert!(syms3.contains(&"new_dead"), "{report3}");
+}

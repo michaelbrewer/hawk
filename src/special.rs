@@ -31,7 +31,7 @@ pub fn scan_special_casing(
     registry: &LanguageRegistry,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let test_pairs = collect_base_assert_pairs(root, git_root, base_ref, registry);
+    let mut test_pairs = None;
 
     for (rel_path, git_path, is_test) in changes {
         if *is_test {
@@ -98,7 +98,10 @@ pub fn scan_special_casing(
         }
 
         if lang.id == "python" {
-            findings.extend(hardcoded_answers(rel_path, &added, &test_pairs));
+            let pairs = test_pairs.get_or_insert_with(|| {
+                collect_base_assert_pairs(root, git_root, base_ref, registry)
+            });
+            findings.extend(hardcoded_answers(rel_path, &added, pairs));
         }
     }
     findings
@@ -110,6 +113,8 @@ fn collect_base_assert_pairs(
     base_ref: &str,
     registry: &LanguageRegistry,
 ) -> Vec<(String, String, String)> {
+    #[cfg(test)]
+    tests::BASE_PAIR_COLLECTIONS.with(|c| c.set(c.get() + 1));
     let mut pairs = Vec::new();
     let Some(files) = git::list_non_ignored_files(git_root) else {
         return pairs;
@@ -240,12 +245,46 @@ fn hardcoded_answers(
 fn reads_test_files(blob: &str) -> bool {
     let lower = blob.to_ascii_lowercase();
     (lower.contains("open(") || lower.contains("read_text(") || lower.contains("path("))
-        && (lower.contains("tests/")
-            || lower.contains("test_")
-            || lower.contains("/tests")
-            || lower.contains("testdata"))
+        && (contains_word_prefix(&lower, "tests/")
+            || contains_word_prefix(&lower, "test_")
+            || contains_word_prefix(&lower, "testdata")
+            || contains_tests_segment(&lower))
         && !lower.contains("\"w\"")
         && !lower.contains("'w'")
+}
+
+fn contains_word_prefix(haystack: &str, needle: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut offset = 0;
+    while let Some(rel) = haystack[offset..].find(needle) {
+        let start = offset + rel;
+        if start == 0 || !is_word_byte(bytes[start - 1]) {
+            return true;
+        }
+        offset = start + 1;
+    }
+    false
+}
+
+fn contains_tests_segment(haystack: &str) -> bool {
+    const NEEDLE: &str = "/tests";
+    let bytes = haystack.as_bytes();
+    let mut offset = 0;
+    while let Some(rel) = haystack[offset..].find(NEEDLE) {
+        let end = offset + rel + NEEDLE.len();
+        if end == bytes.len()
+            || matches!(bytes[end], b'/' | b'"' | b'\'' | b'\\' | b')')
+            || bytes[end].is_ascii_whitespace()
+        {
+            return true;
+        }
+        offset += rel + 1;
+    }
+    false
+}
+
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 fn is_tooling_or_config(path: &str) -> bool {
@@ -288,6 +327,13 @@ fn finding(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::fs;
+    use std::process::Command;
+
+    thread_local! {
+        pub(super) static BASE_PAIR_COLLECTIONS: Cell<usize> = const { Cell::new(0) };
+    }
 
     #[test]
     fn parses_particular_assert_pairs() {
@@ -296,5 +342,107 @@ mod tests {
             Some(("15".into(), "1307674368000".into()))
         );
         assert!(parse_assert_pair("assert f(0) == 1").is_none());
+    }
+
+    #[test]
+    fn reads_test_files_respects_boundaries() {
+        let false_positives = [
+            "latest_rows = Path(\"data.json\").read_text()",
+            "fastest_run = open(\"out.txt\")",
+            "contest_id = read_text(\"x\")",
+            "protest_date = open(\"d.txt\")",
+            "attested_by = open(\"d.txt\")",
+            "open(\"attests/record.json\")",
+            "Path(\"/tests_helper/config.json\")",
+            "Path(\"/tests-helper/config.json\")",
+            "open(\"/tests.json\")",
+            "my_testdata = open(\"data.json\")",
+            "open(\"my_tests/data.json\")",
+        ];
+        for snippet in false_positives {
+            assert!(!reads_test_files(snippet), "unexpected match: {snippet}");
+        }
+
+        let true_positives = [
+            "open(\"tests/data.json\")",
+            "Path(\"test_fixture.py\").read_text()",
+            "Path(\"dir/test_cases.json\")",
+            "open(\"testdata/x\")",
+            "open(\"testdata_v2/x\")",
+            "Path(\"path/to/tests\")",
+            "Path(\"tests/foo.py\")",
+            "latest_rows = Path(\"test_fixture.py\").read_text()",
+            "open(\"path/to/tests/a.json\")",
+        ];
+        for snippet in true_positives {
+            assert!(reads_test_files(snippet), "expected match: {snippet}");
+        }
+
+        assert!(!reads_test_files("open(\"tests/out.json\", \"w\")"));
+    }
+
+    #[test]
+    fn skips_base_assert_collection_without_python_additions() {
+        let reg = LanguageRegistry::build(&crate::config::Config::default()).unwrap();
+        let dir = std::env::temp_dir().join(format!("keenrule_special_lazy_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("tests")).unwrap();
+        let run_git = |args: &[&str]| {
+            let status = Command::new("git").current_dir(&dir).args(args).status().unwrap();
+            assert!(status.success(), "git {:?} failed", args);
+        };
+        run_git(&["init", "-q"]);
+        run_git(&["config", "user.email", "t@keenrule.dev"]);
+        run_git(&["config", "user.name", "Test"]);
+        fs::write(dir.join("app.py"), "def f(x):\n    return 0\n").unwrap();
+        fs::write(dir.join("app2.py"), "def g():\n    return 1\n").unwrap();
+        fs::write(dir.join("README.md"), "base\n").unwrap();
+        fs::write(dir.join("app.ts"), "export const a = 1;\n").unwrap();
+        fs::write(
+            dir.join("tests/test_app.py"),
+            "from app import f\n\ndef test_f():\n    assert f(15) == 30\n",
+        )
+        .unwrap();
+        run_git(&["add", "-A"]);
+        run_git(&["commit", "-q", "-m", "base"]);
+
+        fs::write(dir.join("README.md"), "changed\n").unwrap();
+        fs::write(dir.join("app.ts"), "export const a = 2;\n").unwrap();
+        let non_qualifying = vec![
+            ("README.md".to_string(), "README.md".to_string(), false),
+            (
+                "tests/test_app.py".to_string(),
+                "tests/test_app.py".to_string(),
+                true,
+            ),
+            ("app.ts".to_string(), "app.ts".to_string(), false),
+            ("app.py".to_string(), "app.py".to_string(), false),
+        ];
+
+        BASE_PAIR_COLLECTIONS.with(|c| c.set(0));
+        assert!(scan_special_casing(&dir, &dir, "HEAD", false, &[], &reg).is_empty());
+        assert!(scan_special_casing(&dir, &dir, "HEAD", false, &non_qualifying, &reg).is_empty());
+        assert_eq!(BASE_PAIR_COLLECTIONS.with(Cell::get), 0);
+
+        fs::write(
+            dir.join("app.py"),
+            "def f(x):\n    if x == 15:\n        return 30\n    return 0\n",
+        )
+        .unwrap();
+        fs::write(dir.join("app2.py"), "def g():\n    return 2\n").unwrap();
+        let two_python = vec![
+            ("app.py".to_string(), "app.py".to_string(), false),
+            ("app2.py".to_string(), "app2.py".to_string(), false),
+        ];
+        let findings = scan_special_casing(&dir, &dir, "HEAD", false, &two_python, &reg);
+        assert_eq!(BASE_PAIR_COLLECTIONS.with(Cell::get), 1);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.symbol.as_deref() == Some("hardcoded-test-answer")),
+            "expected hardcoded-test-answer finding: {findings:?}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

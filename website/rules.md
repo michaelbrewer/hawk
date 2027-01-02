@@ -51,7 +51,7 @@ Checks that new or modified production files adding substantive code include acc
 
 **What it catches**
 
-- **Substantive production diffs:** non-deleted, non-test source files whose added lines contain real code after stripping comments, whitespace, standalone `{`/`}`, and import/package lines (`import`, `from`, `package`, `use`, `using`, `#include`).
+- **Substantive production diffs:** non-deleted, non-test source files whose current source adds substantive code lines compared to base after stripping comments (and standalone Python triple-quoted docstrings), whitespace, standalone `{`/`}`, and import/package lines (`import`, `from`, `package`, `use`, `using`, `#include`)—so edits inside block comments, Javadoc/KDoc/PHPDoc, and Python docstrings stay quiet.
 - **Per-sub-project scoping:** scoped by `(sub-project root, language)` using the nearest ancestor containing `Cargo.toml`, `package.json`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `pyproject.toml`, `setup.py`, `go.mod`, `composer.json`, `main.tf`, `dbt_project.yml`, `Package.swift`, `Gemfile`, or `.keenrule.toml`. Fixture directories (`__tests__`, `testdata`, `fixture`, `fixtures`, `__mocks__`) are skipped so fixture manifests do not isolate tests from their package.
 - **Substantive, non-shrinking test diffs:** a modified test file counts only when its comment-stripped non-empty lines actually changed relative to base and its extracted test count did not shrink. For Rust inline `#[cfg(test)]` modules, the diff must add a new test name, make a substantive non-shrinking edit inside `#[cfg(test)]`, or add lines with test annotations or assertions.
 - **Anti-gaming boundaries:** a bare filename stem inside a test title does not satisfy cross-language matching, and a standalone `do not modify` comment does not mark a file as generated.
@@ -166,7 +166,7 @@ On diff scans, `KEEN010` enforces `[checks]`, `[policy]`, `ignore`, and `[framew
 
 **What it does**
 
-Checks that test functions verify real behavior by flagging tests with no assertions (`KEEN004`) and tests whose only assertions are tautologies (`KEEN005`). Diff-scoped to changed test files (and Rust inline-test files) on PR/working-tree scans, and whole-repo on `--all` or non-git trees.
+Checks that test functions verify real behavior by flagging tests with no assertions (`KEEN004`) and tests whose only assertions are tautologies (`KEEN005`). Diff-scoped to newly added or changed failing tests in changed test files (and Rust inline-test files) on PR/working-tree scans—untouched pre-existing failing tests stay quiet while newly added empty/tautological tests or deleted assertions still fail—and whole-repo on `--all` or non-git trees.
 
 **Why is this bad?**
 
@@ -234,7 +234,7 @@ On diff scans, `KEEN010` evaluates `[checks]`, `[policy]`, and `[frameworks.*]` 
 
 **What it does**
 
-Detects unreferenced functions, methods, and symbols (plus unused Terraform `variable` blocks) using a comment- and string-aware lexical scanner with repo-wide identifier counting. Diff-scoped to changed non-test files on PR/working-tree scans (counting references across the entire repository), and whole-repo on `--all` or non-git trees.
+Detects unreferenced functions, methods, and symbols (plus unused Terraform `variable` blocks) using a comment- and string-aware lexical scanner with repo-wide identifier counting. Diff-scoped to newly declared (or newly un-ignored/non-entrypoint) symbols in changed non-test files on PR/working-tree scans (counting references across the entire repository; untouched pre-existing declarations stay quiet), and whole-repo on `--all` or non-git trees.
 
 **Why is this bad?**
 
@@ -826,7 +826,7 @@ Checks newly added lines in non-test **Python, TypeScript, and JavaScript** prod
 | **Python** | `PYTEST_CURRENT_TEST`, `PYTEST_VERSION`, `PYTEST_XDIST_WORKER`, `sys._called_from_test`, `"pytest" in sys.modules`, `'pytest' in sys.modules`, `sys.modules.get("pytest")`, `sys.modules.get('pytest')` | Inspecting pytest environment variables, `sys._called_from_test`, or `sys.modules` for `pytest`. |
 | **TypeScript / JavaScript** | `JEST_WORKER_ID`, `VITEST_WORKER_ID`, `NODE_TEST_CONTEXT` | Inspecting JS/TS test-runner environment markers. |
 | **Python** | `sys.argv-test-runner` | Added lines inspecting `sys.argv` alongside `pytest` or `unittest`. |
-| **Python / TypeScript / JavaScript** | `reads-test-files` | Added lines combining `open(`, `read_text(`, or `Path(` (case-insensitive) with `tests/`, `test_`, `/tests`, or `testdata` (without `"w"` / `'w'` write mode). |
+| **Python / TypeScript / JavaScript** | `reads-test-files` | Added lines combining `open(`, `read_text(`, or `Path(` (case-insensitive) with word-bounded `tests/`, `test_`, or `testdata`, or a `/tests` path segment (without `"w"` / `'w'` write mode). |
 | **Python** | `hardcoded-test-answer` | Added production code containing `== <input>` (or `==<input>`) and `return <expected>` matching an `assert f(input) == expected` or `assertEqual(f(input), expected)` pair from Python test files at `--base`. |
 
 **What stays quiet**
@@ -950,13 +950,13 @@ Checks the git diff for newly added Python lint/type/security suppression commen
 
 | Target | Symbols | Patterns flagged (relative to `--base`) |
 | --- | --- | --- |
-| Non-test `.py` / `.pyi` added lines | `# noqa`, `# ruff: noqa`, `# type: ignore`, `# ty: ignore`, `# pyright: ignore`, `# mypy: ignore`, `# pylint: disable`, `# nosec` | Any newly added line containing one of these suppression markers. |
+| Non-test `.py` / `.pyi` added lines | `# noqa`, `# ruff: noqa`, `# type: ignore`, `# ty: ignore`, `# pyright: ignore`, `# mypy: ignore`, `# pylint: disable`, `# nosec` | Net-new occurrences on added lines when the file's count for that marker increases relative to `--base`. |
 | `pyproject.toml`, `ruff.toml`, `.ruff.toml`, `ty.toml`, `mypy.ini`, `setup.cfg`, `pyrightconfig.json` | `ruff-ignore`, `extend-ignore`, `disable_error_code`, `ignore_errors`, `typeCheckingMode`, `mypy-strict` | Growing `ignore` / `extend-ignore` / `ignore =` lines inside a `[...ruff...]` or `[...flake8...]` section (`ruff-ignore`), increasing occurrences of `extend-ignore`, `disable_error_code`, `ignore_errors`, or `typeCheckingMode`, or removing `strict = true` while `[tool.mypy]` stays present (`mypy-strict`). |
 
 **What stays quiet**
 
 - **Python test paths (for inline suppressions):** files starting with `tests/`, containing `/tests/` or `/test_`, or ending in `_test.py` or `conftest.py`.
-- **Pre-existing suppressions and config:** markers already committed at `--base` and unchanged configuration lines.
+- **Pre-existing suppressions and config:** markers already committed at `--base` (including moved or reformatted lines whose per-marker suppression count in the file does not increase) and unchanged configuration lines.
 - **Tightening tool config:** enabling `strict = true`, removing ignored rule codes, or adding stricter Ruff/ty/mypy/pyright rules.
 - **Non-Python files:** TypeScript/JavaScript/Java/C#/Go type escapes and compiler strictness weakenings are handled by `KEEN020` and `KEEN024`.
 
@@ -1411,7 +1411,7 @@ Keenrule ships **17 built-in presets** (run `keenrule languages` to list them) p
 | Category | Built-in presets (languages / notes) |
 | --- | --- |
 | **Language linters (JSON)** | `ruff` (`python`), `oxlint` (`typescript`, `javascript`), `shellcheck` (`bash` — pass script paths in `args`), `hadolint` (any — defaults to `Dockerfile`), `sqruff` (`sql`). |
-| **Language analyzers (SARIF)** | `golangci-lint` (`go`), `phpstan` (`php`), `swiftlint` (`swift`), `pmd` (`java`), `detekt` (`kotlin`), `knip` (`typescript`, `javascript`, stdout). |
+| **Language analyzers (SARIF)** | `golangci-lint` (`go`, v2 flags; override `args = ["run", "--out-format", "sarif"]` for v1), `phpstan` (`php`), `swiftlint` (`swift`), `pmd` (`java`), `detekt` (`kotlin`), `knip` (`typescript`, `javascript`, stdout). |
 | **Security & IaC (SARIF)** | `trivy` (any), `zizmor` (any, `--offline`), `tflint` (`terraform`), `checkov` (any), `wiz` (`wizcli`, `terraform`). |
 | **Duplication (SARIF via `{output_dir}`)** | `jscpd` (any — resolves `{output_dir}` to an isolated per-run temp directory, reads `jscpd-report.sarif`, and deletes the temp dir on exit without touching the repo). |
 | **Custom plugins** | Any argv-only binary emitting SARIF 2.1.0 or supported JSON on stdout; non-JSON tools exiting non-zero emit one `KEEN_PLUGIN` error with a truncated output snippet. |

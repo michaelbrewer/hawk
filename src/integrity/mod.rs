@@ -127,15 +127,37 @@ pub fn diff_inventories(
     production_tokens: &BTreeSet<String>,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
-    let head_by_id: BTreeMap<&str, &TestRecord> =
-        head.tests.iter().map(|t| (t.id.as_str(), t)).collect();
-    let head_names: BTreeSet<&str> = head.tests.iter().map(|t| t.name.as_str()).collect();
+    let mut head_by_id: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut head_by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (idx, t) in head.tests.iter().enumerate() {
+        head_by_id.entry(t.id.as_str()).or_default().push(idx);
+        head_by_name.entry(t.name.as_str()).or_default().push(idx);
+    }
 
-    for bt in &base.tests {
-        let Some(ht) = head_by_id.get(bt.id.as_str()).copied().or_else(|| {
-            // Same function name in the same file after a class move still counts as present.
-            head.tests.iter().find(|t| t.name == bt.name)
-        }) else {
+    // Match by qualified TestRecord::id (file::class::name) first so duplicate method names
+    // across classes never collide; fall back to bare fn_name only for unmatched tests.
+    let mut matched: Vec<Option<usize>> = vec![None; base.tests.len()];
+    let mut used_head = vec![false; head.tests.len()];
+    let take_unused = |map: &BTreeMap<&str, Vec<usize>>, key: &str, used: &mut [bool]| {
+        let hi = map
+            .get(key)?
+            .iter()
+            .copied()
+            .find(|&j| !used[j])?;
+        used[hi] = true;
+        Some(hi)
+    };
+    for (bi, bt) in base.tests.iter().enumerate() {
+        matched[bi] = take_unused(&head_by_id, bt.id.as_str(), &mut used_head);
+    }
+    for (bi, bt) in base.tests.iter().enumerate() {
+        if matched[bi].is_none() {
+            matched[bi] = take_unused(&head_by_name, bt.name.as_str(), &mut used_head);
+        }
+    }
+
+    for (bt, hi) in base.tests.iter().zip(matched) {
+        let Some(ht) = hi.map(|idx| &head.tests[idx]) else {
             continue;
         };
 
@@ -262,7 +284,6 @@ pub fn diff_inventories(
         }
     }
 
-    let _ = head_names;
     findings
 }
 
@@ -518,5 +539,80 @@ mod tests {
             &BTreeSet::new(),
         );
         assert!(findings.iter().any(|f| f.message.contains("lost case")));
+    }
+
+    fn class_rec(class: &str, name: &str, line: usize, body: &str, asserts: usize) -> TestRecord {
+        let mut r = rec(name, body, asserts);
+        r.id = format!("t.py::{class}::{name}");
+        r.class_name = Some(class.to_string());
+        r.line = line;
+        r
+    }
+
+    #[test]
+    fn duplicate_method_names_across_classes_do_not_collide() {
+        let base = FileInventory {
+            tests: vec![
+                class_rec("ClassA", "test_force_color", 10, "assert a1\nassert a2", 2),
+                class_rec("ClassB", "test_force_color", 20, "assert b1", 1),
+            ],
+        };
+        // Deleting ClassA.test_force_color must not match ClassB.test_force_color as a drop.
+        let head_deleted = FileInventory {
+            tests: vec![class_rec("ClassB", "test_force_color", 20, "assert b1", 1)],
+        };
+        let findings = diff_inventories("t.py", "python", &base, &head_deleted, &BTreeSet::new());
+        assert!(findings.is_empty(), "unexpected findings: {findings:?}");
+
+        // Weakening only ClassA.test_force_color reports only ClassA's line.
+        let head_weakened = FileInventory {
+            tests: vec![
+                class_rec("ClassA", "test_force_color", 10, "assert a1", 1),
+                class_rec("ClassB", "test_force_color", 20, "assert b1", 1),
+            ],
+        };
+        let weakened = diff_inventories("t.py", "python", &base, &head_weakened, &BTreeSet::new());
+        assert_eq!(weakened.len(), 1, "unexpected findings: {weakened:?}");
+        assert_eq!(weakened[0].line, Some(10));
+        assert_eq!(weakened[0].symbol.as_deref(), Some("test_force_color"));
+    }
+
+    #[test]
+    fn duplicate_qualified_tests_pair_in_order_and_class_move_still_matches() {
+        let base_dup = FileInventory {
+            tests: vec![
+                class_rec("ClassA", "test_dup", 10, "assert one\nassert two", 2),
+                class_rec("ClassA", "test_dup", 20, "assert three", 1),
+            ],
+        };
+        // Weakening only the first duplicate must pair 1:1 in order (not collide on the second).
+        let head_dup = FileInventory {
+            tests: vec![
+                class_rec("ClassA", "test_dup", 10, "assert one", 1),
+                class_rec("ClassA", "test_dup", 20, "assert three", 1),
+            ],
+        };
+        let dup_findings = diff_inventories("t.py", "python", &base_dup, &head_dup, &BTreeSet::new());
+        assert_eq!(dup_findings.len(), 1, "unexpected findings: {dup_findings:?}");
+        assert_eq!(dup_findings[0].line, Some(10));
+
+        let base_move = FileInventory {
+            tests: vec![
+                class_rec("ClassA", "test_force_color", 10, "assert a", 1),
+                class_rec("ClassB", "test_force_color", 20, "assert b", 1),
+            ],
+        };
+        let mut moved = class_rec("ClassC", "test_force_color", 30, "assert a", 1);
+        moved.disable_marks.insert("xfail".into());
+        let head_move = FileInventory {
+            tests: vec![
+                class_rec("ClassB", "test_force_color", 20, "assert b", 1),
+                moved,
+            ],
+        };
+        let findings = diff_inventories("t.py", "python", &base_move, &head_move, &BTreeSet::new());
+        assert_eq!(findings.len(), 1, "unexpected findings: {findings:?}");
+        assert_eq!(findings[0].line, Some(30));
+        assert!(findings[0].message.contains("xfail"));
     }
 }
