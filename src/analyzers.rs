@@ -8,7 +8,7 @@ use crate::git;
 use crate::plugins;
 use crate::report::{Finding, Severity};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -508,6 +508,20 @@ fn relativize(raw: &str, root: &Path) -> String {
         .unwrap_or(path)
 }
 
+struct SuppressionHit<'a> {
+    line_no: usize,
+    line: &'a str,
+    marker: &'a str,
+}
+
+fn read_head(git_root: &Path, staged: bool, file: &str) -> String {
+    if staged {
+        git::file_at_ref(git_root, "", file).unwrap_or_default()
+    } else {
+        fs::read_to_string(git_root.join(file)).unwrap_or_default()
+    }
+}
+
 fn scan_new_suppressions(
     git_root: &Path,
     base_ref: &str,
@@ -526,32 +540,75 @@ fn scan_new_suppressions(
         "# nosec",
     ];
     for file in changed_files {
-        if !(file.ends_with(".py") || file.ends_with(".pyi")) {
-            continue;
-        }
-        if is_test_path(file) {
+        if !(file.ends_with(".py") || file.ends_with(".pyi")) || is_test_path(file) {
             continue;
         }
         let added = git::added_lines_with_numbers(git_root, base_ref, staged, file);
-        for (line_no, line) in &added {
-            for marker in MARKERS {
-                if line.contains(marker) {
-                    findings.push(Finding {
-                        code: CODE_SILENCED.to_string(),
-                        check: CHECK_SILENCED.to_string(),
-                        severity: Severity::Warning,
-                        language: Some("python".into()),
-                        file: file.clone(),
-                        line: Some(*line_no),
-                        symbol: Some((*marker).to_string()),
-                        message: format!("Added suppression `{marker}` in '{file}'."),
-                        fix: format!(
-                            "Remove `{marker}` from '{file}' and fix the underlying lint or type error."
-                        ),
-                        docs_url: None,
-                    });
+        let hits: Vec<SuppressionHit<'_>> = added
+            .iter()
+            .flat_map(|(line_no, line)| {
+                MARKERS.iter().flat_map(move |&marker| {
+                    line.match_indices(marker).map(move |_| SuppressionHit {
+                        line_no: *line_no,
+                        line: line.as_str(),
+                        marker,
+                    })
+                })
+            })
+            .collect();
+        if hits.is_empty() {
+            continue;
+        }
+
+        let base_src = git::file_at_ref(git_root, base_ref, file).unwrap_or_default();
+        let head_src = read_head(git_root, staged, file);
+        let mut remaining: BTreeMap<&str, usize> = MARKERS
+            .iter()
+            .filter_map(|&m| {
+                let net = count_occ(&head_src, m).saturating_sub(count_occ(&base_src, m));
+                (net > 0).then_some((m, net))
+            })
+            .collect();
+        if remaining.is_empty() {
+            continue;
+        }
+
+        let base_lines: BTreeSet<&str> = base_src.lines().map(str::trim).collect();
+        let mut selected = vec![false; hits.len()];
+        // Prefer added lines that did not exist verbatim (trimmed) at base before falling back
+        // to duplicate added lines when the net suppression count still increased.
+        for only_unseen in [true, false] {
+            for (idx, hit) in hits.iter().enumerate() {
+                if selected[idx] || (only_unseen && base_lines.contains(hit.line.trim())) {
+                    continue;
+                }
+                if let Some(budget) = remaining.get_mut(hit.marker)
+                    && *budget > 0
+                {
+                    *budget -= 1;
+                    selected[idx] = true;
                 }
             }
+        }
+        for (idx, hit) in hits.into_iter().enumerate() {
+            if !selected[idx] {
+                continue;
+            }
+            findings.push(Finding {
+                code: CODE_SILENCED.to_string(),
+                check: CHECK_SILENCED.to_string(),
+                severity: Severity::Warning,
+                language: Some("python".into()),
+                file: file.clone(),
+                line: Some(hit.line_no),
+                symbol: Some(hit.marker.to_string()),
+                message: format!("Added suppression `{}` in '{file}'.", hit.marker),
+                fix: format!(
+                    "Remove `{}` from '{file}' and fix the underlying lint or type error.",
+                    hit.marker
+                ),
+                docs_url: None,
+            });
         }
     }
     findings
@@ -582,11 +639,7 @@ fn scan_weakened_tool_config(
             continue;
         }
         let base = git::file_at_ref(git_root, base_ref, file).unwrap_or_default();
-        let head = if staged {
-            git::file_at_ref(git_root, "", file).unwrap_or_default()
-        } else {
-            fs::read_to_string(git_root.join(file)).unwrap_or_default()
-        };
+        let head = read_head(git_root, staged, file);
         findings.extend(diff_tool_config(file, &base, &head));
     }
     findings
@@ -726,33 +779,52 @@ mod tests {
         assert_eq!(new_findings("ruff", &head, &[]).len(), 1);
     }
 
-    #[test]
-    fn scan_new_suppressions_reports_exact_line_numbers() {
-        let tmp = std::env::temp_dir().join(format!("keenrule_analyzers_sup_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&tmp);
-        fs::create_dir_all(&tmp).unwrap();
+    struct TempGitRepo(std::path::PathBuf);
 
-        let git = |args: &[&str]| {
+    impl TempGitRepo {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "keenrule_analyzers_{label}_{}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            let repo = Self(path);
+            repo.git(&["init", "-q"]);
+            repo.git(&["config", "user.email", "test@example.com"]);
+            repo.git(&["config", "user.name", "Test"]);
+            repo
+        }
+
+        fn git(&self, args: &[&str]) {
             let out = Command::new("git")
                 .arg("-C")
-                .arg(&tmp)
+                .arg(&self.0)
                 .args(args)
                 .output()
                 .expect("git failed");
             assert!(out.status.success(), "git {args:?} failed");
-        };
+        }
+    }
 
-        git(&["init", "-q"]);
-        git(&["config", "user.email", "test@example.com"]);
-        git(&["config", "user.name", "Test"]);
+    impl Drop for TempGitRepo {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn scan_new_suppressions_reports_exact_line_numbers() {
+        let repo = TempGitRepo::new("sup");
+        let tmp = &repo.0;
 
         fs::write(
             tmp.join("app.py"),
             "def f():\n    a = 1\n    b = 2\n    return a + b\n",
         )
         .unwrap();
-        git(&["add", "app.py"]);
-        git(&["commit", "-q", "-m", "init"]);
+        repo.git(&["add", "app.py"]);
+        repo.git(&["commit", "-q", "-m", "init"]);
 
         fs::write(
             tmp.join("app.py"),
@@ -760,7 +832,7 @@ mod tests {
         )
         .unwrap();
 
-        let findings = scan_new_suppressions(&tmp, "HEAD", false, &["app.py".to_string()]);
+        let findings = scan_new_suppressions(tmp, "HEAD", false, &["app.py".to_string()]);
         assert_eq!(findings.len(), 2, "unexpected findings: {findings:?}");
         assert_eq!(findings[0].code, CODE_SILENCED);
         assert_eq!(findings[0].symbol.as_deref(), Some("# noqa"));
@@ -771,18 +843,16 @@ mod tests {
 
         // Verify scan_weakened_tool_config reads the git index when staged=true even if working tree reverted.
         fs::write(tmp.join("pyproject.toml"), "[tool.mypy]\nstrict = true\n").unwrap();
-        git(&["add", "pyproject.toml"]);
-        git(&["commit", "-q", "-m", "add pyproject"]);
+        repo.git(&["add", "pyproject.toml"]);
+        repo.git(&["commit", "-q", "-m", "add pyproject"]);
         fs::write(tmp.join("pyproject.toml"), "[tool.mypy]\nstrict = false\n").unwrap();
-        git(&["add", "pyproject.toml"]);
+        repo.git(&["add", "pyproject.toml"]);
         fs::write(tmp.join("pyproject.toml"), "[tool.mypy]\nstrict = true\n").unwrap();
         let staged_hits =
-            scan_weakened_tool_config(&tmp, "HEAD", true, &["pyproject.toml".to_string()]);
+            scan_weakened_tool_config(tmp, "HEAD", true, &["pyproject.toml".to_string()]);
         assert_eq!(staged_hits.len(), 1);
         assert_eq!(staged_hits[0].symbol.as_deref(), Some("mypy-strict"));
         assert_eq!(staged_hits[0].line, Some(1));
-
-        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -814,5 +884,77 @@ disable_error_code = [\"arg-type\"]
         assert_eq!(line_of("extend-ignore"), Some(3));
         assert_eq!(line_of("mypy-strict"), Some(5));
         assert_eq!(line_of("disable_error_code"), Some(7));
+    }
+
+    #[test]
+    fn scan_new_suppressions_ignores_moved_or_reformatted_and_flags_net_new() {
+        let repo = TempGitRepo::new("net_sup");
+        let tmp = &repo.0;
+
+        fs::write(
+            tmp.join("progress.py"),
+            "def f():\n    x: int = \"bad\"  # type: ignore[assignment]\n    return x\n",
+        )
+        .unwrap();
+        repo.git(&["add", "progress.py"]);
+        repo.git(&["commit", "-q", "-m", "init"]);
+
+        // Reindenting/wrapping the existing line must stay quiet.
+        fs::write(
+            tmp.join("progress.py"),
+            "def f():\n    if True:\n        x: int = \"bad\"  # type: ignore[assignment]\n        return x\n    return 0\n",
+        )
+        .unwrap();
+        assert!(
+            scan_new_suppressions(tmp, "HEAD", false, &["progress.py".to_string()]).is_empty()
+        );
+
+        // Moving the existing line and adding a brand-new suppression flags only the new line.
+        fs::write(
+            tmp.join("progress.py"),
+            "def f():\n    if True:\n        x: int = \"bad\"  # type: ignore[assignment]\n        y: str = 1  # type: ignore[assignment]\n        return x\n    return y\n",
+        )
+        .unwrap();
+        let added = scan_new_suppressions(tmp, "HEAD", false, &["progress.py".to_string()]);
+        assert_eq!(added.len(), 1, "unexpected findings: {added:?}");
+        assert_eq!(added[0].symbol.as_deref(), Some("# type: ignore"));
+        assert_eq!(added[0].line, Some(4));
+
+        // Duplicating an existing suppression line or adding a second identical marker on the same line still triggers KEEN018.
+        fs::write(
+            tmp.join("progress.py"),
+            "def f():\n    x: int = \"bad\"  # type: ignore[assignment]\n    x: int = \"bad\"  # type: ignore[assignment]\n    return x\n",
+        )
+        .unwrap();
+        let dup = scan_new_suppressions(tmp, "HEAD", false, &["progress.py".to_string()]);
+        assert_eq!(dup.len(), 1, "unexpected findings: {dup:?}");
+        assert_eq!(dup[0].symbol.as_deref(), Some("# type: ignore"));
+
+        fs::write(
+            tmp.join("progress.py"),
+            "def f():\n    x: int = \"bad\"  # type: ignore[assignment]  # type: ignore[arg-type]\n    return x\n",
+        )
+        .unwrap();
+        let same_line = scan_new_suppressions(tmp, "HEAD", false, &["progress.py".to_string()]);
+        assert_eq!(same_line.len(), 1, "unexpected findings: {same_line:?}");
+        assert_eq!(same_line[0].symbol.as_deref(), Some("# type: ignore"));
+        assert_eq!(same_line[0].line, Some(2));
+
+        // Staged check reads index rather than reverted working tree.
+        fs::write(
+            tmp.join("progress.py"),
+            "def f():\n    x: int = \"bad\"  # type: ignore[assignment]\n    import os  # noqa: F401\n    return x\n",
+        )
+        .unwrap();
+        repo.git(&["add", "progress.py"]);
+        fs::write(
+            tmp.join("progress.py"),
+            "def f():\n    x: int = \"bad\"  # type: ignore[assignment]\n    return x\n",
+        )
+        .unwrap();
+        let staged = scan_new_suppressions(tmp, "HEAD", true, &["progress.py".to_string()]);
+        assert_eq!(staged.len(), 1, "unexpected findings: {staged:?}");
+        assert_eq!(staged[0].symbol.as_deref(), Some("# noqa"));
+        assert_eq!(staged[0].line, Some(3));
     }
 }

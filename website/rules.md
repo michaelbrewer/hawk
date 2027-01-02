@@ -950,13 +950,13 @@ Checks the git diff for newly added Python lint/type/security suppression commen
 
 | Target | Symbols | Patterns flagged (relative to `--base`) |
 | --- | --- | --- |
-| Non-test `.py` / `.pyi` added lines | `# noqa`, `# ruff: noqa`, `# type: ignore`, `# ty: ignore`, `# pyright: ignore`, `# mypy: ignore`, `# pylint: disable`, `# nosec` | Any newly added line containing one of these suppression markers. |
+| Non-test `.py` / `.pyi` added lines | `# noqa`, `# ruff: noqa`, `# type: ignore`, `# ty: ignore`, `# pyright: ignore`, `# mypy: ignore`, `# pylint: disable`, `# nosec` | Net-new occurrences on added lines when the file's count for that marker increases relative to `--base`. |
 | `pyproject.toml`, `ruff.toml`, `.ruff.toml`, `ty.toml`, `mypy.ini`, `setup.cfg`, `pyrightconfig.json` | `ruff-ignore`, `extend-ignore`, `disable_error_code`, `ignore_errors`, `typeCheckingMode`, `mypy-strict` | Growing `ignore` / `extend-ignore` / `ignore =` lines inside a `[...ruff...]` or `[...flake8...]` section (`ruff-ignore`), increasing occurrences of `extend-ignore`, `disable_error_code`, `ignore_errors`, or `typeCheckingMode`, or removing `strict = true` while `[tool.mypy]` stays present (`mypy-strict`). |
 
 **What stays quiet**
 
 - **Python test paths (for inline suppressions):** files starting with `tests/`, containing `/tests/` or `/test_`, or ending in `_test.py` or `conftest.py`.
-- **Pre-existing suppressions and config:** markers already committed at `--base` and unchanged configuration lines.
+- **Pre-existing suppressions and config:** markers already committed at `--base` (including moved or reformatted lines whose per-marker suppression count in the file does not increase) and unchanged configuration lines.
 - **Tightening tool config:** enabling `strict = true`, removing ignored rule codes, or adding stricter Ruff/ty/mypy/pyright rules.
 - **Non-Python files:** TypeScript/JavaScript/Java/C#/Go type escapes and compiler strictness weakenings are handled by `KEEN020` and `KEEN024`.
 
@@ -1411,7 +1411,7 @@ Keenrule ships **17 built-in presets** (run `keenrule languages` to list them) p
 | Category | Built-in presets (languages / notes) |
 | --- | --- |
 | **Language linters (JSON)** | `ruff` (`python`), `oxlint` (`typescript`, `javascript`), `shellcheck` (`bash` — pass script paths in `args`), `hadolint` (any — defaults to `Dockerfile`), `sqruff` (`sql`). |
-| **Language analyzers (SARIF)** | `golangci-lint` (`go`), `phpstan` (`php`), `swiftlint` (`swift`), `pmd` (`java`), `detekt` (`kotlin`), `knip` (`typescript`, `javascript`, stdout). |
+| **Language analyzers (SARIF)** | `golangci-lint` (`go`, v2 flags; override `args = ["run", "--out-format", "sarif"]` for v1), `phpstan` (`php`), `swiftlint` (`swift`), `pmd` (`java`), `detekt` (`kotlin`), `knip` (`typescript`, `javascript`, stdout). |
 | **Security & IaC (SARIF)** | `trivy` (any), `zizmor` (any, `--offline`), `tflint` (`terraform`), `checkov` (any), `wiz` (`wizcli`, `terraform`). |
 | **Duplication (SARIF via `{output_dir}`)** | `jscpd` (any — resolves `{output_dir}` to an isolated per-run temp directory, reads `jscpd-report.sarif`, and deletes the temp dir on exit without touching the repo). |
 | **Custom plugins** | Any argv-only binary emitting SARIF 2.1.0 or supported JSON on stdout; non-JSON tools exiting non-zero emit one `KEEN_PLUGIN` error with a truncated output snippet. |
