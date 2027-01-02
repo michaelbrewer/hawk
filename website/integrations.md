@@ -65,7 +65,7 @@ All pre-tool rule IDs: `recursive-delete`, `git-reset-hard`, `git-clean`, `git-f
 
 ```yaml
 - name: Run Keenrule PR Guardrails
-  uses: michaelbrewer/keenrule@2f2de319fba5a49161b18b75c6e54e67f491847c # v0.6.2
+  uses: michaelbrewer/keenrule@ddbb8f8c4e44e03cbe6a561cfde94510ab4593bb # v0.6.3
   with:
     upload-sarif: true
 ```
