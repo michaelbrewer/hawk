@@ -2,7 +2,7 @@
   "name": "keenrule-lsp",
   "displayName": "Keenrule Guardrails",
   "description": "Inline Keenrule guardrail diagnostics and fix hints via LSP.",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "publisher": "keenrule",
   "license": "MIT",
   "repository": "https://github.com/michaelbrewer/keenrule",

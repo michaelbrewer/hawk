@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.6.3] - 2027-01-02
+
+### Fixed
+- **Multi-language false positives across PHP, Java, Kotlin, Python, and Go:** expanded `KEEN004` assertion matchers (PHP fluent/static/Pest/Mockery/PHPUnit `#[DoesNotPerformAssertions]`/`addToAssertionCount`, Java/Kotlin AssertJ & BDDMockito `then*`/`then`/`expect.that`/Reactor `StepVerifier`/RxJava `.assertComplete`, Kotlin generic `assertFailsWith<T>` and Kotest infix `should*`, Python `pytest.fail`/`RaisesGroup`/`RaisesExc`), added PHP multiline string & heredoc/nowdoc parsing (`CommentStyle::Php` split from `CommentStyle::Hcl`), Java/Swift `\"""` escaped triple-quote handling across all language comment/string strippers, case-insensitive PHP `Tests/` and Kotlin Multiplatform `src/*Test/` test-file detection, `*.gradle.kts` exclusion from source checks, PHP `__*` magic methods + `#[Override]`, Java/Kotlin `@Benchmark`/`@Composable`/`@PublishedApi`, Go stdlib interface methods, and exported Go symbols outside `main`/`cmd/`/`internal/`; bumped `CACHE_SCHEMA_VERSION` (`6` → `7`) (#45).
+- **`KEEN001` docstring/block-comment edits & `KEEN004`/`KEEN006` diff-scoping:** replaced hunk-only `KEEN001` checks with full-file stripped substantive-line counts (including standalone Python triple-quoted docstrings) so Javadoc/docstring/comment-only edits stay silent while real code edits still require tests; scoped `KEEN004`/`KEEN005` and `KEEN006` diff scans to modified/new tests, gutted test-support helpers (including renamed helpers), newly added symbols, and un-generated files while keeping `--all` repo-wide; across 40 OSS commit replays blocked commits dropped `24/40` → `8/40` (`KEEN001` `51` → `2`) (#44).
+- **Python `KEEN014`/`KEEN018` integrity, deep Java/Kotlin detection, and `golangci-lint` v2:** keyed `KEEN014` on qualified test IDs (fixing false positives on duplicate method names across classes), switched `KEEN018` to per-marker occurrence counting (eliminating moved-suppression false positives), raised `keenrule init --detect` walk depth (`5` → `10`) for deep Maven/Gradle trees, and updated the `golangci-lint` plugin to v2 CLI flags (`--output.sarif.path=stdout`, `--show-stats=false`) (#43).
+- **`KEEN016` word/path boundaries & lazy base-test loading:** enforced word-prefix/path-segment matching so identifiers like `latest_rows` no longer false-positive on `test_`, and skipped collecting base-branch Python test assertion pairs when a scan has no added/modified Python files (`2.0×–2.8×` faster Python `--all` scans, e.g. `litestar` `5.3 s` → `1.9 s`) (#42).
+
+### Changed
+- **Verification across 16 open-source repositories (`v0.6.2` → `v0.6.3`, `--all --no-cache`):** total errors dropped `1,522` → `835` (`-45.1%`), `KEEN004` `916` → `375` (`-59.1%`), `KEEN006` `440` → `294` (`-33.2%`), `KEEN022` `22` → `18`, while preserving `4/4` `KEEN005` true positives; removed dead `parse::has_substantive_code`.
+
 ## [0.6.2] - 2027-01-02
 
 ### Added

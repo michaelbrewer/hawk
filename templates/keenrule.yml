@@ -1,7 +1,7 @@
 # Keenrule GitLab CI/CD component.
 # Include from another project with:
 #   include:
-#     - component: $CI_SERVER_FQDN/michaelbrewer/keenrule/keenrule@0.6.2
+#     - component: $CI_SERVER_FQDN/michaelbrewer/keenrule/keenrule@0.6.3
 #       inputs:
 #         stage: test
 # Until the component is published to a GitLab instance, copy this file or use
@@ -13,7 +13,7 @@ spec:
       description: Pipeline stage for the Keenrule guardrail job.
     keenrule_version:
       default: latest
-      description: Keenrule release tag to download (for example v0.6.2), or latest.
+      description: Keenrule release tag to download (for example v0.6.3), or latest.
     keenrule_args:
       default: ""
       description: Optional extra flags passed to `keenrule check`.

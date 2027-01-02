@@ -2,7 +2,7 @@
 
 Reproducible demos, three high-impact viral launch plays, and grounded builder-to-builder drafts for **Keenrule** — *Your coding agent writes fast. Keenrule watches its hands.*
 
-Every number, rule code (`KEEN001`–`KEEN018`, `KEEN020`–`KEEN025`, `KEEN_PLUGIN`), and CLI flag below is verified against `keenrule 0.6.2` (macOS arm64 release binary `~6.5 MB`, 6 direct Cargo crates, zero runtime dependencies, MIT license).
+Every number, rule code (`KEEN001`–`KEEN018`, `KEEN020`–`KEEN025`, `KEEN_PLUGIN`), and CLI flag below is verified against `keenrule 0.6.3` (macOS arm64 release binary `~6.5 MB`, 6 direct Cargo crates, zero runtime dependencies, MIT license).
 
 ---
 
